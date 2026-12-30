@@ -14,9 +14,11 @@
   };
 
   outputs = { self, nixpkgs, flake-utils }:
-    flake-utils.lib.eachDefaultSystem (system:
-      let
-        pkgs = nixpkgs.legacyPackages.${system};
+    let
+      rutexModule = import ./nix/module.nix { inherit self; };
+      perSystem = flake-utils.lib.eachDefaultSystem (system:
+        let
+          pkgs = nixpkgs.legacyPackages.${system};
 
         runtimeLibs = with pkgs; [
           gtk4
@@ -144,4 +146,11 @@
           '';
         };
       });
+    in
+    perSystem // {
+      nixosModules = {
+        rutex = rutexModule;
+        default = rutexModule;
+      };
+    };
 }

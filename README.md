@@ -10,22 +10,28 @@ Run it from the flake. Nix asks whether to use RuTex's binary cache; without it,
 nix run github:dontlookherepls/RuTex
 ```
 
-On NixOS, add the flake as an input:
+On NixOS, add the flake as an input and enable RuTex:
 
 ```nix
 # flake.nix
 inputs.rutex.url = "github:dontlookherepls/RuTex";
 ```
 
-And enable the binary cache so Nix downloads the prebuilt package instead of compiling it:
-
 ```nix
 # configuration.nix
-nix.settings = {
-  substituters = [ "https://rutex.cachix.org" ];
-  trusted-public-keys = [ "rutex.cachix.org-1:k00Wk9SkVWSnbKTSJTN5Bpru6dw1qWk/PE20kedO8V0=" ];
-};
+{ inputs, ... }: {
+  imports = [ inputs.rutex.nixosModules.default ];
+  programs.rutex.enable = true;
+
+  # Optional: download the built package instead of compiling it.
+  nix.settings = {
+    substituters = [ "https://rutex.cachix.org" ];
+    trusted-public-keys = [ "rutex.cachix.org-1:k00Wk9SkVWSnbKTSJTN5Bpru6dw1qWk/PE20kedO8V0=" ];
+  };
+}
 ```
+
+Pass `inputs` to `configuration.nix` via `specialArgs` (or list `inputs.rutex.nixosModules.default` directly in your NixOS module list). `programs.rutex.package` can be overridden if you want to use a different package.
 
 On other systems, enable the cache with Cachix:
 
