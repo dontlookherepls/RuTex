@@ -1,0 +1,591 @@
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+
+use relm4::gtk;
+use relm4::gtk::prelude::*;
+
+const TREE_ANIMATION_MS: u32 = 180;
+const INDENT_STEP_PX: i32 = 14;
+const BASE_INDENT_PX: i32 = 8;
+
+#[derive(Clone)]
+pub struct FileTree {
+    root_widget: gtk::Box,
+    list_box: gtk::Box,
+    title_label: gtk::Label,
+    subtitle_label: gtk::Label,
+    search_entry: gtk::SearchEntry,
+    footer_label: gtk::Label,
+    open_folder_btn: gtk::Button,
+    refresh_btn: gtk::Button,
+    root_dir: Rc<RefCell<Option<PathBuf>>>,
+    active_file: Rc<RefCell<Option<PathBuf>>>,
+    expanded_dirs: Rc<RefCell<HashSet<PathBuf>>>,
+    file_buttons: Rc<RefCell<HashMap<PathBuf, gtk::Button>>>,
+    on_open_file: Rc<dyn Fn(PathBuf)>,
+    on_open_folder: Rc<dyn Fn()>,
+}
+
+impl FileTree {
+    pub fn new(
+        on_open_file: impl Fn(PathBuf) + 'static,
+        on_open_folder: impl Fn() + 'static,
+    ) -> Self {
+        let on_open_file: Rc<dyn Fn(PathBuf)> = Rc::new(on_open_file);
+        let on_open_folder: Rc<dyn Fn()> = Rc::new(on_open_folder);
+        let root_dir: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
+        let active_file: Rc<RefCell<Option<PathBuf>>> = Rc::new(RefCell::new(None));
+        let expanded_dirs: Rc<RefCell<HashSet<PathBuf>>> = Rc::new(RefCell::new(HashSet::new()));
+        let file_buttons: Rc<RefCell<HashMap<PathBuf, gtk::Button>>> =
+            Rc::new(RefCell::new(HashMap::new()));
+
+        let root_widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        root_widget.set_width_request(310);
+        root_widget.set_height_request(420);
+        root_widget.set_hexpand(false);
+        root_widget.set_vexpand(false);
+        root_widget.set_visible(false);
+        root_widget.set_overflow(gtk::Overflow::Hidden);
+        root_widget.add_css_class("folder-droplet");
+
+        let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        header.add_css_class("rutex-sidebar-header");
+
+        let folder_icon = gtk::Image::from_icon_name("folder-open-symbolic");
+        folder_icon.add_css_class("dim-label");
+
+        let title_col = gtk::Box::new(gtk::Orientation::Vertical, 1);
+        title_col.set_hexpand(true);
+        title_col.set_valign(gtk::Align::Center);
+
+        let title_label = gtk::Label::new(Some("Project"));
+        title_label.add_css_class("heading");
+        title_label.set_halign(gtk::Align::Start);
+        title_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+
+        let subtitle_label = gtk::Label::new(Some("No folder selected"));
+        subtitle_label.add_css_class("dim-label");
+        subtitle_label.add_css_class("caption");
+        subtitle_label.set_halign(gtk::Align::Start);
+        subtitle_label.set_ellipsize(gtk::pango::EllipsizeMode::Start);
+
+        title_col.append(&title_label);
+        title_col.append(&subtitle_label);
+
+        let refresh_btn = gtk::Button::from_icon_name("view-refresh-symbolic");
+        refresh_btn.set_tooltip_text(Some("Refresh Folder"));
+        refresh_btn.add_css_class("flat");
+        refresh_btn.add_css_class("circular");
+        refresh_btn.set_valign(gtk::Align::Center);
+
+        let open_folder_btn = gtk::Button::from_icon_name("folder-open-symbolic");
+        open_folder_btn.set_tooltip_text(Some("Open Folder"));
+        open_folder_btn.add_css_class("flat");
+        open_folder_btn.add_css_class("circular");
+        open_folder_btn.set_valign(gtk::Align::Center);
+        let open_cb = Rc::clone(&on_open_folder);
+        open_folder_btn.connect_clicked(move |_| {
+            open_cb();
+        });
+
+        header.append(&folder_icon);
+        header.append(&title_col);
+        header.append(&refresh_btn);
+        header.append(&open_folder_btn);
+
+        let search_entry = gtk::SearchEntry::new();
+        search_entry.set_placeholder_text(Some("Filter project files…"));
+        search_entry.add_css_class("file-tree-search");
+
+        let list_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        list_box.set_margin_top(4);
+        list_box.set_margin_bottom(8);
+        list_box.set_margin_start(6);
+        list_box.set_margin_end(6);
+
+        let scrolled = gtk::ScrolledWindow::new();
+        scrolled.set_vexpand(true);
+        scrolled.set_hexpand(false);
+        scrolled.set_propagate_natural_width(false);
+        scrolled.set_max_content_width(310);
+        scrolled.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        scrolled.set_child(Some(&list_box));
+
+        let footer = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        footer.add_css_class("file-tree-footer");
+
+        let footer_label = gtk::Label::new(Some("Ready"));
+        footer_label.add_css_class("dim-label");
+        footer_label.add_css_class("caption");
+        footer_label.set_halign(gtk::Align::Start);
+        footer.append(&footer_label);
+
+        root_widget.append(&header);
+        root_widget.append(&search_entry);
+        root_widget.append(&scrolled);
+        root_widget.append(&footer);
+
+        let tree = Self {
+            root_widget,
+            list_box,
+            title_label,
+            subtitle_label,
+            search_entry: search_entry.clone(),
+            footer_label,
+            open_folder_btn,
+            refresh_btn: refresh_btn.clone(),
+            root_dir,
+            active_file,
+            expanded_dirs,
+            file_buttons,
+            on_open_file,
+            on_open_folder,
+        };
+
+        let refresh_tree = tree.clone();
+        refresh_btn.connect_clicked(move |_| {
+            refresh_tree.refresh();
+        });
+
+        let filter_tree = tree.clone();
+        search_entry.connect_search_changed(move |_| {
+            filter_tree.refresh();
+        });
+
+        tree.refresh();
+        tree
+    }
+
+    pub fn widget(&self) -> &gtk::Box {
+        &self.root_widget
+    }
+
+    pub fn current_root(&self) -> Option<PathBuf> {
+        self.root_dir.borrow().clone()
+    }
+
+    pub fn set_root_dir(&self, dir: PathBuf) {
+        if self.root_dir.borrow().as_ref() == Some(&dir) {
+            return;
+        }
+        *self.root_dir.borrow_mut() = Some(dir);
+        self.expanded_dirs.borrow_mut().clear();
+        self.search_entry.set_text("");
+        self.refresh();
+    }
+
+    pub fn set_active_file(&self, path: Option<PathBuf>) {
+        let prev = self.active_file.borrow().clone();
+        let buttons = self.file_buttons.borrow();
+        if let Some(prev_path) = prev
+            && let Some(btn) = buttons.get(&prev_path)
+        {
+            btn.remove_css_class("file-tree-active");
+        }
+        if let Some(ref next_path) = path
+            && let Some(btn) = buttons.get(next_path)
+        {
+            btn.add_css_class("file-tree-active");
+        }
+        drop(buttons);
+        *self.active_file.borrow_mut() = path;
+    }
+
+    pub fn refresh(&self) {
+        self.clear_list();
+        self.expanded_dirs.borrow_mut().retain(|p| p.is_dir());
+        let dir = self.root_dir.borrow().clone();
+        let Some(dir) = dir else {
+            self.title_label.set_label("Project");
+            self.subtitle_label.set_label("No folder selected");
+            self.footer_label.set_label("No folder open");
+            self.search_entry.set_visible(false);
+            self.open_folder_btn.set_visible(false);
+            self.refresh_btn.set_visible(false);
+            self.show_empty_state();
+            return;
+        };
+
+        self.search_entry.set_visible(true);
+        self.open_folder_btn.set_visible(true);
+        self.refresh_btn.set_visible(true);
+        let folder_name = dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| dir.display().to_string());
+        self.title_label.set_label(&folder_name);
+        self.subtitle_label.set_label(&display_path(&dir));
+        self.subtitle_label
+            .set_tooltip_text(Some(&dir.display().to_string()));
+
+        let query = self.search_entry.text().trim().to_ascii_lowercase();
+        if query.is_empty() {
+            let (dir_count, file_count) = self.populate_dir(&self.list_box, &dir, 0);
+            self.footer_label
+                .set_label(&format_counts(dir_count, file_count));
+        } else {
+            let mut matches = Vec::new();
+            collect_matching_files(&dir, &query, &mut matches, 200);
+            matches.sort_by_key(|p| p.to_string_lossy().to_lowercase());
+            if matches.is_empty() {
+                let empty = gtk::Label::new(Some("No matching files"));
+                empty.add_css_class("dim-label");
+                empty.add_css_class("caption");
+                empty.set_margin_top(20);
+                self.list_box.append(&empty);
+                self.footer_label.set_label("0 matches");
+            } else {
+                let count = matches.len();
+                for path in matches {
+                    self.append_file_row(&self.list_box, path, 0);
+                }
+                self.footer_label.set_label(&if count == 1 {
+                    "1 match".to_string()
+                } else {
+                    format!("{count} matches")
+                });
+            }
+        }
+    }
+
+    fn clear_list(&self) {
+        while let Some(child) = self.list_box.first_child() {
+            self.list_box.remove(&child);
+        }
+        self.file_buttons.borrow_mut().clear();
+    }
+
+    fn show_empty_state(&self) {
+        let empty = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        empty.set_valign(gtk::Align::Center);
+        empty.set_halign(gtk::Align::Center);
+        empty.set_margin_top(48);
+        empty.set_margin_bottom(48);
+        empty.set_margin_start(24);
+        empty.set_margin_end(24);
+
+        let icon = gtk::Image::from_icon_name("folder-symbolic");
+        icon.set_pixel_size(40);
+        icon.add_css_class("dim-label");
+
+        let heading = gtk::Label::new(Some("No Folder Open"));
+        heading.add_css_class("title-4");
+
+        let desc = gtk::Label::new(Some("Open a LaTeX project folder to browse its files."));
+        desc.add_css_class("dim-label");
+        desc.add_css_class("caption");
+        desc.set_justify(gtk::Justification::Center);
+        desc.set_wrap(true);
+
+        let btn = gtk::Button::with_label("Open Folder…");
+        btn.add_css_class("pill");
+        btn.add_css_class("suggested-action");
+        btn.set_margin_top(4);
+        let open_cb = Rc::clone(&self.on_open_folder);
+        btn.connect_clicked(move |_| {
+            open_cb();
+        });
+
+        empty.append(&icon);
+        empty.append(&heading);
+        empty.append(&desc);
+        empty.append(&btn);
+        self.list_box.append(&empty);
+    }
+
+    fn populate_dir(&self, container: &gtk::Box, dir: &Path, depth: i32) -> (usize, usize) {
+        let Ok(read_dir) = fs::read_dir(dir) else {
+            return (0, 0);
+        };
+
+        let mut dirs: Vec<PathBuf> = Vec::new();
+        let mut files: Vec<PathBuf> = Vec::new();
+
+        for entry in read_dir.flatten() {
+            let path = entry.path();
+            let name = entry.file_name();
+            let name_str = name.to_string_lossy();
+            let is_dir = entry
+                .file_type()
+                .map(|ft| ft.is_dir())
+                .unwrap_or_else(|_| path.is_dir());
+            if name_str.starts_with('.') || (!is_dir && !is_visible_project_file(&name_str)) {
+                continue;
+            }
+            if is_dir {
+                dirs.push(path);
+            } else {
+                files.push(path);
+            }
+        }
+
+        let sort_key = |p: &PathBuf| {
+            p.file_name()
+                .map(|n| n.to_string_lossy().to_lowercase())
+                .unwrap_or_default()
+        };
+        dirs.sort_by_key(sort_key);
+        files.sort_by_key(sort_key);
+
+        if dirs.is_empty() && files.is_empty() {
+            let empty = gtk::Label::new(Some("No LaTeX files"));
+            empty.add_css_class("dim-label");
+            empty.add_css_class("caption");
+            empty.set_halign(gtk::Align::Start);
+            empty.set_margin_start(BASE_INDENT_PX + (depth + 1) * INDENT_STEP_PX);
+            empty.set_margin_top(4);
+            empty.set_margin_bottom(4);
+            container.append(&empty);
+            return (0, 0);
+        }
+
+        let dir_count = dirs.len();
+        let file_count = files.len();
+
+        for subdir in dirs {
+            self.append_folder_row(container, subdir, depth);
+        }
+        for file in files {
+            self.append_file_row(container, file, depth);
+        }
+
+        (dir_count, file_count)
+    }
+
+    fn append_folder_row(&self, container: &gtk::Box, dir: PathBuf, depth: i32) {
+        let name = dir
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| dir.display().to_string());
+
+        let node_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        row.set_margin_start(BASE_INDENT_PX + depth * INDENT_STEP_PX);
+        row.set_margin_end(4);
+
+        let chevron = gtk::Image::from_icon_name("pan-end-symbolic");
+        chevron.add_css_class("file-tree-chevron");
+
+        let icon = gtk::Image::from_icon_name("folder-symbolic");
+        icon.add_css_class("file-tree-icon");
+
+        let label = gtk::Label::new(Some(&name));
+        label.set_halign(gtk::Align::Start);
+        label.set_hexpand(true);
+        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+
+        row.append(&chevron);
+        row.append(&icon);
+        row.append(&label);
+
+        let btn = gtk::Button::new();
+        btn.add_css_class("flat");
+        btn.add_css_class("file-tree-row");
+        btn.add_css_class("file-tree-folder");
+        btn.set_child(Some(&row));
+
+        let children_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        let revealer = gtk::Revealer::new();
+        revealer.set_transition_type(gtk::RevealerTransitionType::SlideDown);
+        revealer.set_transition_duration(TREE_ANIMATION_MS);
+        revealer.set_child(Some(&children_box));
+
+        let is_expanded = self.expanded_dirs.borrow().contains(&dir);
+        let loaded = Rc::new(RefCell::new(is_expanded));
+        if is_expanded {
+            self.populate_dir(&children_box, &dir, depth + 1);
+            revealer.set_reveal_child(true);
+            chevron.add_css_class("expanded");
+            icon.set_icon_name(Some("folder-open-symbolic"));
+        } else {
+            revealer.set_reveal_child(false);
+        }
+
+        let tree_clone = self.clone();
+        let dir_clone = dir.clone();
+        let expanded_dirs = Rc::clone(&self.expanded_dirs);
+        let chevron_clone = chevron.clone();
+        let icon_clone = icon.clone();
+        let revealer_clone = revealer.clone();
+        let children_clone = children_box.clone();
+
+        btn.connect_clicked(move |_| {
+            let expand = !revealer_clone.reveals_child();
+            if expand {
+                expanded_dirs.borrow_mut().insert(dir_clone.clone());
+                if !*loaded.borrow() {
+                    *loaded.borrow_mut() = true;
+                    tree_clone.populate_dir(&children_clone, &dir_clone, depth + 1);
+                }
+                chevron_clone.add_css_class("expanded");
+                icon_clone.set_icon_name(Some("folder-open-symbolic"));
+            } else {
+                expanded_dirs.borrow_mut().remove(&dir_clone);
+                chevron_clone.remove_css_class("expanded");
+                icon_clone.set_icon_name(Some("folder-symbolic"));
+            }
+            revealer_clone.set_reveal_child(expand);
+        });
+
+        node_box.append(&btn);
+        node_box.append(&revealer);
+        container.append(&node_box);
+    }
+
+    fn append_file_row(&self, container: &gtk::Box, path: PathBuf, depth: i32) {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        row.set_margin_start(BASE_INDENT_PX + depth * INDENT_STEP_PX + 14);
+        row.set_margin_end(2);
+
+        let icon = gtk::Image::from_icon_name(icon_for_file(&path));
+        icon.add_css_class("file-tree-icon");
+
+        let label = gtk::Label::new(Some(&name));
+        label.set_halign(gtk::Align::Start);
+        label.set_hexpand(true);
+        label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+
+        row.append(&icon);
+        row.append(&label);
+
+        if let Some((badge_text, badge_class)) = badge_for_file(&path) {
+            let badge = gtk::Label::new(Some(badge_text));
+            badge.add_css_class("file-tree-badge");
+            if let Some(cls) = badge_class {
+                badge.add_css_class(cls);
+            }
+            badge.set_valign(gtk::Align::Center);
+            row.append(&badge);
+        }
+
+        let btn = gtk::Button::new();
+        btn.add_css_class("flat");
+        btn.add_css_class("file-tree-row");
+        btn.set_child(Some(&row));
+
+        if self.active_file.borrow().as_ref() == Some(&path) {
+            btn.add_css_class("file-tree-active");
+        }
+
+        let callback = Rc::clone(&self.on_open_file);
+        let click_path = path.clone();
+        btn.connect_clicked(move |_| {
+            callback(click_path.clone());
+        });
+
+        self.file_buttons.borrow_mut().insert(path, btn.clone());
+        container.append(&btn);
+    }
+}
+
+fn collect_matching_files(dir: &Path, query: &str, out: &mut Vec<PathBuf>, limit: usize) {
+    if out.len() >= limit {
+        return;
+    }
+    let Ok(read_dir) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in read_dir.flatten() {
+        if out.len() >= limit {
+            return;
+        }
+        let path = entry.path();
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if name_str.starts_with('.') {
+            continue;
+        }
+        let is_dir = entry
+            .file_type()
+            .map(|ft| ft.is_dir())
+            .unwrap_or_else(|_| path.is_dir());
+        if is_dir {
+            collect_matching_files(&path, query, out, limit);
+        } else if is_visible_project_file(&name_str)
+            && name_str.to_ascii_lowercase().contains(query)
+        {
+            out.push(path);
+        }
+    }
+}
+
+fn display_path(path: &Path) -> String {
+    if let Ok(home) = std::env::var("HOME")
+        && let Ok(rel) = path.strip_prefix(&home)
+    {
+        return format!("~/{}", rel.display());
+    }
+    path.display().to_string()
+}
+
+fn format_counts(dirs: usize, files: usize) -> String {
+    let dir_part = match dirs {
+        0 => None,
+        1 => Some("1 folder".to_string()),
+        n => Some(format!("{n} folders")),
+    };
+    let file_part = match files {
+        0 => None,
+        1 => Some("1 file".to_string()),
+        n => Some(format!("{n} files")),
+    };
+    match (file_part, dir_part) {
+        (Some(f), Some(d)) => format!("{f} · {d}"),
+        (Some(f), None) => f,
+        (None, Some(d)) => d,
+        (None, None) => "Empty".to_string(),
+    }
+}
+
+fn is_visible_project_file(file_name: &str) -> bool {
+    let lower = file_name.to_ascii_lowercase();
+    const EXTENSIONS: &[&str] = &[
+        ".tex", ".latex", ".ltx", ".bib", ".sty", ".cls", ".bst", ".pdf", ".png", ".jpg", ".jpeg",
+        ".svg", ".eps", ".md", ".txt",
+    ];
+    EXTENSIONS.iter().any(|ext| lower.ends_with(ext))
+}
+
+fn badge_for_file(path: &Path) -> Option<(&'static str, Option<&'static str>)> {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("tex" | "latex" | "ltx") => Some(("TEX", Some("file-tree-badge-tex"))),
+        Some("pdf") => Some(("PDF", Some("file-tree-badge-pdf"))),
+        Some("bib") => Some(("BIB", Some("file-tree-badge-bib"))),
+        Some("sty") => Some(("STY", None)),
+        Some("cls") => Some(("CLS", None)),
+        Some("bst") => Some(("BST", None)),
+        Some("png" | "jpg" | "jpeg" | "svg" | "webp" | "eps") => Some(("IMG", None)),
+        Some("md") => Some(("MD", None)),
+        _ => None,
+    }
+}
+
+fn icon_for_file(path: &Path) -> &'static str {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("pdf") => "application-pdf-symbolic",
+        Some("png" | "jpg" | "jpeg" | "svg" | "webp" | "eps") => "image-x-generic-symbolic",
+        Some("tex" | "latex" | "ltx") => "x-office-document-symbolic",
+        Some("bib") => "x-office-address-book-symbolic",
+        Some("sty" | "cls" | "bst") => "text-x-script-symbolic",
+        _ => "text-x-generic-symbolic",
+    }
+}

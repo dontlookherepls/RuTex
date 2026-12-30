@@ -1,0 +1,14 @@
+[package]
+name = "rutex-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+relm4.workspace = true
+gtk4.workspace = true
+libadwaita.workspace = true
+sourceview5.workspace = true
+poppler-rs.workspace = true
+rutex-compiler.workspace = true
+rutex-git.workspace = true

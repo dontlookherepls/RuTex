@@ -1,0 +1,140 @@
+{
+  description = "RuTex — a GNOME-native LaTeX editor written in Rust with Relm4";
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
+    flake-utils.url = "github:numtide/flake-utils";
+  };
+
+  outputs = { self, nixpkgs, flake-utils }:
+    flake-utils.lib.eachDefaultSystem (system:
+      let
+        pkgs = nixpkgs.legacyPackages.${system};
+
+        runtimeLibs = with pkgs; [
+          gtk4
+          libadwaita
+          gtksourceview5
+          poppler
+          glib
+          cairo
+          pango
+          gdk-pixbuf
+          graphene
+          harfbuzz
+          openssl
+          gsettings-desktop-schemas
+          hicolor-icon-theme
+          adwaita-icon-theme
+        ];
+
+        texlive = pkgs.texliveMedium.withPackages (ps: with ps; [
+          titlesec
+          tcolorbox
+          fancyhdr
+          enumitem
+          environ
+          pgf
+          pdfcol
+          tikzfill
+        ]);
+
+        xdgDataDirs = pkgs.lib.makeSearchPath "share" [
+          pkgs.gsettings-desktop-schemas
+          pkgs.gtk4
+          pkgs.libadwaita
+          pkgs.gtksourceview5
+          pkgs.hicolor-icon-theme
+          pkgs.adwaita-icon-theme
+        ];
+
+        rutex = pkgs.rustPlatform.buildRustPackage {
+          pname = "rutex";
+          version = "0.1.0-alpha";
+          src = self;
+
+          cargoLock.lockFile = ./Cargo.lock;
+
+          nativeBuildInputs = with pkgs; [
+            pkg-config
+            wrapGAppsHook4
+            git
+          ];
+
+          buildInputs = runtimeLibs;
+
+          postInstall = ''
+            install -Dm644 data/org.rutex.RuTex.desktop \
+              $out/share/applications/org.rutex.RuTex.desktop
+            install -Dm644 data/org.rutex.RuTex.metainfo.xml \
+              $out/share/metainfo/org.rutex.RuTex.metainfo.xml
+            install -Dm644 data/icons/hicolor/scalable/apps/org.rutex.RuTex.svg \
+              $out/share/icons/hicolor/scalable/apps/org.rutex.RuTex.svg
+            install -Dm644 LICENSE $out/share/licenses/rutex/LICENSE
+          '';
+
+          preFixup = ''
+            gappsWrapperArgs+=(
+              --prefix PATH : ${pkgs.lib.makeBinPath [ texlive pkgs.git ]}
+            )
+          '';
+
+          meta = {
+            description = "A GNOME-native LaTeX editor written in Rust";
+            homepage = "https://github.com/dontlookherepls/RuTex";
+            license = pkgs.lib.licenses.gpl3Plus;
+            mainProgram = "rutex-app";
+            platforms = pkgs.lib.platforms.linux;
+          };
+        };
+      in
+      {
+        packages.default = rutex;
+        packages.rutex = rutex;
+
+        apps.default = flake-utils.lib.mkApp {
+          drv = rutex;
+          exePath = "/bin/rutex-app";
+        };
+
+        devShells.default = pkgs.mkShell {
+          nativeBuildInputs = with pkgs; [
+            rustc
+            cargo
+            rustfmt
+            clippy
+            rust-analyzer
+            pkg-config
+            wrapGAppsHook4
+            desktop-file-utils
+            shared-mime-info
+          ];
+
+          buildInputs = runtimeLibs ++ [
+            # TeX compilation & LSP
+            texlive
+            pkgs.texlab
+          ];
+
+          env = {
+            RUST_BACKTRACE = "1";
+            LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath runtimeLibs;
+          };
+
+          shellHook = ''
+            # Populate XDG_DATA_DIRS with GTK/Adwaita/GSettings schemas and the
+            # in-tree app icon for `cargo run`.
+            for p in ${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/* \
+                     ${pkgs.gtk4}/share/gsettings-schemas/* \
+                     ${pkgs.libadwaita}/share/gsettings-schemas/* \
+                     ${pkgs.gtksourceview5}/share/gsettings-schemas/*; do
+              if [ -d "$p" ]; then
+                export XDG_DATA_DIRS="$p:''${XDG_DATA_DIRS:-/run/current-system/sw/share:/usr/local/share:/usr/share}"
+              fi
+            done
+            export XDG_DATA_DIRS="${self}/data:${xdgDataDirs}:''${XDG_DATA_DIRS}"
+            echo "RuTex dev shell ready (rustc $(rustc --version | cut -d' ' -f2))"
+          '';
+        };
+      });
+}

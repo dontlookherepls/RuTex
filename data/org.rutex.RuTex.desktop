@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=RuTex
+Comment=A GNOME-native LaTeX editor written in Rust
+Exec=rutex-app %U
+Icon=org.rutex.RuTex
+Terminal=false
+Type=Application
+Categories=Office;Publishing;TextEditor;GTK;GNOME;
+MimeType=text/x-tex;application/x-latex;
+Keywords=latex;tex;pdf;editor;typesetting;
+StartupNotify=true

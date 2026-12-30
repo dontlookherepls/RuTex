@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f6ecda"/>
+      <stop offset="1" stop-color="#d9c39f"/>
+    </linearGradient>
+    <linearGradient id="paper" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fffdf7"/>
+      <stop offset="1" stop-color="#f0e4cd"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="url(#bg)"/>
+  <rect x="8" y="8" width="112" height="112" rx="26" fill="none" stroke="#b59b71" stroke-width="2"/>
+  <path d="M36 26h41l17 17v59a5 5 0 0 1-5 5H36a5 5 0 0 1-5-5V31a5 5 0 0 1 5-5z" fill="url(#paper)" stroke="#8a7553" stroke-width="2.5"/>
+  <path d="M77 26v12a5 5 0 0 0 5 5h12" fill="#e7d8bd" stroke="#8a7553" stroke-width="2.5" stroke-linejoin="round"/>
+  <g fill="#2f2a24" font-family="serif" text-anchor="middle">
+    <text x="64" y="84" font-size="40" font-weight="700">R</text>
+  </g>
+  <rect x="44" y="95" width="40" height="3" rx="1.5" fill="#8a7553" opacity="0.55"/>
+</svg>

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.rutex.RuTex</id>
+  <name>RuTex</name>
+  <summary>A GNOME-native LaTeX editor written in Rust</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <url type="homepage">https://github.com/dontlookherepls/RuTex</url>
+  <url type="bugtracker">https://github.com/dontlookherepls/RuTex/issues</url>
+  <description>
+    <p>
+      RuTex is a modern LaTeX editor built with Rust, Relm4, libadwaita,
+      GtkSourceView 5, and Poppler, designed to feel at home on GNOME.
+    </p>
+  </description>
+  <launchable type="desktop-id">org.rutex.RuTex.desktop</launchable>
+  <provides>
+    <mediatype>text/x-tex</mediatype>
+  </provides>
+  <requires>
+    <display_length compare="ge">360</display_length>
+  </requires>
+  <releases>
+    <release version="0.1.0-alpha" date="2026-12-30" type="development">
+      <description>
+        <p>Initial alpha release with Git source control integration.</p>
+      </description>
+    </release>
+  </releases>
+</component>

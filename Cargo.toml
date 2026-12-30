@@ -1,0 +1,23 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/rutex-compiler",
+    "crates/rutex-git",
+    "crates/rutex-app",
+]
+
+[workspace.package]
+version = "0.1.0-alpha"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[workspace.dependencies]
+thiserror = "2"
+tokio = { version = "1", features = ["process", "io-util", "rt-multi-thread", "macros", "sync"] }
+relm4 = { version = "0.10", features = ["macros", "libadwaita"] }
+gtk4 = { version = "0.10", features = ["v4_12"] }
+libadwaita = { version = "0.8", features = ["v1_6"] }
+sourceview5 = "0.10"
+poppler-rs = "0.25"
+rutex-compiler = { path = "crates/rutex-compiler" }
+rutex-git = { path = "crates/rutex-git" }
