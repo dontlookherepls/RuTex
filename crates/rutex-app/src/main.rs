@@ -27,10 +27,9 @@ use source_control::{GitConnectRequest, SourceControl};
 use sourceview5::prelude::*;
 use style::load_app_css;
 
-const APP_VERSION: &str = "alpha 0.1.0";
+const APP_VERSION: &str = "alpha 0.1.1";
 const DROPLET_CLOSE_MS: u64 = 200;
 const OPEN_LOADING_DELAY_MS: u64 = 300;
-const LIVE_COMPILE_DEBOUNCE_MS: u64 = 1200;
 const LOG_FLUSH_INTERVAL_MS: u64 = 40;
 const LOG_FLUSH_MAX_BYTES: usize = 4096;
 
@@ -63,6 +62,7 @@ enum PendingAction {
 
 struct App {
     buffer: sourceview5::Buffer,
+    source_view: Option<sourceview5::View>,
     log_buffer: gtk::TextBuffer,
     log_end_mark: gtk::TextMark,
     log_view: gtk::TextView,
@@ -76,15 +76,11 @@ struct App {
     allow_close: Rc<Cell<bool>>,
     is_compiling: bool,
     compile_gen: u64,
-    live_preview: bool,
-    live_compile_gen: Rc<Cell<u64>>,
-    live_compile_pending: bool,
     status_text: String,
     pdf_page_count: usize,
     cursor_line: usize,
     cursor_col: usize,
     sidebar_visible: bool,
-    sidebar_close_gen: u64,
     word_wrap: bool,
     beige_editor: bool,
     log_visible: bool,
@@ -162,7 +158,6 @@ enum AppMsg {
     FolderOpened(PathBuf),
     TreeFileClicked(PathBuf),
     ToggleSidebar,
-    FinishHideSidebar(u64),
     SetWordWrap(bool),
     SetBeigeEditor(bool),
     CursorMoved(usize, usize),
@@ -178,8 +173,6 @@ enum AppMsg {
         choice: String,
     },
     Compile,
-    SetLivePreview(bool),
-    LiveCompileTrigger(u64),
     ToggleLog,
     FinishHideLog(u64),
     EscapePressed,
@@ -265,16 +258,6 @@ fn cursor_line_col(buffer: &sourceview5::Buffer) -> (usize, usize) {
     (
         iter.line().max(0) as usize + 1,
         iter.line_offset().max(0) as usize + 1,
-    )
-}
-
-fn is_latex_file(path: &Path) -> bool {
-    matches!(
-        path.extension()
-            .and_then(|e| e.to_str())
-            .map(|s| s.to_ascii_lowercase())
-            .as_deref(),
-        Some("tex" | "latex" | "ltx")
     )
 }
 
@@ -392,71 +375,79 @@ impl Component for App {
                 #[wrap(Some)]
                 set_content = &gtk::Overlay {
                     #[wrap(Some)]
-                    set_child = &gtk::Paned::new(gtk::Orientation::Horizontal) {
-                        set_wide_handle: true,
-                        set_position: 560,
+                    set_child = &gtk::Box {
+                        set_orientation: gtk::Orientation::Horizontal,
                         set_hexpand: true,
                         set_vexpand: true,
-                        set_margin_all: 8,
 
-                        #[wrap(Some)]
-                        set_start_child = &gtk::Overlay {
-                            add_css_class: "rutex-pane",
-                            add_css_class: "rutex-editor",
-                            #[watch]
-                            set_class_active: ("rutex-editor-beige", model.beige_editor),
+                        append = &gtk::Revealer {
+                            set_transition_type: gtk::RevealerTransitionType::SlideRight,
+                            set_transition_duration: 220,
                             set_overflow: gtk::Overflow::Hidden,
-                            set_margin_end: 4,
+                            #[watch]
+                            set_reveal_child: model.sidebar_visible,
+                            set_child: Some(model.file_tree.widget()),
+                        },
+
+                        append = &gtk::Paned::new(gtk::Orientation::Horizontal) {
+                            set_wide_handle: true,
+                            set_position: 560,
+                            set_hexpand: true,
+                            set_vexpand: true,
+                            set_margin_all: 8,
 
                             #[wrap(Some)]
-                            set_child = &gtk::ScrolledWindow {
-                                set_vexpand: true,
-                                set_hexpand: true,
+                            set_start_child = &gtk::Overlay {
+                                add_css_class: "rutex-pane",
+                                add_css_class: "rutex-editor",
+                                #[watch]
+                                set_class_active: ("rutex-editor-beige", model.beige_editor),
+                                set_overflow: gtk::Overflow::Hidden,
+                                set_margin_end: 4,
 
-                                #[name = "source_view"]
-                                sourceview5::View::with_buffer(&model.buffer) {
-                                    set_monospace: true,
-                                    set_show_line_numbers: false,
-                                    set_highlight_current_line: true,
-                                    set_auto_indent: true,
-                                    set_insert_spaces_instead_of_tabs: true,
-                                    set_tab_width: 2,
-                                    set_margin_all: 4,
-                                    #[watch]
-                                    set_wrap_mode: if model.word_wrap {
-                                        gtk::WrapMode::WordChar
-                                    } else {
-                                        gtk::WrapMode::None
+                                #[wrap(Some)]
+                                set_child = &gtk::ScrolledWindow {
+                                    set_vexpand: true,
+                                    set_hexpand: true,
+
+                                    #[name = "source_view"]
+                                    sourceview5::View::with_buffer(&model.buffer) {
+                                        set_monospace: true,
+                                        set_show_line_numbers: false,
+                                        set_highlight_current_line: true,
+                                        set_auto_indent: true,
+                                        set_insert_spaces_instead_of_tabs: true,
+                                        set_tab_width: 2,
+                                        set_margin_all: 4,
+                                        #[watch]
+                                        set_wrap_mode: if model.word_wrap {
+                                            gtk::WrapMode::WordChar
+                                        } else {
+                                            gtk::WrapMode::None
+                                        },
                                     },
+                                },
+
+                                add_overlay = &model.caret_layer.clone() {
+                                    set_can_target: false,
+                                    set_hexpand: true,
+                                    set_vexpand: true,
+                                    set_halign: gtk::Align::Fill,
+                                    set_valign: gtk::Align::Fill,
                                 },
                             },
 
-                            add_overlay = &model.caret_layer.clone() {
-                                set_can_target: false,
+                            #[wrap(Some)]
+                            set_end_child = &gtk::Box {
+                                add_css_class: "rutex-pane",
+                                set_overflow: gtk::Overflow::Hidden,
+                                set_margin_start: 4,
                                 set_hexpand: true,
                                 set_vexpand: true,
-                                set_halign: gtk::Align::Fill,
-                                set_valign: gtk::Align::Fill,
+
+                                append = model.pdf_preview.widget(),
                             },
                         },
-
-                        #[wrap(Some)]
-                        set_end_child = &gtk::Box {
-                            add_css_class: "rutex-pane",
-                            set_overflow: gtk::Overflow::Hidden,
-                            set_margin_start: 4,
-                            set_hexpand: true,
-                            set_vexpand: true,
-
-                            append = model.pdf_preview.widget(),
-                        },
-                    },
-
-                    add_overlay = &model.file_tree.widget().clone() {
-                        set_halign: gtk::Align::Start,
-                        set_valign: gtk::Align::Start,
-                        set_margin_start: 10,
-                        set_margin_top: 10,
                     },
 
                     add_overlay = &model.source_control.widget().clone() {
@@ -585,25 +576,12 @@ impl Component for App {
         buffer.set_modified(false);
 
         let last_cursor = Rc::new(Cell::new(cursor_line_col(&buffer)));
-        let live_compile_gen = Rc::new(Cell::new(0u64));
         let change_sender = sender.clone();
         let change_cursor = Rc::clone(&last_cursor);
-        let change_live_gen = Rc::clone(&live_compile_gen);
         buffer.connect_changed(move |buf| {
             let pos = cursor_line_col(buf);
             if change_cursor.replace(pos) != pos {
                 change_sender.input(AppMsg::CursorMoved(pos.0, pos.1));
-            }
-            if buf.is_modified() {
-                let generation = change_live_gen.get().wrapping_add(1);
-                change_live_gen.set(generation);
-                let live_sender = change_sender.clone();
-                glib::timeout_add_local_once(
-                    Duration::from_millis(LIVE_COMPILE_DEBOUNCE_MS),
-                    move || {
-                        live_sender.input(AppMsg::LiveCompileTrigger(generation));
-                    },
-                );
             }
         });
 
@@ -674,7 +652,6 @@ impl Component for App {
         primary_menu.append(Some("Save As…"), Some("win.save-as"));
 
         let pdf_section = gio::Menu::new();
-        pdf_section.append(Some("Live Preview (Auto-Save)"), Some("win.live-preview"));
         pdf_section.append(Some("Word Wrap"), Some("win.word-wrap"));
         pdf_section.append(Some("Beige Editor Mode"), Some("win.beige-editor"));
         pdf_section.append(Some("Reload PDF"), Some("win.reload-pdf"));
@@ -767,17 +744,6 @@ impl Component for App {
         });
         actions.add_action(&about_action);
 
-        let live_preview_action =
-            gio::SimpleAction::new_stateful("live-preview", None, &glib::Variant::from(true));
-        let live_sender = sender.clone();
-        live_preview_action.connect_change_state(move |action, value| {
-            if let Some(active) = value.and_then(|v| v.get::<bool>()) {
-                action.set_state(&glib::Variant::from(active));
-                live_sender.input(AppMsg::SetLivePreview(active));
-            }
-        });
-        actions.add_action(&live_preview_action);
-
         let word_wrap_action =
             gio::SimpleAction::new_stateful("word-wrap", None, &glib::Variant::from(true));
         let wrap_sender = sender.clone();
@@ -839,18 +805,9 @@ impl Component for App {
             }
         });
 
-        let key_controller = gtk::EventControllerKey::new();
-        let escape_sender = sender.clone();
-        key_controller.connect_key_pressed(move |_, key, _, _| {
-            if key == gdk::Key::Escape {
-                escape_sender.input(AppMsg::EscapePressed);
-            }
-            glib::Propagation::Proceed
-        });
-        root.add_controller(key_controller);
-
-        let model = App {
+        let mut model = App {
             buffer,
+            source_view: None,
             log_buffer,
             log_end_mark,
             log_view: log_view.clone(),
@@ -864,15 +821,11 @@ impl Component for App {
             allow_close,
             is_compiling: false,
             compile_gen: 0,
-            live_preview: true,
-            live_compile_gen,
-            live_compile_pending: false,
             status_text: "Ready".to_string(),
             pdf_page_count: 0,
             cursor_line,
             cursor_col,
             sidebar_visible: false,
-            sidebar_close_gen: 0,
             word_wrap: true,
             beige_editor: false,
             log_visible: false,
@@ -895,6 +848,72 @@ impl Component for App {
         };
 
         let widgets = view_output!();
+        model.source_view = Some(widgets.source_view.clone());
+
+        let key_controller = gtk::EventControllerKey::new();
+        key_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let escape_sender = sender.clone();
+        let arrow_view = widgets.source_view.clone();
+        let arrow_root = root.clone();
+        key_controller.connect_key_pressed(move |_, key, _, modifiers| {
+            if key == gdk::Key::Escape {
+                escape_sender.input(AppMsg::EscapePressed);
+                return glib::Propagation::Proceed;
+            }
+            let arrow = matches!(
+                key,
+                gdk::Key::Left | gdk::Key::Right | gdk::Key::Up | gdk::Key::Down
+            );
+            if !arrow || arrow_view.has_focus() {
+                return glib::Propagation::Proceed;
+            }
+            if let Some(focus) = gtk::prelude::GtkWindowExt::focus(&arrow_root)
+                && (focus.is::<gtk::Entry>()
+                    || focus.is::<gtk::PasswordEntry>()
+                    || focus.is::<gtk::SearchEntry>()
+                    || focus.is::<gtk::SpinButton>()
+                    || focus.is::<gtk::Text>()
+                    || focus.is::<gtk::TextView>())
+            {
+                return glib::Propagation::Proceed;
+            }
+
+            let extend = modifiers.contains(gdk::ModifierType::SHIFT_MASK);
+            let word = modifiers.contains(gdk::ModifierType::CONTROL_MASK)
+                || modifiers.contains(gdk::ModifierType::ALT_MASK);
+            let (step, count) = match key {
+                gdk::Key::Left => (
+                    if word {
+                        gtk::MovementStep::Words
+                    } else {
+                        gtk::MovementStep::LogicalPositions
+                    },
+                    -1,
+                ),
+                gdk::Key::Right => (
+                    if word {
+                        gtk::MovementStep::Words
+                    } else {
+                        gtk::MovementStep::LogicalPositions
+                    },
+                    1,
+                ),
+                gdk::Key::Up => (gtk::MovementStep::DisplayLines, -1),
+                gdk::Key::Down => (gtk::MovementStep::DisplayLines, 1),
+                _ => return glib::Propagation::Proceed,
+            };
+            arrow_view.grab_focus();
+            arrow_view.emit_move_cursor(step, count, extend);
+            glib::Propagation::Stop
+        });
+        root.add_controller(key_controller);
+
+        let focus_view = widgets.source_view.clone();
+        root.connect_map(move |_| {
+            focus_view.grab_focus();
+        });
+        gtk::prelude::GtkWindowExt::set_focus(&root, Some(&widgets.source_view));
+
         if let Some(scrolled) = widgets
             .source_view
             .parent()
@@ -911,34 +930,9 @@ impl Component for App {
             AppMsg::ModifiedChanged(dirty) => {
                 self.is_dirty = dirty;
                 self.close_dirty.set(dirty);
-                if dirty {
-                    self.schedule_live_compile(&sender);
-                } else if self.source_control_visible {
+                if !dirty && self.source_control_visible {
                     self.schedule_git_refresh(&sender);
                 }
-            }
-            AppMsg::SetLivePreview(active) => {
-                self.live_preview = active;
-                if active && self.is_dirty {
-                    self.schedule_live_compile(&sender);
-                }
-            }
-            AppMsg::LiveCompileTrigger(generation) => {
-                if generation != self.live_compile_gen.get() || !self.live_preview || !self.is_dirty
-                {
-                    return;
-                }
-                let Some(tex_file) = self.current_file.clone() else {
-                    return;
-                };
-                if !is_latex_file(&tex_file) {
-                    return;
-                }
-                if self.is_compiling {
-                    self.live_compile_pending = true;
-                    return;
-                }
-                self.start_compile(tex_file, true, &sender);
             }
             AppMsg::CloseRequested => {
                 if self.is_dirty {
@@ -971,16 +965,9 @@ impl Component for App {
             },
             AppMsg::ToggleSidebar => {
                 if self.sidebar_visible {
-                    self.hide_sidebar(&sender);
+                    self.hide_sidebar();
                 } else {
                     self.show_sidebar(&sender);
-                }
-            }
-            AppMsg::FinishHideSidebar(generation) => {
-                if generation == self.sidebar_close_gen && !self.sidebar_visible {
-                    let widget = self.file_tree.widget();
-                    widget.set_visible(false);
-                    widget.remove_css_class("folder-droplet-closing");
                 }
             }
             AppMsg::SetWordWrap(active) => {
@@ -1052,7 +1039,7 @@ impl Component for App {
                     let launcher = gtk::FileLauncher::new(Some(&file));
                     launcher.launch(Some(root), gio::Cancellable::NONE, |_| {});
                 } else if self.current_file.as_ref() == Some(&path) {
-                    // Already open in the editor.
+                    self.focus_editor();
                 } else if self.is_dirty {
                     self.confirm_unsaved_changes(PendingAction::OpenFile(path), &sender, root);
                 } else {
@@ -1064,7 +1051,7 @@ impl Component for App {
                     self.hide_source_control(&sender);
                 }
                 if self.sidebar_visible {
-                    self.hide_sidebar(&sender);
+                    self.hide_sidebar();
                 }
                 if self.log_visible {
                     self.hide_log(&sender);
@@ -1197,7 +1184,7 @@ impl Component for App {
                     return;
                 }
 
-                self.start_compile(tex_file, false, &sender);
+                self.start_compile(tex_file, &sender);
             }
             AppMsg::ToggleSourceControl => {
                 if self.source_control_visible {
@@ -1218,7 +1205,7 @@ impl Component for App {
                     .copyright("© 2026 RuTex Contributors")
                     .license_type(gtk::License::Gpl30)
                     .release_notes_version(APP_VERSION)
-                    .release_notes("<p>Initial alpha release with Git source control.</p>")
+                    .release_notes("<p>Attached project sidebar, arrow-key editor navigation, and removal of live preview.</p>")
                     .build();
                 dialog.present(Some(root));
             }
@@ -1286,7 +1273,6 @@ impl Component for App {
                     Ok(contents) => {
                         self.compile_gen = self.compile_gen.wrapping_add(1);
                         self.is_compiling = false;
-                        self.live_compile_pending = false;
                         self.buffer.begin_irreversible_action();
                         self.buffer.set_text(&contents);
                         self.buffer.end_irreversible_action();
@@ -1307,6 +1293,7 @@ impl Component for App {
                         if pdf_path.exists() {
                             self.pdf_preview.emit(PdfPreviewMsg::Load(pdf_path));
                         }
+                        self.focus_editor();
                     }
                     Err(err) => {
                         self.status_text = if err.kind() == std::io::ErrorKind::InvalidData {
@@ -1350,13 +1337,6 @@ impl Component for App {
 
                 if let Some(pdf_path) = pdf_path {
                     self.pdf_preview.emit(PdfPreviewMsg::Load(pdf_path));
-                }
-
-                if self.live_compile_pending && self.live_preview && self.is_dirty {
-                    self.live_compile_pending = false;
-                    self.schedule_live_compile(&sender);
-                } else {
-                    self.live_compile_pending = false;
                 }
 
                 // Notify via GNOME / Notification portal when the window is unfocused.
@@ -1523,21 +1503,10 @@ impl App {
         }
     }
 
-    fn schedule_live_compile(&mut self, sender: &ComponentSender<Self>) {
-        if !self.live_preview
-            || self
-                .current_file
-                .as_deref()
-                .is_none_or(|path| !is_latex_file(path))
-        {
-            return;
+    fn focus_editor(&self) {
+        if let Some(view) = &self.source_view {
+            view.grab_focus();
         }
-        let generation = self.live_compile_gen.get().wrapping_add(1);
-        self.live_compile_gen.set(generation);
-        let live_sender = sender.clone();
-        glib::timeout_add_local_once(Duration::from_millis(LIVE_COMPILE_DEBOUNCE_MS), move || {
-            live_sender.input(AppMsg::LiveCompileTrigger(generation));
-        });
     }
 
     fn append_log(&self, text: &str) {
@@ -1547,12 +1516,7 @@ impl App {
         self.log_view.scroll_mark_onscreen(&self.log_end_mark);
     }
 
-    fn start_compile(
-        &mut self,
-        tex_file: PathBuf,
-        background: bool,
-        sender: &ComponentSender<Self>,
-    ) {
+    fn start_compile(&mut self, tex_file: PathBuf, sender: &ComponentSender<Self>) {
         if self.is_dirty && !self.save_to_path(tex_file.clone()) {
             return;
         }
@@ -1560,15 +1524,9 @@ impl App {
         self.compile_gen = self.compile_gen.wrapping_add(1);
         let generation = self.compile_gen;
         self.is_compiling = true;
-        self.status_text = if background {
-            "Updating preview…".to_string()
-        } else {
-            "Compiling with latexmk…".to_string()
-        };
+        self.status_text = "Compiling with latexmk…".to_string();
         self.log_buffer.set_text("");
-        if !background {
-            self.show_log();
-        }
+        self.show_log();
 
         let options = CompileOptions::new(tex_file);
         sender.command(move |out, _shutdown| async move {
@@ -1626,29 +1584,15 @@ impl App {
         if self.source_control_visible {
             self.hide_source_control(sender);
         }
-        self.sidebar_close_gen = self.sidebar_close_gen.wrapping_add(1);
         self.sidebar_visible = true;
-        let widget = self.file_tree.widget();
-        widget.remove_css_class("folder-droplet-closing");
-        widget.set_visible(true);
-        widget.add_css_class("folder-droplet-open");
     }
 
-    fn hide_sidebar(&mut self, sender: &ComponentSender<Self>) {
-        let widget = self.file_tree.widget();
-        if !self.sidebar_visible && !widget.is_visible() {
+    fn hide_sidebar(&mut self) {
+        if !self.sidebar_visible {
             return;
         }
-        self.sidebar_close_gen = self.sidebar_close_gen.wrapping_add(1);
-        let generation = self.sidebar_close_gen;
         self.sidebar_visible = false;
-        widget.remove_css_class("folder-droplet-open");
-        widget.add_css_class("folder-droplet-closing");
-
-        let close_sender = sender.clone();
-        glib::timeout_add_local_once(Duration::from_millis(DROPLET_CLOSE_MS), move || {
-            close_sender.input(AppMsg::FinishHideSidebar(generation));
-        });
+        self.focus_editor();
     }
 
     fn git_project_dir(&self) -> Option<PathBuf> {
@@ -1661,7 +1605,7 @@ impl App {
 
     fn show_source_control(&mut self, sender: &ComponentSender<Self>) {
         if self.sidebar_visible {
-            self.hide_sidebar(sender);
+            self.hide_sidebar();
         }
         self.source_control_close_gen = self.source_control_close_gen.wrapping_add(1);
         self.source_control_visible = true;

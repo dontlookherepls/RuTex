@@ -112,6 +112,12 @@ headerbar {
     }
 }
 
+.rutex-sidebar {
+    background-color: @sidebar_bg_color;
+    color: @sidebar_fg_color;
+    border-right: 1px solid alpha(@borders, 0.9);
+}
+
 .rutex-sidebar-header {
     padding: 12px 10px 8px 14px;
     background-color: alpha(@window_fg_color, 0.03);

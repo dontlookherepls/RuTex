@@ -43,13 +43,11 @@ impl FileTree {
             Rc::new(RefCell::new(HashMap::new()));
 
         let root_widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        root_widget.set_width_request(310);
-        root_widget.set_height_request(420);
+        root_widget.set_width_request(300);
         root_widget.set_hexpand(false);
-        root_widget.set_vexpand(false);
-        root_widget.set_visible(false);
+        root_widget.set_vexpand(true);
         root_widget.set_overflow(gtk::Overflow::Hidden);
-        root_widget.add_css_class("folder-droplet");
+        root_widget.add_css_class("rutex-sidebar");
 
         let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         header.add_css_class("rutex-sidebar-header");
@@ -110,7 +108,7 @@ impl FileTree {
         scrolled.set_vexpand(true);
         scrolled.set_hexpand(false);
         scrolled.set_propagate_natural_width(false);
-        scrolled.set_max_content_width(310);
+        scrolled.set_max_content_width(300);
         scrolled.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         scrolled.set_child(Some(&list_box));
 
