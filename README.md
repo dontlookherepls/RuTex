@@ -5,8 +5,10 @@ A GNOME-native LaTeX editor written in Rust with Relm4, GTK4, libadwaita and Pop
 ## Run
 
 ```sh
-nix run github:dontlookherepls/RuTex
+nix run --accept-flake-config github:dontlookherepls/RuTex
 ```
+
+Prebuilt binaries are available from the [rutex.cachix.org](https://rutex.cachix.org) binary cache.
 
 Or enter the development shell:
 

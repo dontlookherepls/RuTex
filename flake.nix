@@ -1,6 +1,13 @@
 {
   description = "RuTex — a GNOME-native LaTeX editor written in Rust with Relm4";
 
+  nixConfig = {
+    extra-substituters = [ "https://rutex.cachix.org" ];
+    extra-trusted-public-keys = [
+      "rutex.cachix.org-1:k00Wk9SkVWSnbKTSJTN5Bpru6dw1qWk/PE20kedO8V0="
+    ];
+  };
+
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
