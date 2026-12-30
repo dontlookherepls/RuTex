@@ -2,45 +2,53 @@
 
 A GNOME-native LaTeX editor written in Rust with Relm4, GTK4, libadwaita and Poppler.
 
-## Nix flake
+## NixOS and Nix
 
-Run directly from GitHub:
-
-```sh
-nix run --accept-flake-config github:dontlookherepls/RuTex
-```
-
-Build and run the built package:
+Run it from the flake. Nix asks whether to use RuTex's binary cache; without it, the first run builds the app from source:
 
 ```sh
-nix build --accept-flake-config github:dontlookherepls/RuTex
-./result/bin/rutex-app
+nix run github:dontlookherepls/RuTex
 ```
 
-Install it into your Nix profile:
+On NixOS, add the flake as an input:
+
+```nix
+# flake.nix
+inputs.rutex.url = "github:dontlookherepls/RuTex";
+```
+
+And enable the binary cache so Nix downloads the prebuilt package instead of compiling it:
+
+```nix
+# configuration.nix
+nix.settings = {
+  substituters = [ "https://rutex.cachix.org" ];
+  trusted-public-keys = [ "rutex.cachix.org-1:k00Wk9SkVWSnbKTSJTN5Bpru6dw1qWk/PE20kedO8V0=" ];
+};
+```
+
+On other systems, enable the cache with Cachix:
 
 ```sh
-nix profile install --accept-flake-config github:dontlookherepls/RuTex
+cachix use rutex
 ```
 
-Or enter the development shell:
-
-```sh
-nix develop
-cargo run
-```
-
-## Binary cache (Cachix)
-
-Prebuilt packages are published to the public [rutex.cachix.org](https://rutex.cachix.org) cache. The flake already configures this substituter and its public key; passing `--accept-flake-config` tells Nix to trust the flake's cache settings so it downloads the prebuilt package instead of compiling locally.
-
-To enable the cache for all Nix commands instead, run:
+Or, if Cachix isn't installed:
 
 ```sh
 nix run nixpkgs#cachix -- use rutex
 ```
 
-After that you can omit `--accept-flake-config` when running the flake.
+The flake also configures the cache automatically; pass `--accept-flake-config` if Nix doesn't ask to trust it.
+
+`nix flake update` and a rebuild install new versions.
+
+## Development
+
+```sh
+nix develop
+cargo run
+```
 
 ## License
 
