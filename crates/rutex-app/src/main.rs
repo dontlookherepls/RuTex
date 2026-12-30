@@ -28,7 +28,7 @@ use source_control::{GitConnectRequest, SourceControl};
 use sourceview5::prelude::*;
 use style::load_app_css;
 
-const APP_VERSION: &str = "alpha 0.1.1";
+const APP_VERSION: &str = "alpha 0.1.2";
 const PANEL_ANIMATION_MS: u32 = 220;
 const OPEN_LOADING_DELAY_MS: u64 = 300;
 const LOG_FLUSH_INTERVAL_MS: u64 = 40;
@@ -1339,7 +1339,7 @@ impl Component for App {
                     .copyright("© 2026 RuTex Contributors")
                     .license_type(gtk::License::Gpl30)
                     .release_notes_version(APP_VERSION)
-                    .release_notes("<p>Attached project sidebar, arrow-key editor navigation, and removal of live preview.</p>")
+                    .release_notes("<p>Optimized memory use, removed printing, refreshed the terminal and file tree, and fixed arrow-key navigation.</p>")
                     .build();
                 dialog.present(Some(root));
             }

@@ -21,6 +21,11 @@
     <display_length compare="ge">360</display_length>
   </requires>
   <releases>
+    <release version="0.1.2-alpha" date="2026-12-30" type="development">
+      <description>
+        <p>Optimized memory use, removed printing, refreshed the terminal and file tree, and fixed arrow-key navigation.</p>
+      </description>
+    </release>
     <release version="0.1.1-alpha" date="2026-12-30" type="development">
       <description>
         <p>Attached project sidebar, arrow-key editor navigation, and removal of live preview.</p>
