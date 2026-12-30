@@ -84,8 +84,8 @@ impl SourceControl {
         on_open_file: impl Fn(PathBuf) + 'static,
     ) -> Self {
         let root_widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        root_widget.set_width_request(330);
-        root_widget.set_height_request(430);
+        root_widget.set_width_request(390);
+        root_widget.set_height_request(560);
         root_widget.set_hexpand(false);
         root_widget.set_vexpand(false);
         root_widget.set_visible(false);

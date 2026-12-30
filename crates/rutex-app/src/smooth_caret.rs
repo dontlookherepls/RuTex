@@ -316,7 +316,9 @@ fn refresh_caret(
 
 pub fn install_smooth_caret(view: &sourceview5::View, caret_layer: &gtk::Fixed) {
     let state = Rc::new(RefCell::new(CaretState::new()));
-    view.set_cursor_visible(false);
+    // Keep GTK's cursor flag enabled so arrow-key navigation continues to work,
+    // but paint the native caret transparent while our smooth caret is active.
+    view.add_css_class("smooth-caret");
 
     let caret_canvas = gtk::DrawingArea::new();
     caret_canvas.set_can_target(false);

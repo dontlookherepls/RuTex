@@ -1,5 +1,47 @@
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+
+const MAX_RETAINED_LOG_BYTES: usize = 128 * 1024;
+const GENERATED_EXTENSIONS: &[&str] = &[
+    "aux",
+    "log",
+    "out",
+    "toc",
+    "lof",
+    "lot",
+    "fls",
+    "fdb_latexmk",
+    "synctex.gz",
+    "synctex(busy)",
+    "bbl",
+    "blg",
+    "bcf",
+    "run.xml",
+    "xdv",
+    "nav",
+    "snm",
+    "idx",
+    "ind",
+    "ilg",
+    "glo",
+    "gls",
+    "glg",
+    "glsdefs",
+    "spl",
+    "brf",
+    "vrb",
+    "thm",
+    "loa",
+    "mlf",
+    "mlt",
+    "pyg",
+    "hg",
+    "acn",
+    "acr",
+    "alg",
+    "bbl-SAVE-ERROR",
+];
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
@@ -84,40 +126,58 @@ where
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
 
-    let read_stdout = async {
-        let mut out_log = String::new();
-        if let Some(stdout) = stdout {
-            let mut lines = BufReader::new(stdout).lines();
-            while let Some(line) = lines.next_line().await? {
-                on_line(&line);
-                out_log.push_str(&line);
-                out_log.push('\n');
-            }
-        }
-        Ok::<String, std::io::Error>(out_log)
-    };
+    let mut stdout_lines = stdout.map(|stream| BufReader::new(stream).lines());
+    let mut stderr_lines = stderr.map(|stream| BufReader::new(stream).lines());
+    let mut stdout_open = stdout_lines.is_some();
+    let mut stderr_open = stderr_lines.is_some();
+    let mut log = String::new();
 
-    let read_stderr = async {
-        let mut err_lines = Vec::new();
-        if let Some(stderr) = stderr {
-            let mut lines = BufReader::new(stderr).lines();
-            while let Some(line) = lines.next_line().await? {
-                err_lines.push(line);
+    // Stream both pipes line-by-line into one bounded buffer. This keeps the
+    // callback ordering deterministic and avoids collecting unbounded stderr.
+    while stdout_open || stderr_open {
+        let next = tokio::select! {
+            line = async {
+                match stdout_lines.as_mut() {
+                    Some(lines) => lines.next_line().await,
+                    None => Ok(None),
+                }
+            }, if stdout_open => {
+                match line? {
+                    Some(line) => Some(line),
+                    None => {
+                        stdout_open = false;
+                        None
+                    }
+                }
             }
-        }
-        Ok::<Vec<String>, std::io::Error>(err_lines)
-    };
+            line = async {
+                match stderr_lines.as_mut() {
+                    Some(lines) => lines.next_line().await,
+                    None => Ok(None),
+                }
+            }, if stderr_open => {
+                match line? {
+                    Some(line) => Some(line),
+                    None => {
+                        stderr_open = false;
+                        None
+                    }
+                }
+            }
+        };
 
-    let (stdout_res, stderr_res) = tokio::join!(read_stdout, read_stderr);
-    let mut log = stdout_res?;
-    for line in stderr_res? {
-        on_line(&line);
-        log.push_str(&line);
-        log.push('\n');
+        if let Some(line) = next {
+            on_line(&line);
+            append_retained_line(&mut log, &line);
+        }
     }
 
     let status = child.wait().await?;
     let success = status.success();
+
+    // Keep the project folder free of LaTeX auxiliary files. Only the final PDF
+    // is kept next to the source; everything else is temporary build output.
+    cleanup_generated_files(&options.tex_file, options.output_dir.as_deref());
 
     let pdf_path = success
         .then(|| expected_pdf_path(&options.tex_file, options.output_dir.as_deref()))
@@ -132,6 +192,24 @@ where
     })
 }
 
+fn append_retained_line(log: &mut String, line: &str) {
+    if log.len() >= MAX_RETAINED_LOG_BYTES {
+        return;
+    }
+    let remaining = MAX_RETAINED_LOG_BYTES - log.len();
+    if line.len() < remaining {
+        log.push_str(line);
+        log.push('\n');
+    } else {
+        let mut end = remaining.min(line.len());
+        while end > 0 && !line.is_char_boundary(end) {
+            end -= 1;
+        }
+        log.push_str(&line[..end]);
+        log.push_str("…\n");
+    }
+}
+
 fn expected_pdf_path(tex_file: &Path, output_dir: Option<&Path>) -> Option<PathBuf> {
     let stem = tex_file.file_stem()?;
     let base_dir = match output_dir {
@@ -142,4 +220,28 @@ fn expected_pdf_path(tex_file: &Path, output_dir: Option<&Path>) -> Option<PathB
             .unwrap_or_else(|| Path::new(".")),
     };
     Some(base_dir.join(stem).with_extension("pdf"))
+}
+
+fn cleanup_generated_files(tex_file: &Path, output_dir: Option<&Path>) {
+    let Some(stem) = tex_file.file_stem() else {
+        return;
+    };
+    let work_dir = tex_file
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let base_dir_buf;
+    let base_dir = match output_dir {
+        Some(dir) if dir.is_absolute() => dir,
+        Some(dir) => {
+            base_dir_buf = work_dir.join(dir);
+            &base_dir_buf
+        }
+        None => work_dir,
+    };
+
+    for ext in GENERATED_EXTENSIONS {
+        let path = base_dir.join(format!("{}.{ext}", stem.to_string_lossy()));
+        let _ = fs::remove_file(path);
+    }
 }

@@ -7,6 +7,7 @@ mod style;
 
 use std::cell::Cell;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -28,10 +29,12 @@ use sourceview5::prelude::*;
 use style::load_app_css;
 
 const APP_VERSION: &str = "alpha 0.1.1";
-const DROPLET_CLOSE_MS: u64 = 200;
+const PANEL_ANIMATION_MS: u32 = 220;
 const OPEN_LOADING_DELAY_MS: u64 = 300;
 const LOG_FLUSH_INTERVAL_MS: u64 = 40;
 const LOG_FLUSH_MAX_BYTES: usize = 4096;
+const SAVE_CHUNK_CHARS: i32 = 64 * 1024;
+const MAX_LOG_CHARS: i32 = 200_000;
 
 const SAMPLE_DOCUMENT: &str = r#"\documentclass{article}
 \usepackage[utf8]{inputenc}
@@ -84,7 +87,7 @@ struct App {
     word_wrap: bool,
     beige_editor: bool,
     log_visible: bool,
-    log_close_gen: u64,
+    log_anim: Option<adw::TimedAnimation>,
     compile_after_save: bool,
     pending_action: Option<PendingAction>,
     open_generation: u64,
@@ -92,7 +95,7 @@ struct App {
     loading_dialog: Option<LoadingDialog>,
     source_control: SourceControl,
     source_control_visible: bool,
-    source_control_close_gen: u64,
+    source_control_anim: Option<adw::TimedAnimation>,
     git_busy: bool,
     git_auth: Option<GitAuth>,
     git_status: GitStatus,
@@ -174,16 +177,13 @@ enum AppMsg {
     },
     Compile,
     ToggleLog,
-    FinishHideLog(u64),
     EscapePressed,
     OpenPdfExternal,
     ShowPdfInFolder,
-    PrintPdf,
     ReloadPdf,
     SetThemeMatch(bool),
     PdfPageCount(usize),
     ToggleSourceControl,
-    FinishHideSourceControl(u64),
     ShowAbout,
     GitConnectRequested,
     GitConnectConfirmed(GitConnectRequest),
@@ -225,15 +225,21 @@ fn entry_field(title: &str, entry: &gtk::Entry) -> gtk::Box {
     container
 }
 
-fn buffer_text(buffer: &sourceview5::Buffer) -> String {
-    let start = buffer.start_iter();
-    let end = buffer.end_iter();
-    buffer.text(&start, &end, true).to_string()
-}
-
 fn write_buffer_to_file(buffer: &sourceview5::Buffer, path: &Path) -> std::io::Result<()> {
-    let contents = buffer_text(buffer);
-    fs::write(path, contents)
+    // Stream the buffer in bounded chunks instead of materialising a second
+    // full-file copy in memory. This keeps peak RAM low for very large files.
+    let mut file = fs::File::create(path)?;
+    let end_offset = buffer.end_iter().offset();
+    let mut offset = buffer.start_iter().offset();
+    while offset < end_offset {
+        let next_offset = (offset + SAVE_CHUNK_CHARS).min(end_offset);
+        let start = buffer.iter_at_offset(offset);
+        let end = buffer.iter_at_offset(next_offset);
+        let chunk = buffer.text(&start, &end, true);
+        file.write_all(chunk.as_bytes())?;
+        offset = next_offset;
+    }
+    file.flush()
 }
 
 fn window_title(current_file: &Option<PathBuf>, is_dirty: bool) -> String {
@@ -296,6 +302,117 @@ fn page_count_text(page_count: usize) -> String {
     }
 }
 
+fn animate_panel<T: IsA<gtk::Widget>>(
+    widget: &T,
+    show: bool,
+    rest_margin: i32,
+    slot: &mut Option<adw::TimedAnimation>,
+) {
+    if show && widget.is_visible() && widget.opacity() >= 0.999 {
+        widget.set_margin_bottom(rest_margin);
+        return;
+    }
+    if !show && !widget.is_visible() {
+        return;
+    }
+
+    if let Some(previous) = slot.take() {
+        previous.pause();
+    }
+
+    let widget = widget.clone().upcast::<gtk::Widget>();
+    if show {
+        if !widget.is_visible() {
+            widget.set_opacity(0.0);
+            widget.set_margin_bottom(0);
+        }
+        widget.set_visible(true);
+    }
+
+    let from = widget.opacity().clamp(0.0, 1.0);
+    let to = if show { 1.0 } else { 0.0 };
+    let target_widget = widget.clone();
+    let target = adw::CallbackAnimationTarget::new(move |value| {
+        let value = value.clamp(0.0, 1.0);
+        target_widget.set_opacity(value);
+        target_widget.set_margin_bottom((value * rest_margin as f64).round() as i32);
+    });
+
+    let animation = adw::TimedAnimation::new(&widget, from, to, PANEL_ANIMATION_MS, target);
+    animation.set_easing(if show {
+        adw::Easing::EaseOutCubic
+    } else {
+        adw::Easing::EaseInCubic
+    });
+    let finish_widget = widget.clone();
+    animation.connect_done(move |_| {
+        if show {
+            finish_widget.set_opacity(1.0);
+            finish_widget.set_margin_bottom(rest_margin);
+        } else {
+            finish_widget.set_visible(false);
+            finish_widget.set_opacity(0.0);
+            finish_widget.set_margin_bottom(0);
+        }
+    });
+    animation.play();
+    *slot = Some(animation);
+}
+
+fn make_git_button() -> gtk::ToggleButton {
+    let button = gtk::ToggleButton::new();
+
+    let content = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    content.set_halign(gtk::Align::Center);
+    content.set_valign(gtk::Align::Center);
+
+    let glyph = gtk::DrawingArea::new();
+    glyph.set_content_width(16);
+    glyph.set_content_height(16);
+    glyph.set_halign(gtk::Align::Center);
+    glyph.set_valign(gtk::Align::Center);
+    glyph.set_draw_func(|area, cr, _width, height| {
+        let color = area.color();
+        cr.set_source_rgba(
+            color.red() as f64,
+            color.green() as f64,
+            color.blue() as f64,
+            color.alpha() as f64,
+        );
+        cr.set_line_width(1.6);
+        cr.set_line_cap(gtk::cairo::LineCap::Round);
+        cr.set_line_join(gtk::cairo::LineJoin::Round);
+
+        let top = 3.0_f64;
+        let bottom = height as f64 - 3.0;
+        let stem_x = 5.0_f64;
+
+        // Main branch.
+        cr.move_to(stem_x, top);
+        cr.line_to(stem_x, bottom);
+        let _ = cr.stroke();
+
+        // Side branch curving out from the main branch.
+        cr.move_to(stem_x, 8.5);
+        cr.curve_to(stem_x + 3.4, 8.5, 11.0, 7.6, 11.0, 5.0);
+        let _ = cr.stroke();
+
+        // Commit nodes.
+        for (x, y) in [(stem_x, top), (stem_x, bottom), (11.0, 4.5)] {
+            cr.arc(x, y, 1.7, 0.0, std::f64::consts::TAU);
+            let _ = cr.fill();
+        }
+    });
+
+    let label = gtk::Label::new(Some("git"));
+    label.add_css_class("git-pill-label");
+
+    content.append(&glyph);
+    content.append(&label);
+    button.set_child(Some(&content));
+    button
+}
+
 #[relm4::component]
 impl Component for App {
     type Init = ();
@@ -323,14 +440,6 @@ impl Component for App {
                         #[watch]
                         set_active: model.sidebar_visible,
                         connect_clicked => AppMsg::ToggleSidebar,
-                    },
-
-                    pack_start = &gtk::ToggleButton {
-                        set_icon_name: "folder-download-symbolic",
-                        set_tooltip_text: Some("Toggle Source Control (Ctrl+Shift+G)"),
-                        #[watch]
-                        set_active: model.source_control_visible,
-                        connect_clicked => AppMsg::ToggleSourceControl,
                     },
 
                     pack_start = &gtk::Button {
@@ -375,26 +484,30 @@ impl Component for App {
                 #[wrap(Some)]
                 set_content = &gtk::Overlay {
                     #[wrap(Some)]
-                    set_child = &gtk::Box {
-                        set_orientation: gtk::Orientation::Horizontal,
+                    set_child = &gtk::Paned::new(gtk::Orientation::Horizontal) {
+                        set_wide_handle: true,
+                        set_position: 300,
                         set_hexpand: true,
                         set_vexpand: true,
+                        set_margin_all: 8,
 
-                        append = &gtk::Revealer {
-                            set_transition_type: gtk::RevealerTransitionType::SlideRight,
-                            set_transition_duration: 220,
-                            set_overflow: gtk::Overflow::Hidden,
+                        #[wrap(Some)]
+                        set_start_child = &gtk::Box {
                             #[watch]
-                            set_reveal_child: model.sidebar_visible,
-                            set_child: Some(model.file_tree.widget()),
+                            set_visible: model.sidebar_visible,
+                            set_overflow: gtk::Overflow::Hidden,
+                            set_hexpand: false,
+                            set_vexpand: true,
+
+                            append = model.file_tree.widget(),
                         },
 
-                        append = &gtk::Paned::new(gtk::Orientation::Horizontal) {
+                        #[wrap(Some)]
+                        set_end_child = &gtk::Paned::new(gtk::Orientation::Horizontal) {
                             set_wide_handle: true,
                             set_position: 560,
                             set_hexpand: true,
                             set_vexpand: true,
-                            set_margin_all: 8,
 
                             #[wrap(Some)]
                             set_start_child = &gtk::Overlay {
@@ -452,29 +565,36 @@ impl Component for App {
 
                     add_overlay = &model.source_control.widget().clone() {
                         set_halign: gtk::Align::Start,
-                        set_valign: gtk::Align::Start,
-                        set_margin_start: 10,
-                        set_margin_top: 10,
+                        set_valign: gtk::Align::End,
+                        set_margin_start: 14,
+                        set_margin_bottom: 14,
                     },
 
                     add_overlay = &model.log_droplet.clone() {
                         set_orientation: gtk::Orientation::Vertical,
                         set_halign: gtk::Align::End,
                         set_valign: gtk::Align::End,
-                        set_margin_end: 10,
-                        set_margin_bottom: 10,
-                        set_width_request: 640,
-                        set_height_request: 320,
+                        set_margin_end: 12,
+                        set_margin_bottom: 12,
+                        set_width_request: 660,
+                        set_height_request: 340,
                         set_visible: false,
                         add_css_class: "log-droplet",
 
                         gtk::Box {
                             set_orientation: gtk::Orientation::Horizontal,
                             set_spacing: 6,
-                            set_margin_start: 14,
+                            set_margin_start: 12,
                             set_margin_end: 6,
                             set_margin_top: 8,
-                            set_margin_bottom: 4,
+                            set_margin_bottom: 8,
+                            add_css_class: "log-header",
+
+                            gtk::Label {
+                                set_label: "● ● ●",
+                                add_css_class: "log-dots",
+                                set_valign: gtk::Align::Center,
+                            },
 
                             gtk::Image {
                                 set_icon_name: Some("utilities-terminal-symbolic"),
@@ -482,26 +602,38 @@ impl Component for App {
                             },
 
                             gtk::Label {
-                                set_label: "Build Output",
+                                set_label: "Terminal",
                                 add_css_class: "heading",
+                                add_css_class: "log-title",
                                 set_hexpand: true,
                                 set_halign: gtk::Align::Start,
                             },
-                        },
 
-                        gtk::Separator::new(gtk::Orientation::Horizontal),
+                            gtk::Button {
+                                set_icon_name: "window-close-symbolic",
+                                set_tooltip_text: Some("Close Terminal"),
+                                add_css_class: "flat",
+                                add_css_class: "terminal-close",
+                                connect_clicked => AppMsg::ToggleLog,
+                            },
+                        },
 
                         gtk::ScrolledWindow {
                             set_vexpand: true,
                             set_hexpand: true,
+                            set_policy: (gtk::PolicyType::Automatic, gtk::PolicyType::Automatic),
 
                             #[local_ref]
                             log_view -> gtk::TextView {
                                 set_editable: false,
                                 set_cursor_visible: false,
                                 set_monospace: true,
-                                set_wrap_mode: gtk::WrapMode::WordChar,
-                                set_margin_all: 10,
+                                set_wrap_mode: gtk::WrapMode::None,
+                                set_margin_all: 12,
+                                set_left_margin: 14,
+                                set_right_margin: 14,
+                                set_pixels_below_lines: 2,
+                                add_css_class: "terminal-view",
                             },
                         },
                     },
@@ -511,6 +643,24 @@ impl Component for App {
                     set_orientation: gtk::Orientation::Horizontal,
                     set_spacing: 6,
                     add_css_class: "rutex-bottom-bar",
+
+                    #[local_ref]
+                    git_button -> gtk::ToggleButton {
+                        set_tooltip_text: Some("Toggle Git / Source Control (Ctrl+Shift+G)"),
+                        add_css_class: "flat",
+                        add_css_class: "git-pill",
+                        set_valign: gtk::Align::Center,
+                        #[watch]
+                        set_active: model.source_control_visible,
+                        connect_clicked => AppMsg::ToggleSourceControl,
+                    },
+
+                    gtk::Label {
+                        set_label: "|",
+                        add_css_class: "bottom-bar-separator",
+                        add_css_class: "dim-label",
+                        set_valign: gtk::Align::Center,
+                    },
 
                     gtk::Box {
                         set_orientation: gtk::Orientation::Horizontal,
@@ -523,8 +673,9 @@ impl Component for App {
                             set_label: &model.status_text,
                             add_css_class: "dim-label",
                             add_css_class: "caption",
+                            add_css_class: "status-indicator",
                             set_ellipsize: gtk::pango::EllipsizeMode::End,
-                            set_margin_start: 6,
+                            set_margin_start: 2,
                             set_halign: gtk::Align::Start,
                         },
 
@@ -550,7 +701,7 @@ impl Component for App {
 
                     gtk::ToggleButton {
                         set_icon_name: "utilities-terminal-symbolic",
-                        set_tooltip_text: Some("Toggle Build Output"),
+                        set_tooltip_text: Some("Toggle Terminal"),
                         add_css_class: "flat",
                         #[watch]
                         set_active: model.log_visible,
@@ -646,7 +797,7 @@ impl Component for App {
 
         let pdf_preview = PdfPreview::builder()
             .launch(())
-            .forward(sender.input_sender(), |count| AppMsg::PdfPageCount(count));
+            .forward(sender.input_sender(), AppMsg::PdfPageCount);
 
         let primary_menu = gio::Menu::new();
         primary_menu.append(Some("Save As…"), Some("win.save-as"));
@@ -657,7 +808,6 @@ impl Component for App {
         pdf_section.append(Some("Reload PDF"), Some("win.reload-pdf"));
         pdf_section.append(Some("Open PDF Externally"), Some("win.open-pdf"));
         pdf_section.append(Some("Show PDF in Folder"), Some("win.show-folder"));
-        pdf_section.append(Some("Print PDF…"), Some("win.print-pdf"));
         pdf_section.append(Some("Match GTK Theme Colors"), Some("win.match-theme"));
         primary_menu.append_section(None, &pdf_section);
 
@@ -708,13 +858,6 @@ impl Component for App {
             show_folder_sender.input(AppMsg::ShowPdfInFolder);
         });
         actions.add_action(&show_folder_action);
-
-        let print_pdf_action = gio::SimpleAction::new("print-pdf", None);
-        let print_pdf_sender = sender.clone();
-        print_pdf_action.connect_activate(move |_, _| {
-            print_pdf_sender.input(AppMsg::PrintPdf);
-        });
-        actions.add_action(&print_pdf_action);
 
         let reload_pdf_action = gio::SimpleAction::new("reload-pdf", None);
         let reload_pdf_sender = sender.clone();
@@ -784,7 +927,6 @@ impl Component for App {
         app.set_accels_for_action("win.save", &["<Primary>s"]);
         app.set_accels_for_action("win.save-as", &["<Primary><Shift>s"]);
         app.set_accels_for_action("win.compile", &["<Primary>b", "F5"]);
-        app.set_accels_for_action("win.print-pdf", &["<Primary>p"]);
         app.set_accels_for_action("win.toggle-sidebar", &["<Primary><Shift>e"]);
         app.set_accels_for_action("win.toggle-source-control", &["<Primary><Shift>g"]);
         app.set_accels_for_action("win.word-wrap", &["<Alt>z"]);
@@ -829,7 +971,7 @@ impl Component for App {
             word_wrap: true,
             beige_editor: false,
             log_visible: false,
-            log_close_gen: 0,
+            log_anim: None,
             compile_after_save: false,
             pending_action: None,
             open_generation: 0,
@@ -837,7 +979,7 @@ impl Component for App {
             loading_dialog: None,
             source_control,
             source_control_visible: false,
-            source_control_close_gen: 0,
+            source_control_anim: None,
             git_busy: false,
             git_auth: None,
             git_status: GitStatus::default(),
@@ -847,6 +989,7 @@ impl Component for App {
             git_need_fetch: false,
         };
 
+        let git_button = make_git_button();
         let widgets = view_output!();
         model.source_view = Some(widgets.source_view.clone());
 
@@ -1048,26 +1191,20 @@ impl Component for App {
             }
             AppMsg::EscapePressed => {
                 if self.source_control_visible {
-                    self.hide_source_control(&sender);
+                    self.hide_source_control();
                 }
                 if self.sidebar_visible {
                     self.hide_sidebar();
                 }
                 if self.log_visible {
-                    self.hide_log(&sender);
+                    self.hide_log();
                 }
             }
             AppMsg::ToggleLog => {
                 if self.log_visible {
-                    self.hide_log(&sender);
+                    self.hide_log();
                 } else {
                     self.show_log();
-                }
-            }
-            AppMsg::FinishHideLog(generation) => {
-                if generation == self.log_close_gen && !self.log_visible {
-                    self.log_droplet.set_visible(false);
-                    self.log_droplet.remove_css_class("log-droplet-closing");
                 }
             }
             AppMsg::OpenPdfExternal => {
@@ -1075,9 +1212,6 @@ impl Component for App {
             }
             AppMsg::ShowPdfInFolder => {
                 self.pdf_preview.emit(PdfPreviewMsg::ShowInFolder);
-            }
-            AppMsg::PrintPdf => {
-                self.pdf_preview.emit(PdfPreviewMsg::Print);
             }
             AppMsg::ReloadPdf => {
                 self.pdf_preview.emit(PdfPreviewMsg::Reload);
@@ -1188,7 +1322,7 @@ impl Component for App {
             }
             AppMsg::ToggleSourceControl => {
                 if self.source_control_visible {
-                    self.hide_source_control(&sender);
+                    self.hide_source_control();
                 } else {
                     self.show_source_control(&sender);
                 }
@@ -1208,13 +1342,6 @@ impl Component for App {
                     .release_notes("<p>Attached project sidebar, arrow-key editor navigation, and removal of live preview.</p>")
                     .build();
                 dialog.present(Some(root));
-            }
-            AppMsg::FinishHideSourceControl(generation) => {
-                if generation == self.source_control_close_gen && !self.source_control_visible {
-                    let widget = self.source_control.widget();
-                    widget.set_visible(false);
-                    widget.remove_css_class("folder-droplet-closing");
-                }
             }
             AppMsg::GitConnectRequested => {
                 self.show_connect_dialog(&sender, root);
@@ -1512,6 +1639,19 @@ impl App {
     fn append_log(&self, text: &str) {
         let mut end = self.log_buffer.end_iter();
         self.log_buffer.insert(&mut end, text);
+
+        // Build logs can be very long. Trim the oldest output so RAM use stays
+        // bounded while the most recent diagnostics remain visible.
+        let count = self.log_buffer.char_count();
+        if count > MAX_LOG_CHARS {
+            let excess = count - MAX_LOG_CHARS;
+            let mut start = self.log_buffer.start_iter();
+            let mut trim_end = self.log_buffer.start_iter();
+            trim_end.forward_chars(excess);
+            self.log_buffer.delete(&mut start, &mut trim_end);
+        }
+
+        let end = self.log_buffer.end_iter();
         self.log_buffer.move_mark(&self.log_end_mark, &end);
         self.log_view.scroll_mark_onscreen(&self.log_end_mark);
     }
@@ -1581,8 +1721,9 @@ impl App {
     }
 
     fn show_sidebar(&mut self, sender: &ComponentSender<Self>) {
+        let _ = sender;
         if self.source_control_visible {
-            self.hide_source_control(sender);
+            self.hide_source_control();
         }
         self.sidebar_visible = true;
     }
@@ -1607,31 +1748,28 @@ impl App {
         if self.sidebar_visible {
             self.hide_sidebar();
         }
-        self.source_control_close_gen = self.source_control_close_gen.wrapping_add(1);
         self.source_control_visible = true;
-        let widget = self.source_control.widget();
-        widget.remove_css_class("folder-droplet-closing");
-        widget.set_visible(true);
-        widget.add_css_class("folder-droplet-open");
+        animate_panel(
+            self.source_control.widget(),
+            true,
+            14,
+            &mut self.source_control_anim,
+        );
         self.git_need_fetch = true;
         self.refresh_git_status(sender, false);
     }
 
-    fn hide_source_control(&mut self, sender: &ComponentSender<Self>) {
-        let widget = self.source_control.widget();
-        if !self.source_control_visible && !widget.is_visible() {
+    fn hide_source_control(&mut self) {
+        if !self.source_control_visible && !self.source_control.widget().is_visible() {
             return;
         }
-        self.source_control_close_gen = self.source_control_close_gen.wrapping_add(1);
-        let generation = self.source_control_close_gen;
         self.source_control_visible = false;
-        widget.remove_css_class("folder-droplet-open");
-        widget.add_css_class("folder-droplet-closing");
-
-        let close_sender = sender.clone();
-        glib::timeout_add_local_once(Duration::from_millis(DROPLET_CLOSE_MS), move || {
-            close_sender.input(AppMsg::FinishHideSourceControl(generation));
-        });
+        animate_panel(
+            self.source_control.widget(),
+            false,
+            14,
+            &mut self.source_control_anim,
+        );
     }
 
     fn schedule_git_refresh(&mut self, sender: &ComponentSender<Self>) {
@@ -1869,27 +2007,16 @@ impl App {
     }
 
     fn show_log(&mut self) {
-        self.log_close_gen = self.log_close_gen.wrapping_add(1);
         self.log_visible = true;
-        self.log_droplet.remove_css_class("log-droplet-closing");
-        self.log_droplet.set_visible(true);
-        self.log_droplet.add_css_class("log-droplet-open");
+        animate_panel(&self.log_droplet, true, 12, &mut self.log_anim);
     }
 
-    fn hide_log(&mut self, sender: &ComponentSender<Self>) {
+    fn hide_log(&mut self) {
         if !self.log_visible && !self.log_droplet.is_visible() {
             return;
         }
-        self.log_close_gen = self.log_close_gen.wrapping_add(1);
-        let generation = self.log_close_gen;
         self.log_visible = false;
-        self.log_droplet.remove_css_class("log-droplet-open");
-        self.log_droplet.add_css_class("log-droplet-closing");
-
-        let close_sender = sender.clone();
-        glib::timeout_add_local_once(Duration::from_millis(DROPLET_CLOSE_MS), move || {
-            close_sender.input(AppMsg::FinishHideLog(generation));
-        });
+        animate_panel(&self.log_droplet, false, 12, &mut self.log_anim);
     }
 
     fn show_open_dialog(&self, sender: &ComponentSender<Self>, root: &adw::ApplicationWindow) {

@@ -18,10 +18,10 @@ const ZOOM_STEP: f64 = 0.15;
 const DEFAULT_ZOOM: f64 = 1.25;
 const ZOOM_RENDER_DELAY_MS: u64 = 140;
 const PAGE_RENDER_TICK_MS: u64 = 12;
-const MAX_RENDER_PIXELS: f64 = 8_000_000.0;
-const RENDER_BANDS_PER_PAGE: usize = 8;
+const MAX_RENDER_PIXELS: f64 = 4_000_000.0;
+const RENDER_BANDS_PER_PAGE: usize = 12;
 const MIN_RENDER_BAND_ROWS: usize = 96;
-const MAX_RENDER_BAND_ROWS: usize = 512;
+const MAX_RENDER_BAND_ROWS: usize = 384;
 
 #[derive(Clone, Copy)]
 struct Rgb {
@@ -214,7 +214,7 @@ fn apply_theme_tint_rows(
     }
 
     // Cairo Format::ARgb32 stores native-endian 0xAARRGGBB pixels.
-    for chunk in data[start..end].chunks_exact_mut(4) {
+    for chunk in data[start..end].as_chunks_mut::<4>().0 {
         let px = u32::from_ne_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
         let r = (px >> 16) & 0xff;
         let g = (px >> 8) & 0xff;
@@ -374,18 +374,18 @@ impl RenderState {
         let band_end = (band_start + pending.band_rows).min(height);
         let render_scale = pending.render_scale;
 
-        if let Some(page) = self.doc.as_ref().and_then(|doc| doc.page(idx as i32)) {
-            if let Ok(offscreen) = Context::new(&pending.surface) {
-                offscreen.rectangle(
-                    0.0,
-                    band_start as f64,
-                    width as f64,
-                    (band_end - band_start) as f64,
-                );
-                let _ = offscreen.clip();
-                offscreen.scale(render_scale, render_scale);
-                page.render(&offscreen);
-            }
+        if let Some(page) = self.doc.as_ref().and_then(|doc| doc.page(idx as i32))
+            && let Ok(offscreen) = Context::new(&pending.surface)
+        {
+            offscreen.rectangle(
+                0.0,
+                band_start as f64,
+                width as f64,
+                (band_end - band_start) as f64,
+            );
+            offscreen.clip();
+            offscreen.scale(render_scale, render_scale);
+            page.render(&offscreen);
         }
 
         if key.match_theme {
@@ -504,7 +504,6 @@ pub enum PdfPreviewMsg {
     SetThemeMatch(bool),
     OpenExternal,
     ShowInFolder,
-    Print,
 }
 
 #[relm4::component(pub)]
@@ -816,52 +815,11 @@ impl SimpleComponent for PdfPreview {
                     );
                 }
             }
-            PdfPreviewMsg::Print => {
-                self.print_pdf();
-            }
         }
     }
 }
 
 impl PdfPreview {
-    fn print_pdf(&mut self) {
-        let Some(doc) = self.state.borrow().doc.clone() else {
-            return;
-        };
-
-        let n_pages = doc.n_pages().max(0);
-        if n_pages == 0 {
-            return;
-        }
-
-        let op = gtk::PrintOperation::new();
-        op.set_n_pages(n_pages);
-        op.set_use_full_page(true);
-        if let Some(job_name) = self
-            .current_path
-            .as_ref()
-            .and_then(|p| p.file_name())
-            .map(|n| n.to_string_lossy().into_owned())
-        {
-            op.set_job_name(&job_name);
-        }
-
-        op.connect_draw_page(move |_op, context, page_nr| {
-            if let Some(page) = doc.page(page_nr) {
-                let cr = context.cairo_context();
-                page.render_for_printing(&cr);
-            }
-        });
-
-        let parent = self
-            .drawing_area
-            .root()
-            .and_then(|r| r.downcast::<gtk::Window>().ok());
-        if let Err(err) = op.run(gtk::PrintOperationAction::PrintDialog, parent.as_ref()) {
-            self.error_message = Some(format!("Print failed: {err}"));
-        }
-    }
-
     fn load_pdf(&mut self, path: PathBuf) -> usize {
         let uri = gio::File::for_path(&path).uri();
         match poppler::Document::from_file(&uri, None) {

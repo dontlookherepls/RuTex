@@ -256,10 +256,9 @@ fn redact_url(url: &str) -> String {
 fn split_http_url(url: &str) -> Option<(&str, &str)> {
     let (protocol, rest) = if let Some(rest) = url.strip_prefix("https://") {
         ("https", rest)
-    } else if let Some(rest) = url.strip_prefix("http://") {
-        ("http", rest)
     } else {
-        return None;
+        let rest = url.strip_prefix("http://")?;
+        ("http", rest)
     };
     let authority = rest.split('/').next()?;
     let host = authority.rsplit('@').next()?;

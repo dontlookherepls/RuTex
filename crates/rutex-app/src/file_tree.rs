@@ -7,16 +7,16 @@ use std::rc::Rc;
 use relm4::gtk;
 use relm4::gtk::prelude::*;
 
-const TREE_ANIMATION_MS: u32 = 180;
-const INDENT_STEP_PX: i32 = 14;
-const BASE_INDENT_PX: i32 = 8;
+const TREE_ANIMATION_MS: u32 = 220;
+const FOLDER_ICON_ANIMATION_MS: u32 = 170;
+const GUIDE_CELL_WIDTH: i32 = 18;
+const TREE_ROW_HEIGHT: i32 = 26;
 
 #[derive(Clone)]
 pub struct FileTree {
     root_widget: gtk::Box,
     list_box: gtk::Box,
-    title_label: gtk::Label,
-    subtitle_label: gtk::Label,
+    path_label: gtk::Label,
     search_entry: gtk::SearchEntry,
     footer_label: gtk::Label,
     open_folder_btn: gtk::Button,
@@ -43,35 +43,23 @@ impl FileTree {
             Rc::new(RefCell::new(HashMap::new()));
 
         let root_widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        root_widget.set_width_request(300);
-        root_widget.set_hexpand(false);
+        root_widget.set_hexpand(true);
         root_widget.set_vexpand(true);
         root_widget.set_overflow(gtk::Overflow::Hidden);
         root_widget.add_css_class("rutex-sidebar");
 
-        let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         header.add_css_class("rutex-sidebar-header");
 
         let folder_icon = gtk::Image::from_icon_name("folder-open-symbolic");
         folder_icon.add_css_class("dim-label");
 
-        let title_col = gtk::Box::new(gtk::Orientation::Vertical, 1);
-        title_col.set_hexpand(true);
-        title_col.set_valign(gtk::Align::Center);
-
-        let title_label = gtk::Label::new(Some("Project"));
-        title_label.add_css_class("heading");
-        title_label.set_halign(gtk::Align::Start);
-        title_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-
-        let subtitle_label = gtk::Label::new(Some("No folder selected"));
-        subtitle_label.add_css_class("dim-label");
-        subtitle_label.add_css_class("caption");
-        subtitle_label.set_halign(gtk::Align::Start);
-        subtitle_label.set_ellipsize(gtk::pango::EllipsizeMode::Start);
-
-        title_col.append(&title_label);
-        title_col.append(&subtitle_label);
+        let path_label = gtk::Label::new(Some("No folder selected"));
+        path_label.add_css_class("file-tree-path");
+        path_label.set_hexpand(true);
+        path_label.set_halign(gtk::Align::Start);
+        path_label.set_xalign(0.0);
+        path_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
 
         let refresh_btn = gtk::Button::from_icon_name("view-refresh-symbolic");
         refresh_btn.set_tooltip_text(Some("Refresh Folder"));
@@ -90,26 +78,24 @@ impl FileTree {
         });
 
         header.append(&folder_icon);
-        header.append(&title_col);
+        header.append(&path_label);
         header.append(&refresh_btn);
         header.append(&open_folder_btn);
 
         let search_entry = gtk::SearchEntry::new();
-        search_entry.set_placeholder_text(Some("Filter project files…"));
+        search_entry.set_placeholder_text(Some("Filter files…"));
         search_entry.add_css_class("file-tree-search");
 
-        let list_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        let list_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
         list_box.set_margin_top(4);
         list_box.set_margin_bottom(8);
-        list_box.set_margin_start(6);
-        list_box.set_margin_end(6);
+        list_box.set_margin_start(4);
+        list_box.set_margin_end(4);
 
         let scrolled = gtk::ScrolledWindow::new();
         scrolled.set_vexpand(true);
-        scrolled.set_hexpand(false);
-        scrolled.set_propagate_natural_width(false);
-        scrolled.set_max_content_width(300);
-        scrolled.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        scrolled.set_hexpand(true);
+        scrolled.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
         scrolled.set_child(Some(&list_box));
 
         let footer = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -129,8 +115,7 @@ impl FileTree {
         let tree = Self {
             root_widget,
             list_box,
-            title_label,
-            subtitle_label,
+            path_label,
             search_entry: search_entry.clone(),
             footer_label,
             open_folder_btn,
@@ -197,8 +182,8 @@ impl FileTree {
         self.expanded_dirs.borrow_mut().retain(|p| p.is_dir());
         let dir = self.root_dir.borrow().clone();
         let Some(dir) = dir else {
-            self.title_label.set_label("Project");
-            self.subtitle_label.set_label("No folder selected");
+            self.path_label.set_label("No folder selected");
+            self.path_label.set_tooltip_text(None);
             self.footer_label.set_label("No folder open");
             self.search_entry.set_visible(false);
             self.open_folder_btn.set_visible(false);
@@ -210,13 +195,11 @@ impl FileTree {
         self.search_entry.set_visible(true);
         self.open_folder_btn.set_visible(true);
         self.refresh_btn.set_visible(true);
-        let folder_name = dir
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_else(|| dir.display().to_string());
-        self.title_label.set_label(&folder_name);
-        self.subtitle_label.set_label(&display_path(&dir));
-        self.subtitle_label
+
+        // Show only the path (never a separate folder-name title). Long paths
+        // are ellipsized in the middle and remain available as a tooltip.
+        self.path_label.set_label(&display_path(&dir));
+        self.path_label
             .set_tooltip_text(Some(&dir.display().to_string()));
 
         let query = self.search_entry.text().trim().to_ascii_lowercase();
@@ -272,7 +255,7 @@ impl FileTree {
         let heading = gtk::Label::new(Some("No Folder Open"));
         heading.add_css_class("title-4");
 
-        let desc = gtk::Label::new(Some("Open a LaTeX project folder to browse its files."));
+        let desc = gtk::Label::new(Some("Open a folder to browse its files."));
         desc.add_css_class("dim-label");
         desc.add_css_class("caption");
         desc.set_justify(gtk::Justification::Center);
@@ -310,12 +293,14 @@ impl FileTree {
                 .file_type()
                 .map(|ft| ft.is_dir())
                 .unwrap_or_else(|_| path.is_dir());
-            if name_str.starts_with('.') || (!is_dir && !is_visible_project_file(&name_str)) {
+            // Keep dotfiles like `.gitignore` visible, but never descend into
+            // Git's internal metadata directory.
+            if is_dir && name_str == ".git" {
                 continue;
             }
             if is_dir {
                 dirs.push(path);
-            } else {
+            } else if !is_generated_artifact(&path) {
                 files.push(path);
             }
         }
@@ -329,11 +314,10 @@ impl FileTree {
         files.sort_by_key(sort_key);
 
         if dirs.is_empty() && files.is_empty() {
-            let empty = gtk::Label::new(Some("No LaTeX files"));
+            let empty = gtk::Label::new(Some("Empty folder"));
             empty.add_css_class("dim-label");
             empty.add_css_class("caption");
             empty.set_halign(gtk::Align::Start);
-            empty.set_margin_start(BASE_INDENT_PX + (depth + 1) * INDENT_STEP_PX);
             empty.set_margin_top(4);
             empty.set_margin_bottom(4);
             container.append(&empty);
@@ -361,24 +345,45 @@ impl FileTree {
 
         let node_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
 
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        row.set_margin_start(BASE_INDENT_PX + depth * INDENT_STEP_PX);
-        row.set_margin_end(4);
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        row.set_height_request(TREE_ROW_HEIGHT);
+        append_indent_guides(&row, depth);
 
-        let chevron = gtk::Image::from_icon_name("pan-end-symbolic");
-        chevron.add_css_class("file-tree-chevron");
+        let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        content.set_hexpand(true);
+        content.set_valign(gtk::Align::Center);
+        content.set_margin_start(4);
+        content.set_margin_end(8);
 
-        let icon = gtk::Image::from_icon_name("folder-symbolic");
-        icon.add_css_class("file-tree-icon");
+        let is_expanded = self.expanded_dirs.borrow().contains(&dir);
+
+        let folder_icon = gtk::Stack::new();
+        folder_icon.set_transition_type(gtk::StackTransitionType::Crossfade);
+        folder_icon.set_transition_duration(FOLDER_ICON_ANIMATION_MS);
+        folder_icon.set_hhomogeneous(true);
+        folder_icon.set_vhomogeneous(true);
+        folder_icon.set_size_request(16, 16);
+        folder_icon.set_valign(gtk::Align::Center);
+
+        let closed_icon = gtk::Image::from_icon_name("folder-symbolic");
+        closed_icon.set_pixel_size(16);
+        closed_icon.add_css_class("file-tree-folder-icon");
+        let open_icon = gtk::Image::from_icon_name("folder-open-symbolic");
+        open_icon.set_pixel_size(16);
+        open_icon.add_css_class("file-tree-folder-icon");
+        folder_icon.add_named(&closed_icon, Some("closed"));
+        folder_icon.add_named(&open_icon, Some("open"));
+        folder_icon.set_visible_child_name(if is_expanded { "open" } else { "closed" });
 
         let label = gtk::Label::new(Some(&name));
+        label.add_css_class("file-tree-label");
         label.set_halign(gtk::Align::Start);
         label.set_hexpand(true);
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
 
-        row.append(&chevron);
-        row.append(&icon);
-        row.append(&label);
+        content.append(&folder_icon);
+        content.append(&label);
+        row.append(&content);
 
         let btn = gtk::Button::new();
         btn.add_css_class("flat");
@@ -386,19 +391,16 @@ impl FileTree {
         btn.add_css_class("file-tree-folder");
         btn.set_child(Some(&row));
 
-        let children_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        let children_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let revealer = gtk::Revealer::new();
         revealer.set_transition_type(gtk::RevealerTransitionType::SlideDown);
         revealer.set_transition_duration(TREE_ANIMATION_MS);
         revealer.set_child(Some(&children_box));
 
-        let is_expanded = self.expanded_dirs.borrow().contains(&dir);
         let loaded = Rc::new(RefCell::new(is_expanded));
         if is_expanded {
             self.populate_dir(&children_box, &dir, depth + 1);
             revealer.set_reveal_child(true);
-            chevron.add_css_class("expanded");
-            icon.set_icon_name(Some("folder-open-symbolic"));
         } else {
             revealer.set_reveal_child(false);
         }
@@ -406,8 +408,7 @@ impl FileTree {
         let tree_clone = self.clone();
         let dir_clone = dir.clone();
         let expanded_dirs = Rc::clone(&self.expanded_dirs);
-        let chevron_clone = chevron.clone();
-        let icon_clone = icon.clone();
+        let folder_icon_clone = folder_icon.clone();
         let revealer_clone = revealer.clone();
         let children_clone = children_box.clone();
 
@@ -419,12 +420,10 @@ impl FileTree {
                     *loaded.borrow_mut() = true;
                     tree_clone.populate_dir(&children_clone, &dir_clone, depth + 1);
                 }
-                chevron_clone.add_css_class("expanded");
-                icon_clone.set_icon_name(Some("folder-open-symbolic"));
+                folder_icon_clone.set_visible_child_name("open");
             } else {
                 expanded_dirs.borrow_mut().remove(&dir_clone);
-                chevron_clone.remove_css_class("expanded");
-                icon_clone.set_icon_name(Some("folder-symbolic"));
+                folder_icon_clone.set_visible_child_name("closed");
             }
             revealer_clone.set_reveal_child(expand);
         });
@@ -440,30 +439,30 @@ impl FileTree {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| path.display().to_string());
 
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        row.set_margin_start(BASE_INDENT_PX + depth * INDENT_STEP_PX + 14);
-        row.set_margin_end(2);
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        row.set_height_request(TREE_ROW_HEIGHT);
+        append_indent_guides(&row, depth);
+
+        let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        content.set_hexpand(true);
+        content.set_valign(gtk::Align::Center);
+        content.set_margin_start(4);
+        content.set_margin_end(8);
 
         let icon = gtk::Image::from_icon_name(icon_for_file(&path));
         icon.add_css_class("file-tree-icon");
+        icon.set_pixel_size(16);
 
         let label = gtk::Label::new(Some(&name));
+        label.add_css_class("file-tree-label");
         label.set_halign(gtk::Align::Start);
         label.set_hexpand(true);
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        label.set_tooltip_text(Some(&name));
 
-        row.append(&icon);
-        row.append(&label);
-
-        if let Some((badge_text, badge_class)) = badge_for_file(&path) {
-            let badge = gtk::Label::new(Some(badge_text));
-            badge.add_css_class("file-tree-badge");
-            if let Some(cls) = badge_class {
-                badge.add_css_class(cls);
-            }
-            badge.set_valign(gtk::Align::Center);
-            row.append(&badge);
-        }
+        content.append(&icon);
+        content.append(&label);
+        row.append(&content);
 
         let btn = gtk::Button::new();
         btn.add_css_class("flat");
@@ -485,6 +484,25 @@ impl FileTree {
     }
 }
 
+fn append_indent_guides(row: &gtk::Box, depth: i32) {
+    for _ in 0..=depth {
+        let cell = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        cell.set_width_request(GUIDE_CELL_WIDTH);
+        cell.set_height_request(TREE_ROW_HEIGHT);
+        cell.set_valign(gtk::Align::Fill);
+
+        let line = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        line.add_css_class("file-tree-guide");
+        line.set_width_request(1);
+        line.set_height_request(TREE_ROW_HEIGHT);
+        line.set_halign(gtk::Align::Center);
+        line.set_valign(gtk::Align::Fill);
+
+        cell.append(&line);
+        row.append(&cell);
+    }
+}
+
 fn collect_matching_files(dir: &Path, query: &str, out: &mut Vec<PathBuf>, limit: usize) {
     if out.len() >= limit {
         return;
@@ -499,28 +517,75 @@ fn collect_matching_files(dir: &Path, query: &str, out: &mut Vec<PathBuf>, limit
         let path = entry.path();
         let name = entry.file_name();
         let name_str = name.to_string_lossy();
-        if name_str.starts_with('.') {
-            continue;
-        }
         let is_dir = entry
             .file_type()
             .map(|ft| ft.is_dir())
             .unwrap_or_else(|_| path.is_dir());
         if is_dir {
-            collect_matching_files(&path, query, out, limit);
-        } else if is_visible_project_file(&name_str)
-            && name_str.to_ascii_lowercase().contains(query)
-        {
+            if name_str != ".git" {
+                collect_matching_files(&path, query, out, limit);
+            }
+        } else if !is_generated_artifact(&path) && name_str.to_ascii_lowercase().contains(query) {
             out.push(path);
         }
     }
+}
+
+fn is_generated_artifact(path: &Path) -> bool {
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let lowercase = name.to_ascii_lowercase();
+    const SUFFIXES: &[&str] = &[
+        ".aux",
+        ".log",
+        ".out",
+        ".toc",
+        ".lof",
+        ".lot",
+        ".fls",
+        ".fdb_latexmk",
+        ".synctex.gz",
+        ".synctex(busy)",
+        ".bbl",
+        ".blg",
+        ".bcf",
+        ".run.xml",
+        ".xdv",
+        ".nav",
+        ".snm",
+        ".vrb",
+        ".idx",
+        ".ind",
+        ".ilg",
+        ".glo",
+        ".gls",
+        ".glg",
+        ".glsdefs",
+        ".spl",
+        ".brf",
+        ".thm",
+        ".loa",
+        ".mlf",
+        ".mlt",
+        ".pyg",
+        ".hg",
+        ".acn",
+        ".acr",
+        ".alg",
+    ];
+    SUFFIXES.iter().any(|suffix| lowercase.ends_with(suffix))
 }
 
 fn display_path(path: &Path) -> String {
     if let Ok(home) = std::env::var("HOME")
         && let Ok(rel) = path.strip_prefix(&home)
     {
-        return format!("~/{}", rel.display());
+        let rel = rel.display().to_string();
+        if rel.is_empty() {
+            return "~".to_string();
+        }
+        return format!("~/{rel}");
     }
     path.display().to_string()
 }
@@ -544,45 +609,24 @@ fn format_counts(dirs: usize, files: usize) -> String {
     }
 }
 
-fn is_visible_project_file(file_name: &str) -> bool {
-    let lower = file_name.to_ascii_lowercase();
-    const EXTENSIONS: &[&str] = &[
-        ".tex", ".latex", ".ltx", ".bib", ".sty", ".cls", ".bst", ".pdf", ".png", ".jpg", ".jpeg",
-        ".svg", ".eps", ".md", ".txt",
-    ];
-    EXTENSIONS.iter().any(|ext| lower.ends_with(ext))
-}
-
-fn badge_for_file(path: &Path) -> Option<(&'static str, Option<&'static str>)> {
-    match path
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(|s| s.to_ascii_lowercase())
-        .as_deref()
-    {
-        Some("tex" | "latex" | "ltx") => Some(("TEX", Some("file-tree-badge-tex"))),
-        Some("pdf") => Some(("PDF", Some("file-tree-badge-pdf"))),
-        Some("bib") => Some(("BIB", Some("file-tree-badge-bib"))),
-        Some("sty") => Some(("STY", None)),
-        Some("cls") => Some(("CLS", None)),
-        Some("bst") => Some(("BST", None)),
-        Some("png" | "jpg" | "jpeg" | "svg" | "webp" | "eps") => Some(("IMG", None)),
-        Some("md") => Some(("MD", None)),
-        _ => None,
-    }
-}
-
 fn icon_for_file(path: &Path) -> &'static str {
-    match path
+    let ext = path
         .extension()
         .and_then(|e| e.to_str())
-        .map(|s| s.to_ascii_lowercase())
-        .as_deref()
-    {
+        .map(|s| s.to_ascii_lowercase());
+    match ext.as_deref() {
         Some("pdf") => "application-pdf-symbolic",
-        Some("png" | "jpg" | "jpeg" | "svg" | "webp" | "eps") => "image-x-generic-symbolic",
+        Some("png" | "jpg" | "jpeg" | "svg" | "webp" | "eps" | "gif" | "bmp" | "ico") => {
+            "image-x-generic-symbolic"
+        }
         Some("tex" | "latex" | "ltx") => "x-office-document-symbolic",
         Some("bib") => "x-office-address-book-symbolic",
+        Some("rs" | "sh" | "py" | "js" | "ts" | "c" | "cpp" | "h") => {
+            "application-x-executable-symbolic"
+        }
+        Some("toml" | "lock" | "nix" | "json" | "yaml" | "yml" | "md" | "txt") => {
+            "text-x-generic-symbolic"
+        }
         Some("sty" | "cls" | "bst") => "text-x-script-symbolic",
         _ => "text-x-generic-symbolic",
     }

@@ -69,13 +69,13 @@ fn connect_push_pull_disconnect_roundtrip() {
         after_connect
             .changes
             .iter()
-            .any(|c| { c.path == PathBuf::from("main.tex") && c.kind == ChangeKind::Untracked })
+            .any(|c| { c.path == *"main.tex" && c.kind == ChangeKind::Untracked })
     );
     assert!(
         after_connect
             .changes
             .iter()
-            .any(|c| c.path == PathBuf::from(".gitignore"))
+            .any(|c| c.path == *".gitignore")
     );
 
     // First push commits everything and publishes the branch.
