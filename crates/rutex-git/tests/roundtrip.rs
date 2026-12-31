@@ -306,6 +306,28 @@ fn push_with_selection_commits_only_selected_paths() {
     let _ = fs::remove_dir_all(&base);
 }
 
+#[test]
+fn status_preserves_filenames_with_leading_space() {
+    let base = temp_dir("leading-space");
+    git(&base, &["init"]);
+    set_identity(&base);
+    let relative = PathBuf::from(" leading.tex");
+    fs::write(base.join(&relative), "content\n").unwrap();
+    let untracked = status(&base).unwrap();
+    assert_eq!(untracked.changes.len(), 1);
+    assert_eq!(untracked.changes[0].path, relative);
+    assert_eq!(untracked.changes[0].kind, ChangeKind::Untracked);
+
+    git(&base, &["add", "-A"]);
+    git(&base, &["commit", "-m", "add leading-space file"]);
+    fs::write(base.join(&relative), "modified\n").unwrap();
+    let modified = status(&base).unwrap();
+    assert_eq!(modified.changes.len(), 1);
+    assert_eq!(modified.changes[0].path, relative);
+    assert_eq!(modified.changes[0].kind, ChangeKind::Modified);
+    let _ = fs::remove_dir_all(&base);
+}
+
 #[cfg(unix)]
 #[test]
 fn status_preserves_non_utf8_filenames() {

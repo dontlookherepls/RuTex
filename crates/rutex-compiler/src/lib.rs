@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::Notify;
 
@@ -13,6 +13,7 @@ unsafe extern "C" {
     fn kill(pid: i32, signal: i32) -> i32;
 }
 
+pub const DEFAULT_COMPILE_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_RETAINED_LOG_BYTES: usize = 128 * 1024;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, BufReader};
 use tokio::process::Command;
@@ -22,6 +23,7 @@ pub struct CompileOptions {
     pub tex_file: PathBuf,
     pub output_dir: Option<PathBuf>,
     pub synctex: bool,
+    pub timeout: Duration,
 }
 
 impl CompileOptions {
@@ -30,6 +32,7 @@ impl CompileOptions {
             tex_file: tex_file.into(),
             output_dir: None,
             synctex: true,
+            timeout: DEFAULT_COMPILE_TIMEOUT,
         }
     }
 }
@@ -66,6 +69,7 @@ impl CompileCancel {
 pub struct CompileResult {
     pub success: bool,
     pub cancelled: bool,
+    pub timed_out: bool,
     pub exit_code: Option<i32>,
     pub pdf_path: Option<PathBuf>,
     pub log: String,
@@ -151,6 +155,18 @@ fn copy_file_atomic(source: &Path, destination: &Path) -> io::Result<()> {
 pub async fn compile_with_latexmk<F>(
     options: &CompileOptions,
     cancel: &CompileCancel,
+    on_line: F,
+) -> Result<CompileResult, CompileError>
+where
+    F: FnMut(&str) + Send,
+{
+    compile_with_program("latexmk", options, cancel, on_line).await
+}
+
+async fn compile_with_program<F>(
+    program: &str,
+    options: &CompileOptions,
+    cancel: &CompileCancel,
     mut on_line: F,
 ) -> Result<CompileResult, CompileError>
 where
@@ -186,7 +202,7 @@ where
             .unwrap_or_default(),
     };
 
-    let mut cmd = Command::new("latexmk");
+    let mut cmd = Command::new(program);
     cmd.current_dir(work_dir)
         .arg("-pdf")
         .arg("-interaction=nonstopmode")
@@ -221,11 +237,17 @@ where
 
     // Stream both pipes line-by-line into one bounded buffer. This keeps the
     // callback ordering deterministic and tolerates non-UTF-8 TeX output.
+    let deadline = tokio::time::Instant::now() + options.timeout;
     let mut cancelled = false;
+    let mut timed_out = false;
     while stdout_open || stderr_open {
         let next = tokio::select! {
             _ = cancel.wait() => {
                 cancelled = true;
+                break;
+            }
+            _ = tokio::time::sleep_until(deadline) => {
+                timed_out = true;
                 break;
             }
             line = async {
@@ -264,7 +286,8 @@ where
         }
     }
 
-    if cancelled || cancel.is_cancelled() {
+    if cancelled || timed_out || cancel.is_cancelled() {
+        let cancelled = !timed_out && cancel.is_cancelled();
         #[cfg(unix)]
         if let Some(pid) = child.id() {
             let result = unsafe { kill(-(pid as i32), 9) };
@@ -276,7 +299,8 @@ where
         let _ = child.wait().await;
         return Ok(CompileResult {
             success: false,
-            cancelled: true,
+            cancelled,
+            timed_out,
             exit_code: None,
             pdf_path: None,
             log,
@@ -347,6 +371,7 @@ where
     Ok(CompileResult {
         success,
         cancelled: false,
+        timed_out: false,
         exit_code: status.code(),
         pdf_path: final_pdf_path,
         log,
@@ -405,6 +430,50 @@ fn expected_pdf_path(tex_file: &Path, output_dir: Option<&Path>) -> Option<PathB
 mod tests {
     use super::*;
 
+    static TEMP_BUILD_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    fn test_source_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("rutex-compiler-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("main.tex"), "\\documentclass{article}\n").unwrap();
+        dir
+    }
+
+    fn temp_build_count() -> usize {
+        let prefix = format!("rutex-build-{}-", std::process::id());
+        fs::read_dir(std::env::temp_dir())
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
+                    .count()
+            })
+            .unwrap_or(0)
+    }
+
+    #[cfg(unix)]
+    fn fake_program(dir: &Path, body: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("fake-latexmk");
+        fs::write(&path, body).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    #[cfg(unix)]
+    fn wait_until_gone(pid: u32) -> bool {
+        let proc_path = PathBuf::from(format!("/proc/{pid}"));
+        for _ in 0..50 {
+            if !proc_path.exists() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+
     #[test]
     fn cancel_marks_and_notifies() {
         let cancel = CompileCancel::new();
@@ -443,6 +512,7 @@ mod tests {
 
     #[test]
     fn temp_build_dir_is_private_and_removed_on_drop() {
+        let _guard = TEMP_BUILD_TEST_LOCK.blocking_lock();
         let path = {
             let guard = TempBuildDir::create().unwrap();
             let path = guard.path().to_path_buf();
@@ -460,6 +530,7 @@ mod tests {
 
     #[test]
     fn copy_file_atomic_replaces_destination() {
+        let _lock = TEMP_BUILD_TEST_LOCK.blocking_lock();
         let guard = TempBuildDir::create().unwrap();
         let dir = guard.path();
         let source = dir.join("source.pdf");
@@ -468,5 +539,98 @@ mod tests {
         fs::write(&destination, b"old").unwrap();
         copy_file_atomic(&source, &destination).unwrap();
         assert_eq!(fs::read(&destination).unwrap(), b"new");
+    }
+
+    #[tokio::test]
+    async fn missing_program_cleans_temp_build_dir() {
+        let _lock = TEMP_BUILD_TEST_LOCK.lock().await;
+        let dir = test_source_dir("missing");
+        let before = temp_build_count();
+        let options = CompileOptions::new(dir.join("main.tex"));
+        let err = compile_with_program(
+            "/nonexistent/rutex-latexmk-missing",
+            &options,
+            &CompileCancel::new(),
+            |_| {},
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, CompileError::Spawn(_)));
+        assert_eq!(temp_build_count(), before);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn cancellation_kills_child_process_and_cleans_build_dir() {
+        let _lock = TEMP_BUILD_TEST_LOCK.lock().await;
+        let dir = test_source_dir("cancel");
+        let pid_file = dir.join("child.pid");
+        let script = fake_program(
+            &dir,
+            &format!("#!/bin/sh\necho $$ > '{}'\nsleep 30\n", pid_file.display()),
+        );
+        let mut options = CompileOptions::new(dir.join("main.tex"));
+        options.synctex = false;
+        options.timeout = Duration::from_secs(10);
+        let cancel = CompileCancel::new();
+        let cancel_thread = cancel.clone();
+        let handle = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(120));
+            cancel_thread.cancel();
+        });
+        let before = temp_build_count();
+        let started = std::time::Instant::now();
+        let result = compile_with_program(script.to_str().unwrap(), &options, &cancel, |_| {})
+            .await
+            .unwrap();
+        handle.join().unwrap();
+        assert!(result.cancelled);
+        assert!(!result.timed_out);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(temp_build_count(), before);
+        let pid: u32 = fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert!(wait_until_gone(pid));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn timeout_kills_child_process_and_cleans_build_dir() {
+        let _lock = TEMP_BUILD_TEST_LOCK.lock().await;
+        let dir = test_source_dir("timeout");
+        let pid_file = dir.join("child.pid");
+        let script = fake_program(
+            &dir,
+            &format!("#!/bin/sh\necho $$ > '{}'\nsleep 30\n", pid_file.display()),
+        );
+        let mut options = CompileOptions::new(dir.join("main.tex"));
+        options.synctex = false;
+        options.timeout = Duration::from_millis(200);
+        let before = temp_build_count();
+        let started = std::time::Instant::now();
+        let result = compile_with_program(
+            script.to_str().unwrap(),
+            &options,
+            &CompileCancel::new(),
+            |_| {},
+        )
+        .await
+        .unwrap();
+        assert!(result.timed_out);
+        assert!(!result.cancelled);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert_eq!(temp_build_count(), before);
+        let pid: u32 = fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        assert!(wait_until_gone(pid));
+        let _ = fs::remove_dir_all(&dir);
     }
 }

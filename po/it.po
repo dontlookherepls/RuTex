@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: RuTex 0.1.9-alpha\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 21:25+0000\n"
+"POT-Creation-Date: 2026-12-31 21:30+0000\n"
 "PO-Revision-Date: 2026-12-31 00:00+0000\n"
 "Last-Translator: RuTex Contributors\n"
 "Language-Team: Italian\n"
@@ -42,10 +42,14 @@ msgid "Compilation cancelled"
 msgstr "Compilazione annullata"
 
 #: crates/rutex-app/src/app/compile.rs:115
+msgid "Compilation timed out"
+msgstr "Compilazione scaduta"
+
+#: crates/rutex-app/src/app/compile.rs:122
 msgid "Compilation succeeded"
 msgstr "Compilazione riuscita"
 
-#: crates/rutex-app/src/app/compile.rs:122
+#: crates/rutex-app/src/app/compile.rs:129
 msgid "latexmk failed (exit code)"
 msgstr "latexmk fallito (codice di uscita)"
 
@@ -656,39 +660,39 @@ msgstr "Vai al PDF (SyncTeX)"
 msgid "About RuTex"
 msgstr "Informazioni su RuTex"
 
-#: crates/rutex-app/src/pdf_preview.rs:833
+#: crates/rutex-app/src/pdf_preview.rs:868
 msgid "Unable to Render PDF"
 msgstr "Impossibile mostrare il PDF"
 
-#: crates/rutex-app/src/pdf_preview.rs:835
+#: crates/rutex-app/src/pdf_preview.rs:870
 msgid "PDF Preview"
 msgstr "Anteprima PDF"
 
-#: crates/rutex-app/src/pdf_preview.rs:843
+#: crates/rutex-app/src/pdf_preview.rs:878
 msgid "Compile your LaTeX document to preview the generated PDF here."
 msgstr "Compila il documento LaTeX per visualizzarne qui l’anteprima."
 
-#: crates/rutex-app/src/pdf_preview.rs:858
+#: crates/rutex-app/src/pdf_preview.rs:893
 msgid "Ctrl+Click to jump to source (SyncTeX)"
 msgstr "Ctrl+clic per risalire al sorgente (SyncTeX)"
 
-#: crates/rutex-app/src/pdf_preview.rs:876
+#: crates/rutex-app/src/pdf_preview.rs:911
 msgid "Zoom Out"
 msgstr "Riduci"
 
-#: crates/rutex-app/src/pdf_preview.rs:886
+#: crates/rutex-app/src/pdf_preview.rs:921
 msgid "Fit PDF to Width"
 msgstr "Adatta il PDF alla larghezza"
 
-#: crates/rutex-app/src/pdf_preview.rs:893
+#: crates/rutex-app/src/pdf_preview.rs:928
 msgid "Zoom In"
 msgstr "Ingrandisci"
 
-#: crates/rutex-app/src/pdf_preview.rs:1313
+#: crates/rutex-app/src/pdf_preview.rs:1363
 msgid "Failed to start PDF renderer"
 msgstr "Impossibile avviare il renderer PDF"
 
-#: crates/rutex-app/src/pdf_preview.rs:1392
+#: crates/rutex-app/src/pdf_preview.rs:1442
 msgid "Failed to load PDF"
 msgstr "Caricamento PDF fallito"
 

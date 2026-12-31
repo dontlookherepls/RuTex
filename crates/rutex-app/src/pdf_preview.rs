@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
@@ -38,6 +38,43 @@ fn fit_width_zoom(viewport_width: f64, max_page_width: f64) -> Option<f64> {
     }
     let available = (viewport_width - CANVAS_PAD * 2.0 - FIT_WIDTH_SCROLLBAR_GUARD).max(1.0);
     Some((available / max_page_width).clamp(MIN_ZOOM, MAX_ZOOM))
+}
+
+fn viewport_resize_zoom(fit_width: bool, current_zoom: f64, target_zoom: f64) -> Option<f64> {
+    (fit_width && (current_zoom - target_zoom).abs() > 0.0005).then_some(target_zoom)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SyncTexAction {
+    Scroll,
+    Load,
+    Ignore,
+}
+
+fn synctex_action(
+    current_path: Option<&Path>,
+    pending_load_path: Option<&Path>,
+    target: &Path,
+    target_exists: bool,
+) -> SyncTexAction {
+    if current_path == Some(target) && pending_load_path.is_none() {
+        SyncTexAction::Scroll
+    } else if target_exists {
+        SyncTexAction::Load
+    } else {
+        SyncTexAction::Ignore
+    }
+}
+
+fn render_scale_for(page_width: f64, page_height: f64, zoom: f64, scale_factor: i32) -> f64 {
+    let scale_factor = scale_factor.max(1);
+    let mut render_scale = zoom * f64::from(scale_factor);
+    let pixels = page_width * render_scale * page_height * render_scale;
+    let render_budget = MAX_RENDER_PIXELS / f64::from(scale_factor).sqrt();
+    if pixels > render_budget {
+        render_scale *= (render_budget / pixels).sqrt();
+    }
+    render_scale
 }
 
 #[derive(Clone, Copy)]
@@ -467,15 +504,13 @@ fn render_page_pixels(
     key: CacheKey,
     tint_lut: &mut Option<(ColorKey, ColorKey, TintLut)>,
 ) -> Option<(i32, i32, Vec<u8>)> {
+    if idx >= doc.n_pages().max(0) as usize {
+        return None;
+    }
     let page = doc.page(idx as i32)?;
     let (page_w, page_h) = page.size();
     let zoom = f64::from_bits(key.zoom_bits);
-    let mut render_scale = zoom * key.scale_factor.max(1) as f64;
-    let pixels = page_w * render_scale * page_h * render_scale;
-    let render_budget = MAX_RENDER_PIXELS / f64::from(key.scale_factor.max(1)).sqrt();
-    if pixels > render_budget {
-        render_scale *= (render_budget / pixels).sqrt();
-    }
+    let render_scale = render_scale_for(page_w, page_h, zoom, key.scale_factor);
 
     let surf_w = (page_w * render_scale).ceil().max(1.0) as i32;
     let surf_h = (page_h * render_scale).ceil().max(1.0) as i32;
@@ -1190,17 +1225,25 @@ impl SimpleComponent for PdfPreview {
                 self.finish_load(version, result, &sender);
             }
             PdfPreviewMsg::SyncTexForward { path, page, x, y } => {
-                if self.current_path.as_ref() == Some(&path) && self.pending_load.is_none() {
-                    self.scroll_to_synctex(page, x, y);
-                } else if path.is_file() {
-                    let already_loading = self
-                        .pending_load
-                        .as_ref()
-                        .is_some_and(|pending| pending.path == path);
-                    self.pending_synctex = Some((path.clone(), page, x, y));
-                    if !already_loading {
-                        self.start_load(path);
+                let pending_load_path = self
+                    .pending_load
+                    .as_ref()
+                    .map(|pending| pending.path.as_path());
+                match synctex_action(
+                    self.current_path.as_deref(),
+                    pending_load_path,
+                    &path,
+                    path.is_file(),
+                ) {
+                    SyncTexAction::Scroll => self.scroll_to_synctex(page, x, y),
+                    SyncTexAction::Load => {
+                        let already_loading = pending_load_path == Some(path.as_path());
+                        self.pending_synctex = Some((path.clone(), page, x, y));
+                        if !already_loading {
+                            self.start_load(path);
+                        }
                     }
+                    SyncTexAction::Ignore => {}
                 }
             }
             PdfPreviewMsg::ZoomIn => {
@@ -1221,9 +1264,9 @@ impl SimpleComponent for PdfPreview {
                 }
             }
             PdfPreviewMsg::ViewportResized => {
-                if self.settings.get().pdf_fit_width
-                    && let Some(zoom) = self.fit_to_width_zoom()
-                    && (self.zoom - zoom).abs() > 0.0005
+                if let Some(target) = self.fit_to_width_zoom()
+                    && let Some(zoom) =
+                        viewport_resize_zoom(self.settings.get().pdf_fit_width, self.zoom, target)
                 {
                     self.set_zoom_internal(zoom, false);
                 }
@@ -1264,6 +1307,13 @@ impl SimpleComponent for PdfPreview {
 
 impl PdfPreview {
     fn start_load(&mut self, path: PathBuf) {
+        if self
+            .pending_synctex
+            .as_ref()
+            .is_some_and(|(pending_path, _, _, _)| pending_path != &path)
+        {
+            self.pending_synctex = None;
+        }
         let same_path = self.current_path.as_ref() == Some(&path);
         let previous_anchor = if same_path {
             let state = self.state.borrow();
@@ -1589,6 +1639,102 @@ mod tests {
         assert_eq!(hit.0, 1);
         assert!((hit.1 - 0.0).abs() < f64::EPSILON);
         assert!((hit.2 - 75.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn viewport_resize_zoom_respects_fit_width_and_threshold() {
+        assert_eq!(viewport_resize_zoom(false, 1.0, 1.2), None);
+        assert_eq!(viewport_resize_zoom(true, 1.0, 1.0001), None);
+        assert_eq!(viewport_resize_zoom(true, 1.0, 1.2), Some(1.2));
+    }
+
+    #[test]
+    fn synctex_action_scrolls_loads_or_ignores() {
+        let a = Path::new("/tmp/a.pdf");
+        let b = Path::new("/tmp/b.pdf");
+        assert_eq!(
+            synctex_action(Some(a), None, a, true),
+            SyncTexAction::Scroll
+        );
+        assert_eq!(synctex_action(Some(a), None, b, true), SyncTexAction::Load);
+        assert_eq!(
+            synctex_action(Some(a), Some(a), a, true),
+            SyncTexAction::Load
+        );
+        assert_eq!(
+            synctex_action(Some(a), None, b, false),
+            SyncTexAction::Ignore
+        );
+    }
+
+    #[test]
+    fn render_scale_stays_within_pixel_budget() {
+        let small = render_scale_for(200.0, 300.0, 1.0, 1);
+        assert!((small - 1.0).abs() < f64::EPSILON);
+        let scale = render_scale_for(5000.0, 8000.0, 4.0, 2);
+        let pixels = 5000.0 * scale * 8000.0 * scale;
+        let budget = MAX_RENDER_PIXELS / 2.0_f64.sqrt();
+        assert!(pixels <= budget + 1.0);
+        assert!(scale > 0.0);
+    }
+
+    #[test]
+    fn invalid_pdf_file_is_rejected() {
+        let path = std::env::temp_dir().join(format!("rutex-invalid-{}.pdf", std::process::id()));
+        std::fs::write(&path, b"not a PDF").unwrap();
+        assert!(load_worker_document(&path).is_err());
+        let _ = std::fs::remove_file(path);
+    }
+
+    fn minimal_pdf() -> Vec<u8> {
+        let objects = [
+            "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+            "2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+            "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 400] /Contents 4 0 R /Resources << >> >>\nendobj\n",
+            "4 0 obj\n<< /Length 0 >>\nstream\n\nendstream\nendobj\n",
+        ];
+        let mut pdf = b"%PDF-1.4\n".to_vec();
+        let mut offsets = Vec::new();
+        for object in objects {
+            offsets.push(pdf.len());
+            pdf.extend_from_slice(object.as_bytes());
+        }
+        let xref_offset = pdf.len();
+        pdf.extend_from_slice(
+            format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1).as_bytes(),
+        );
+        for offset in offsets {
+            pdf.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+        }
+        pdf.extend_from_slice(
+            format!(
+                "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_offset}\n%%EOF\n",
+                objects.len() + 1
+            )
+            .as_bytes(),
+        );
+        pdf
+    }
+
+    #[test]
+    fn valid_pdf_reports_page_sizes_and_rejects_missing_page() {
+        let path = std::env::temp_dir().join(format!("rutex-minimal-{}.pdf", std::process::id()));
+        std::fs::write(&path, minimal_pdf()).unwrap();
+        let (doc, sizes) = load_worker_document(&path).unwrap();
+        assert_eq!(sizes.len(), 1);
+        assert_eq!(sizes[0], (200.0, 400.0));
+        let key = CacheKey {
+            doc_version: 1,
+            zoom_bits: 1.0_f64.to_bits(),
+            scale_factor: 1,
+            match_theme: false,
+            bg: ColorKey(255, 255, 255),
+            fg: ColorKey(0, 0, 0),
+        };
+        let mut lut = None;
+        assert!(render_page_pixels(&doc, 0, key, &mut lut).is_some());
+        assert!(render_page_pixels(&doc, 1, key, &mut lut).is_none());
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

@@ -332,3 +332,20 @@ impl App {
         });
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_common_git_errors() {
+        let identity = GitError::other("Please tell me who you are");
+        assert!(describe_git_error(&identity).contains("identity"));
+        let auth = GitError::other("remote: Invalid username or password");
+        assert!(describe_git_error(&auth).contains("authentication"));
+        let conflict = GitError::other("Resolve the merge conflicts before pushing.");
+        assert!(describe_git_error(&conflict).contains("conflicts"));
+        let raw = GitError::other("unexpected failure");
+        assert_eq!(describe_git_error(&raw), "unexpected failure");
+    }
+}

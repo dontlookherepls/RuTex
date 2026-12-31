@@ -108,6 +108,13 @@ impl App {
                     message: tr("Compilation cancelled"),
                     pdf_path: None,
                 },
+                Ok(res) if res.timed_out => AppCmdMsg::CompileFinished {
+                    generation,
+                    success: false,
+                    cancelled: false,
+                    message: tr("Compilation timed out"),
+                    pdf_path: None,
+                },
                 Ok(res) if res.success => AppCmdMsg::CompileFinished {
                     generation,
                     success: true,

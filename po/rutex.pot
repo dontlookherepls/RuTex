@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: RuTex 0.1.9-alpha\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 21:25+0000\n"
+"POT-Creation-Date: 2026-12-31 21:30+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -48,10 +48,14 @@ msgid "Compilation cancelled"
 msgstr ""
 
 #: crates/rutex-app/src/app/compile.rs:115
-msgid "Compilation succeeded"
+msgid "Compilation timed out"
 msgstr ""
 
 #: crates/rutex-app/src/app/compile.rs:122
+msgid "Compilation succeeded"
+msgstr ""
+
+#: crates/rutex-app/src/app/compile.rs:129
 msgid "latexmk failed (exit code)"
 msgstr ""
 
@@ -646,39 +650,39 @@ msgstr ""
 msgid "About RuTex"
 msgstr ""
 
-#: crates/rutex-app/src/pdf_preview.rs:833
+#: crates/rutex-app/src/pdf_preview.rs:868
 msgid "Unable to Render PDF"
 msgstr ""
 
-#: crates/rutex-app/src/pdf_preview.rs:835
+#: crates/rutex-app/src/pdf_preview.rs:870
 msgid "PDF Preview"
 msgstr ""
 
-#: crates/rutex-app/src/pdf_preview.rs:843
+#: crates/rutex-app/src/pdf_preview.rs:878
 msgid "Compile your LaTeX document to preview the generated PDF here."
 msgstr ""
 
-#: crates/rutex-app/src/pdf_preview.rs:858
+#: crates/rutex-app/src/pdf_preview.rs:893
 msgid "Ctrl+Click to jump to source (SyncTeX)"
 msgstr ""
 
-#: crates/rutex-app/src/pdf_preview.rs:876
+#: crates/rutex-app/src/pdf_preview.rs:911
 msgid "Zoom Out"
 msgstr ""
 
-#: crates/rutex-app/src/pdf_preview.rs:886
+#: crates/rutex-app/src/pdf_preview.rs:921
 msgid "Fit PDF to Width"
 msgstr ""
 
-#: crates/rutex-app/src/pdf_preview.rs:893
+#: crates/rutex-app/src/pdf_preview.rs:928
 msgid "Zoom In"
 msgstr ""
 
-#: crates/rutex-app/src/pdf_preview.rs:1313
+#: crates/rutex-app/src/pdf_preview.rs:1363
 msgid "Failed to start PDF renderer"
 msgstr ""
 
-#: crates/rutex-app/src/pdf_preview.rs:1392
+#: crates/rutex-app/src/pdf_preview.rs:1442
 msgid "Failed to load PDF"
 msgstr ""
 

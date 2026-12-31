@@ -305,6 +305,87 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn pending_reads_meta_and_cleans_legacy_and_stale_temps() {
+        let dir = temp_dir("migrate");
+        let original = Path::new("/tmp/legacy-doc.tex");
+        fs::write(dir.join(LEGACY_CONTENT_FILE), "legacy body").unwrap();
+        fs::write(
+            dir.join(LEGACY_META_FILE),
+            original.to_string_lossy().as_ref(),
+        )
+        .unwrap();
+        let stale = dir.join(".old.123.tmp");
+        fs::write(&stale, "stale").unwrap();
+        let file = fs::OpenOptions::new().write(true).open(&stale).unwrap();
+        file.set_times(
+            fs::FileTimes::new().set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(1)),
+        )
+        .unwrap();
+
+        let pending = pending_in_dir(&dir);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].original_path.as_deref(), Some(original));
+        assert!(!stale.exists());
+        assert!(!dir.join(LEGACY_CONTENT_FILE).exists());
+        assert!(!dir.join(LEGACY_META_FILE).exists());
+        let (content_path, meta_path) = snapshot_paths_for_dir(&dir, Some(original));
+        assert!(content_path.is_file());
+        assert_eq!(
+            fs::read_to_string(&meta_path).unwrap(),
+            original.to_string_lossy()
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pending_discards_snapshot_when_original_is_newer() {
+        let dir = temp_dir("stale");
+        let original = dir.join("source.tex");
+        fs::write(&original, "newer").unwrap();
+        assert!(write_snapshot_in_dir(
+            &dir,
+            "older recovery",
+            Some(&original)
+        ));
+        let (content_path, meta_path) = snapshot_paths_for_dir(&dir, Some(&original));
+        let file = fs::OpenOptions::new().write(true).open(&original).unwrap();
+        file.set_times(
+            fs::FileTimes::new().set_modified(SystemTime::now() + Duration::from_secs(60)),
+        )
+        .unwrap();
+        assert!(pending_in_dir(&dir).is_empty());
+        assert!(!content_path.exists());
+        assert!(!meta_path.exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn public_recovery_api_writes_pending_and_clears() {
+        let state_root = temp_dir("public");
+        let previous = std::env::var_os("XDG_STATE_HOME");
+        unsafe {
+            std::env::set_var("XDG_STATE_HOME", &state_root);
+        }
+        assert!(write_snapshot_text("untitled body", None));
+        let snapshot = pending().unwrap();
+        assert!(snapshot.original_path.is_none());
+        assert_eq!(
+            fs::read_to_string(&snapshot.content_path).unwrap(),
+            "untitled body"
+        );
+        clear_document(None);
+        assert!(pending().is_none());
+        unsafe {
+            if let Some(previous) = previous {
+                std::env::set_var("XDG_STATE_HOME", previous);
+            } else {
+                std::env::remove_var("XDG_STATE_HOME");
+            }
+        }
+        let _ = fs::remove_dir_all(&state_root);
+    }
+
     #[cfg(unix)]
     #[test]
     fn snapshot_files_are_private() {
