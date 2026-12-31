@@ -737,6 +737,7 @@ impl Component for App {
             dark_editor: initial_dark_editor,
             match_theme: initial_settings.match_theme,
             settings: settings.clone(),
+            menu_popover: menu_popover.clone(),
             recent_menu_box,
             word_wrap_action: word_wrap_action.clone(),
             dark_editor_action: dark_editor_action.clone(),

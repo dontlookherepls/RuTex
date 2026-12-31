@@ -49,11 +49,51 @@ headerbar {
     margin: 0 1px;
 }
 
+popover.rutex-menu-popover {
+    background-color: transparent;
+    box-shadow: none;
+}
+
 popover.rutex-menu-popover > contents {
+    background-color: transparent;
+    border: none;
+    padding: 0;
+}
+
+.rutex-menu-droplet {
     background-color: @popover_bg_color;
     color: @popover_fg_color;
-    border-radius: 14px;
+    border-radius: 16px 8px 16px 16px;
     border: 1px solid alpha(@borders, 0.95);
+}
+
+.rutex-menu-header {
+    padding: 8px 8px 8px 12px;
+    background-color: alpha(@headerbar_bg_color, 0.75);
+    border-bottom: 1px solid alpha(@borders, 0.65);
+}
+
+.rutex-menu-header image {
+    color: alpha(@popover_fg_color, 0.65);
+}
+
+.rutex-menu-title {
+    color: @popover_fg_color;
+    font-size: 0.90em;
+    font-weight: 600;
+}
+
+.rutex-menu-close {
+    min-height: 24px;
+    min-width: 24px;
+    padding: 2px;
+    color: alpha(@popover_fg_color, 0.55);
+    transition: color 140ms ease, background-color 140ms ease;
+}
+
+.rutex-menu-close:hover {
+    color: @popover_fg_color;
+    background-color: alpha(@popover_fg_color, 0.10);
 }
 
 .rutex-menu-content {
@@ -76,21 +116,25 @@ popover.rutex-menu-popover > contents {
     background-color: alpha(@popover_fg_color, 0.14);
 }
 
+.rutex-menu-icon {
+    color: alpha(@popover_fg_color, 0.68);
+}
+
 .rutex-menu-accel {
     color: alpha(@popover_fg_color, 0.62);
-    font-size: 0.9em;
+    font-size: 0.86em;
 }
 
 .rutex-menu-separator {
-    margin: 4px 6px;
+    margin: 6px 8px;
     min-height: 1px;
     background-color: alpha(@borders, 0.75);
 }
 
 .rutex-menu-heading {
-    font-size: 0.78em;
+    font-size: 0.76em;
     font-weight: 700;
-    letter-spacing: 0.04em;
+    letter-spacing: 0.06em;
     color: alpha(@popover_fg_color, 0.62);
 }
 

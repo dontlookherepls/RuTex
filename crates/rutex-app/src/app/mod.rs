@@ -147,6 +147,7 @@ pub(crate) struct App {
     dark_editor: bool,
     match_theme: bool,
     settings: SettingsStore,
+    menu_popover: gtk::Popover,
     recent_menu_box: gtk::Box,
     word_wrap_action: gio::SimpleAction,
     dark_editor_action: gio::SimpleAction,
