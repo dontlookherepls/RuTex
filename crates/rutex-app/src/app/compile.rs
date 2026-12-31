@@ -8,7 +8,23 @@ use crate::diagnostics::parse_latex_diagnostic_with_fallback;
 use crate::i18n::tr;
 use relm4::ComponentSender;
 use relm4::adw::prelude::*;
-use rutex_compiler::{CompileOptions, compile_with_latexmk};
+use rutex_compiler::{CompileError, CompileOptions, compile_with_latexmk};
+
+fn describe_compile_error(err: &CompileError) -> String {
+    match err {
+        CompileError::MissingInput(path) => {
+            format!("{}: {}", tr("Input file not found"), path.display())
+        }
+        CompileError::Spawn(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            tr("latexmk is not installed or not available on PATH.")
+        }
+        CompileError::Spawn(err) => format!("{}: {err}", tr("Failed to start latexmk")),
+        CompileError::Read(err) => format!("{}: {err}", tr("Failed to read latexmk output")),
+        CompileError::Finalize(detail) => {
+            format!("{}: {}", tr("Failed to finalize build output"), detail)
+        }
+    }
+}
 
 impl App {
     pub(super) fn append_log(&self, text: &str) {
@@ -110,7 +126,7 @@ impl App {
                     generation,
                     success: false,
                     cancelled: false,
-                    message: format!("{}: {err}", tr("Compile error")),
+                    message: describe_compile_error(&err),
                     pdf_path: None,
                 },
             };

@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use crate::i18n::tr;
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SyncTexView {
     pub page: usize,
@@ -35,7 +37,13 @@ pub fn forward_search(
         .arg(&pdf)
         .current_dir(pdf.parent().unwrap_or_else(|| Path::new(".")))
         .output()
-        .map_err(|err| format!("Failed to run synctex: {err}"))?;
+        .map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                tr("synctex is not installed or not available on PATH.")
+            } else {
+                format!("{}: {err}", tr("Failed to run synctex"))
+            }
+        })?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -45,12 +53,12 @@ pub fn forward_search(
             stderr.trim().to_string()
         };
         return Err(if detail.is_empty() {
-            "synctex view failed".to_string()
+            tr("synctex view failed")
         } else {
-            detail
+            format!("{}: {detail}", tr("synctex view failed"))
         });
     }
-    parse_view_output(&stdout).ok_or_else(|| "No SyncTeX result for this position".to_string())
+    parse_view_output(&stdout).ok_or_else(|| tr("No SyncTeX result for this position"))
 }
 
 pub fn inverse_search(pdf_path: &Path, page: usize, x: f64, y: f64) -> Result<SyncTexEdit, String> {
@@ -63,7 +71,13 @@ pub fn inverse_search(pdf_path: &Path, page: usize, x: f64, y: f64) -> Result<Sy
         .arg(format!("{page}:{x}:{y}:{}", pdf.display()))
         .current_dir(pdf.parent().unwrap_or_else(|| Path::new(".")))
         .output()
-        .map_err(|err| format!("Failed to run synctex: {err}"))?;
+        .map_err(|err| {
+            if err.kind() == std::io::ErrorKind::NotFound {
+                tr("synctex is not installed or not available on PATH.")
+            } else {
+                format!("{}: {err}", tr("Failed to run synctex"))
+            }
+        })?;
     let stdout = String::from_utf8_lossy(&output.stdout);
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
@@ -73,12 +87,12 @@ pub fn inverse_search(pdf_path: &Path, page: usize, x: f64, y: f64) -> Result<Sy
             stderr.trim().to_string()
         };
         return Err(if detail.is_empty() {
-            "synctex edit failed".to_string()
+            tr("synctex edit failed")
         } else {
-            detail
+            format!("{}: {detail}", tr("synctex edit failed"))
         });
     }
-    parse_edit_output(&stdout).ok_or_else(|| "No SyncTeX result for this position".to_string())
+    parse_edit_output(&stdout).ok_or_else(|| tr("No SyncTeX result for this position"))
 }
 
 pub fn parse_view_output(text: &str) -> Option<SyncTexView> {

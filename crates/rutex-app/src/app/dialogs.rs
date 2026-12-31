@@ -343,7 +343,9 @@ impl App {
             .copyright(tr("© 2026 RuTex Contributors"))
             .license_type(gtk::License::Gpl30)
             .release_notes_version(APP_VERSION)
-            .release_notes("<p>Added persistent settings and session restore, cancellable builds with temporary build directories, crash recovery snapshots, anchored PDF scrolling, SyncTeX forward and inverse search, clickable diagnostics, Italian translations, and additional automated regression tests.</p>")
+            .release_notes(tr(
+                "<p>Added desktop and command-line file opening, durable atomic saves and per-document recovery, cancellable Git operations with safer credentials and selective commit/push, SyncTeX search, responsive PDF fit-width, clickable diagnostics, Italian translations, and automated tests.</p>",
+            ))
             .build();
         let escape_dialog = dialog.clone();
         let key_controller = gtk::EventControllerKey::new();

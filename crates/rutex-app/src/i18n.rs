@@ -1,9 +1,10 @@
-use std::ffi::{CStr, CString, c_char};
+use std::ffi::{CStr, CString, c_char, c_ulong};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 unsafe extern "C" {
     fn gettext(msgid: *const c_char) -> *mut c_char;
+    fn ngettext(msgid1: *const c_char, msgid2: *const c_char, n: c_ulong) -> *mut c_char;
     fn bindtextdomain(domainname: *const c_char, dirname: *const c_char) -> *mut c_char;
     fn bind_textdomain_codeset(domainname: *const c_char, codeset: *const c_char) -> *mut c_char;
     fn textdomain(domainname: *const c_char) -> *mut c_char;
@@ -53,6 +54,30 @@ pub fn tr(message: &str) -> String {
     }
 }
 
+pub fn tr_plural(singular: &str, plural: &str, count: usize) -> String {
+    let fallback = if count == 1 { singular } else { plural };
+    let (Ok(c_singular), Ok(c_plural)) = (CString::new(singular), CString::new(plural)) else {
+        return fallback.to_string();
+    };
+    let _domain = DOMAIN_C.get_or_init(|| CString::new("rutex").expect("valid domain"));
+    unsafe {
+        let translated = ngettext(
+            c_singular.as_ptr(),
+            c_plural.as_ptr(),
+            count.min(c_ulong::MAX as usize) as c_ulong,
+        );
+        if translated.is_null() {
+            fallback.to_string()
+        } else {
+            CStr::from_ptr(translated).to_string_lossy().into_owned()
+        }
+    }
+}
+
+pub fn tr_plural_count(singular: &str, plural: &str, count: usize) -> String {
+    tr_plural(singular, plural, count).replace("{count}", &count.to_string())
+}
+
 fn locale_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("RUTEX_LOCALEDIR") {
         let path = PathBuf::from(dir);
@@ -82,5 +107,18 @@ mod tests {
     #[test]
     fn rejects_interior_nul_bytes() {
         assert_eq!(tr("bad\0message"), "bad\0message");
+    }
+
+    #[test]
+    fn plural_count_uses_singular_and_plural_forms() {
+        assert_eq!(
+            tr_plural_count("{count} file", "{count} files", 1),
+            "1 file"
+        );
+        assert_eq!(
+            tr_plural_count("{count} file", "{count} files", 3),
+            "3 files"
+        );
+        assert_eq!(tr_plural("child", "children", 2), "children");
     }
 }

@@ -6,7 +6,7 @@ use relm4::gtk;
 use relm4::gtk::prelude::*;
 use rutex_git::{ChangeKind, ChangedFile, GitStatus};
 
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_plural_count};
 
 type ChangesCache = (Option<PathBuf>, Vec<ChangedFile>);
 
@@ -420,14 +420,18 @@ impl SourceControl {
         if status.is_repo {
             self.changed_label.set_label(&match changes_count {
                 0 => tr("Clean"),
-                1 => tr("1 changed"),
-                n => format!("{n} {}", tr("changed")),
+                n => tr_plural_count("1 changed", "{count} changed", n),
             });
         } else {
             self.changed_label.set_label("");
         }
 
         let subtitle = if let Some(branch) = status.branch.as_deref() {
+            let branch = if branch == "detached HEAD" {
+                tr("detached HEAD")
+            } else {
+                branch.to_string()
+            };
             format!("{}{branch}", tr("on "))
         } else if project.is_some() {
             tr("Not connected")
@@ -484,12 +488,11 @@ impl SourceControl {
             .set_sensitive(connected && !busy && push_count > 0 && conflicted == 0);
 
         let pull_tip = if status.behind > 0 {
-            let behind = status.behind;
-            if behind == 1 {
-                tr("Pull 1 commit from origin")
-            } else {
-                format!("Pull {behind} commits from origin")
-            }
+            tr_plural_count(
+                "Pull {count} commit from origin",
+                "Pull {count} commits from origin",
+                status.behind,
+            )
         } else {
             tr("Already up to date with origin")
         };
@@ -532,11 +535,11 @@ impl SourceControl {
                     Some(err.clone()),
                 )
             } else if conflicted > 0 {
-                let message = if conflicted == 1 {
-                    format!("{conflicted} {}", tr("conflicted file needs resolving"))
-                } else {
-                    format!("{conflicted} {}", tr("conflicted files need resolving"))
-                };
+                let message = tr_plural_count(
+                    "{count} conflicted file needs resolving",
+                    "{count} conflicted files need resolving",
+                    conflicted,
+                );
                 (
                     "dialog-warning-symbolic",
                     message,
@@ -569,21 +572,30 @@ impl SourceControl {
                     )
                 } else if status.ahead > 0 {
                     let ahead = status.ahead;
-                    let plural_s = if ahead == 1 { "" } else { "s" };
                     (
                         "go-up-symbolic",
-                        format!("{ahead} change{plural_s} {} {upstream}", tr("to push to")),
+                        format!(
+                            "{} {upstream}",
+                            tr_plural_count(
+                                "{count} change to push to",
+                                "{count} changes to push to",
+                                ahead
+                            )
+                        ),
                         "git-status-accent",
                         None,
                     )
                 } else if status.behind > 0 {
                     let behind = status.behind;
-                    let plural_s = if behind == 1 { "" } else { "s" };
                     (
                         "go-down-symbolic",
                         format!(
-                            "{behind} change{plural_s} {} {upstream}",
-                            tr("to pull from")
+                            "{} {upstream}",
+                            tr_plural_count(
+                                "{count} change to pull from",
+                                "{count} changes to pull from",
+                                behind
+                            )
                         ),
                         "git-status-accent",
                         None,
@@ -597,11 +609,13 @@ impl SourceControl {
                     )
                 }
             } else if status.has_commits {
-                let ahead = status.ahead;
-                let plural_s = if ahead == 1 { "" } else { "s" };
                 (
                     "go-up-symbolic",
-                    format!("{ahead} commit{plural_s} {}", tr("ready to push")),
+                    tr_plural_count(
+                        "{count} commit ready to push",
+                        "{count} commits ready to push",
+                        status.ahead,
+                    ),
                     "git-status-accent",
                     None,
                 )
@@ -701,28 +715,34 @@ impl SourceControl {
 fn push_button_label(commits: usize, files: usize) -> String {
     match (commits, files) {
         (0, 0) => tr("Push changes"),
-        (1, 0) => tr("Push 1 commit"),
-        (c, 0) => format!("{} {c} {}", tr("Push"), tr("commits")),
-        (0, 1) => tr("Push 1 file"),
-        (0, f) => format!("{} {f} {}", tr("Push"), tr("files")),
-        (1, 1) => tr("Push 1 commit + 1 file"),
-        (c, f) => format!("{} {c} {} + {f} {}", tr("Push"), tr("commits"), tr("files")),
+        (c, 0) => tr_plural_count("Push {count} commit", "Push {count} commits", c),
+        (0, f) => tr_plural_count("Push {count} file", "Push {count} files", f),
+        (c, f) => format!(
+            "{} + {}",
+            tr_plural_count("Push {count} commit", "Push {count} commits", c),
+            tr_plural_count("{count} file", "{count} files", f)
+        ),
     }
 }
 
 fn push_tooltip(commits: usize, files: usize) -> String {
     match (commits, files) {
         (0, 0) => tr("Nothing to push"),
-        (1, 0) => tr("Push 1 commit to origin"),
-        (c, 0) => format!("{} {c} {} to origin", tr("Push"), tr("commits")),
-        (0, 1) => tr("Commit and push 1 file to origin"),
-        (0, f) => format!("{} {f} {} to origin", tr("Commit and push"), tr("files")),
-        (1, 1) => tr("Commit 1 file and push 1 commit to origin"),
+        (c, 0) => tr_plural_count(
+            "Push {count} commit to origin",
+            "Push {count} commits to origin",
+            c,
+        ),
+        (0, f) => tr_plural_count(
+            "Commit and push {count} file to origin",
+            "Commit and push {count} files to origin",
+            f,
+        ),
         (c, f) => format!(
-            "{} {f} {} and push {c} {} to origin",
-            tr("Commit"),
-            tr("files"),
-            tr("commits")
+            "{} {} {}",
+            tr_plural_count("Commit {count} file", "Commit {count} files", f),
+            tr("and push"),
+            tr_plural_count("{count} commit to origin", "{count} commits to origin", c)
         ),
     }
 }

@@ -30,6 +30,29 @@ pub(super) fn describe_git_error(err: &GitError) -> String {
     if lower.contains("conflict") {
         return tr("Git found merge conflicts. Resolve them before pulling or pushing.");
     }
+    if lower.contains("not a git repository") {
+        return tr("Not a Git repository.");
+    }
+    if lower.contains("connect a git repository first") {
+        return tr("Connect a Git repository first.");
+    }
+    if lower.contains("no upstream branch yet") {
+        return tr("No upstream branch yet. Push once to set it, then pull.");
+    }
+    if lower.contains("repository url is required") {
+        return tr("Repository URL is required.");
+    }
+    if lower.contains("git is not installed or not available") {
+        return tr("Git is not installed or not available on PATH.");
+    }
+    if lower.contains("token authentication is only supported") {
+        return tr(
+            "Token authentication is only supported for HTTP(S) repositories; use SSH keys or a credential helper for this remote.",
+        );
+    }
+    if let Some(path) = text.trim().strip_prefix("Folder does not exist: ") {
+        return format!("{}: {path}", tr("Folder does not exist"));
+    }
     text
 }
 
@@ -111,7 +134,7 @@ impl App {
                         if let Err(err) = rutex_git::with_options(fetch_options, || {
                             rutex_git::fetch(&dir, auth.as_ref())
                         }) {
-                            warning = Some(err.to_string());
+                            warning = Some(describe_git_error(&err));
                         }
                     }
                     Ok(_) => {}
@@ -119,7 +142,7 @@ impl App {
                         return AppCmdMsg::GitRefreshFinished {
                             generation,
                             fetched: fetch,
-                            result: Err(err.to_string()),
+                            result: Err(describe_git_error(&err)),
                             warning: None,
                         };
                     }
@@ -135,7 +158,7 @@ impl App {
                 Err(err) => AppCmdMsg::GitRefreshFinished {
                     generation,
                     fetched: fetch,
-                    result: Err(err.to_string()),
+                    result: Err(describe_git_error(&err)),
                     warning: None,
                 },
             }

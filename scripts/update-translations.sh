@@ -1,20 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-sources=(
-  crates/rutex-app/src/main.rs
-  crates/rutex-app/src/menu.rs
-  crates/rutex-app/src/selection_toolbar.rs
-  crates/rutex-app/src/pdf_preview.rs
-  crates/rutex-app/src/source_control.rs
-  crates/rutex-app/src/file_tree.rs
-  crates/rutex-app/src/app/*.rs
+mapfile -t sources < <(
+  find crates/rutex-app/src -name '*.rs' ! -name 'i18n.rs' | sort
 )
 
 xgettext \
   --language=Rust \
   --from-code=UTF-8 \
   --keyword=tr \
+  --keyword=tr_plural:1,2 \
+  --keyword=tr_plural_count:1,2 \
   --add-comments=TRANSLATORS: \
   --package-name=RuTex \
   --package-version="$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)"/\1/')" \

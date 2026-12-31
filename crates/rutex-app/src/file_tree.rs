@@ -13,7 +13,7 @@ use relm4::gtk;
 use relm4::gtk::glib;
 use relm4::gtk::prelude::*;
 
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_plural_count};
 
 const TREE_ANIMATION_MS: u32 = 220;
 const FOLDER_ICON_ANIMATION_MS: u32 = 170;
@@ -359,11 +359,11 @@ impl FileTree {
             for path in matches {
                 self.append_file_row(&self.list_box, path, 0);
             }
-            self.footer_label.set_label(&if count == 1 {
-                tr("1 match")
-            } else {
-                format!("{count} {}", tr("matches"))
-            });
+            self.footer_label.set_label(&tr_plural_count(
+                "{count} match",
+                "{count} matches",
+                count,
+            ));
         }
     }
 
@@ -856,16 +856,8 @@ fn display_path(path: &Path) -> String {
 }
 
 fn format_counts(dirs: usize, files: usize) -> String {
-    let dir_part = match dirs {
-        0 => None,
-        1 => Some(tr("1 folder")),
-        n => Some(format!("{n} {}", tr("folders"))),
-    };
-    let file_part = match files {
-        0 => None,
-        1 => Some(tr("1 file")),
-        n => Some(format!("{n} {}", tr("files"))),
-    };
+    let dir_part = (dirs > 0).then(|| tr_plural_count("{count} folder", "{count} folders", dirs));
+    let file_part = (files > 0).then(|| tr_plural_count("{count} file", "{count} files", files));
     match (file_part, dir_part) {
         (Some(f), Some(d)) => format!("{f} · {d}"),
         (Some(f), None) => f,

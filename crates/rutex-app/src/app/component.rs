@@ -1515,7 +1515,7 @@ impl Component for App {
                     });
                 }
                 Err(err) => {
-                    self.status_text = format!("SyncTeX: {err}");
+                    self.status_text = format!("{}: {err}", tr("SyncTeX error"));
                 }
             },
             AppCmdMsg::SyncTexInverseFinished { result } => match result {
@@ -1531,7 +1531,7 @@ impl Component for App {
                     );
                 }
                 Err(err) => {
-                    self.status_text = format!("SyncTeX: {err}");
+                    self.status_text = format!("{}: {err}", tr("SyncTeX error"));
                 }
             },
             AppCmdMsg::RecoveryLoaded {

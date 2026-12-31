@@ -34,6 +34,10 @@ fn main() {
         for message in ["Settings", "Open Folder", "Source Control"] {
             println!("{}", tr(message));
         }
+        println!(
+            "{}",
+            i18n::tr_plural_count("{count} file", "{count} files", 2)
+        );
         return;
     }
     let app = RelmApp::new("org.rutex.RuTex");
