@@ -96,7 +96,6 @@ impl SourceControl {
         root_widget.set_height_request(560);
         root_widget.set_hexpand(false);
         root_widget.set_vexpand(false);
-        root_widget.set_visible(false);
         root_widget.set_overflow(gtk::Overflow::Hidden);
         root_widget.add_css_class("folder-droplet");
         root_widget.add_css_class("git-droplet");

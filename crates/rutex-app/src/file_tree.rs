@@ -1,5 +1,5 @@
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -7,17 +7,20 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, TryRecvError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use relm4::gtk;
 use relm4::gtk::glib;
 use relm4::gtk::prelude::*;
 
+use crate::app::helpers::animations_enabled;
 use crate::i18n::{tr, tr_plural_count};
 
-const TREE_ANIMATION_MS: u32 = 220;
-const FOLDER_ICON_ANIMATION_MS: u32 = 170;
+const TREE_ANIMATION_MS: u32 = 180;
+const FOLDER_ICON_ANIMATION_MS: u32 = 140;
 const SEARCH_DEBOUNCE_MS: u64 = 160;
+const TREE_RENDER_BATCH_SIZE: usize = 24;
+const TREE_RENDER_BUDGET_MS: u64 = 4;
 const GUIDE_CELL_WIDTH: i32 = 18;
 const TREE_ROW_HEIGHT: i32 = 28;
 const TREE_ICON_SIZE: i32 = 18;
@@ -356,15 +359,48 @@ impl FileTree {
             self.footer_label.set_label(&tr("0 matches"));
         } else {
             let count = matches.len();
-            for path in matches {
-                self.append_file_row(&self.list_box, path, 0);
-            }
             self.footer_label.set_label(&tr_plural_count(
                 "{count} match",
                 "{count} matches",
                 count,
             ));
+            if matches.len() <= TREE_RENDER_BATCH_SIZE {
+                for path in matches {
+                    self.append_file_row(&self.list_box, path, 0);
+                }
+            } else {
+                self.append_search_matches_chunked(matches);
+            }
         }
+    }
+
+    fn append_search_matches_chunked(&self, matches: Vec<PathBuf>) {
+        let generation = self.scan_generation.get();
+        let queue = Rc::new(RefCell::new(VecDeque::from(matches)));
+        let tree = self.clone();
+        let container = self.list_box.clone();
+        glib::idle_add_local(move || {
+            if tree.scan_generation.get() != generation {
+                return glib::ControlFlow::Break;
+            }
+            let started = Instant::now();
+            let mut processed = 0;
+            while processed < TREE_RENDER_BATCH_SIZE
+                && started.elapsed() < Duration::from_millis(TREE_RENDER_BUDGET_MS)
+            {
+                let next = { queue.borrow_mut().pop_front() };
+                let Some(path) = next else {
+                    break;
+                };
+                tree.append_file_row(&container, path, 0);
+                processed += 1;
+            }
+            if queue.borrow().is_empty() {
+                glib::ControlFlow::Break
+            } else {
+                glib::ControlFlow::Continue
+            }
+        });
     }
 
     fn clear_list(&self) {
@@ -430,18 +466,60 @@ impl FileTree {
         }
         let dir_count = entries.iter().filter(|entry| entry.is_dir).count();
         let file_count = entries.iter().filter(|entry| !entry.is_dir).count();
-        for entry in entries {
-            if entry.is_dir {
-                self.append_folder_row(container, entry.path, depth, entry.children);
-            } else {
-                self.append_file_row(container, entry.path, depth);
+        if entries.len() <= TREE_RENDER_BATCH_SIZE {
+            for entry in entries {
+                self.append_scanned_entry(container, entry, depth);
             }
+        } else {
+            self.append_scanned_entries_chunked(container.clone(), entries, depth);
         }
         (dir_count, file_count)
     }
 
+    fn append_scanned_entry(&self, container: &gtk::Box, entry: ScannedEntry, depth: i32) {
+        if entry.is_dir {
+            self.append_folder_row(container, entry.path, depth, entry.children);
+        } else {
+            self.append_file_row(container, entry.path, depth);
+        }
+    }
+
+    fn append_scanned_entries_chunked(
+        &self,
+        container: gtk::Box,
+        entries: Vec<ScannedEntry>,
+        depth: i32,
+    ) {
+        let generation = self.scan_generation.get();
+        let queue = Rc::new(RefCell::new(VecDeque::from(entries)));
+        let tree = self.clone();
+        glib::idle_add_local(move || {
+            if tree.scan_generation.get() != generation {
+                return glib::ControlFlow::Break;
+            }
+            let started = Instant::now();
+            let mut processed = 0;
+            while processed < TREE_RENDER_BATCH_SIZE
+                && started.elapsed() < Duration::from_millis(TREE_RENDER_BUDGET_MS)
+            {
+                let next = { queue.borrow_mut().pop_front() };
+                let Some(entry) = next else {
+                    break;
+                };
+                tree.append_scanned_entry(&container, entry, depth);
+                processed += 1;
+            }
+            if queue.borrow().is_empty() {
+                glib::ControlFlow::Break
+            } else {
+                glib::ControlFlow::Continue
+            }
+        });
+    }
+
     fn load_children_async(&self, container: gtk::Box, dir: PathBuf, depth: i32) {
         let show_pdf = self.show_pdf_files.get();
+        let generation = self.scan_generation.get();
         let (tx, rx) = mpsc::channel();
         let scan_dir = dir.clone();
         thread::spawn(move || {
@@ -455,17 +533,19 @@ impl FileTree {
             let _ = tx.send(entries);
         });
         let tree = self.clone();
-        glib::timeout_add_local(
-            Duration::from_millis(SCAN_POLL_INTERVAL_MS),
-            move || match rx.try_recv() {
+        glib::timeout_add_local(Duration::from_millis(SCAN_POLL_INTERVAL_MS), move || {
+            if tree.scan_generation.get() != generation {
+                return glib::ControlFlow::Break;
+            }
+            match rx.try_recv() {
                 Ok(entries) => {
                     let _ = tree.populate_scanned_entries(&container, entries, depth);
                     glib::ControlFlow::Break
                 }
                 Err(TryRecvError::Empty) => glib::ControlFlow::Continue,
                 Err(TryRecvError::Disconnected) => glib::ControlFlow::Break,
-            },
-        );
+            }
+        });
     }
 
     fn append_folder_row(
@@ -496,7 +576,11 @@ impl FileTree {
 
         let folder_icon = gtk::Stack::new();
         folder_icon.set_transition_type(gtk::StackTransitionType::Crossfade);
-        folder_icon.set_transition_duration(FOLDER_ICON_ANIMATION_MS);
+        folder_icon.set_transition_duration(if animations_enabled() {
+            FOLDER_ICON_ANIMATION_MS
+        } else {
+            0
+        });
         folder_icon.set_hhomogeneous(true);
         folder_icon.set_vhomogeneous(true);
         folder_icon.set_size_request(TREE_ICON_SIZE, TREE_ICON_SIZE);
@@ -533,7 +617,11 @@ impl FileTree {
         let children_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let revealer = gtk::Revealer::new();
         revealer.set_transition_type(gtk::RevealerTransitionType::SlideDown);
-        revealer.set_transition_duration(TREE_ANIMATION_MS);
+        revealer.set_transition_duration(if animations_enabled() {
+            TREE_ANIMATION_MS
+        } else {
+            0
+        });
         revealer.set_child(Some(&children_box));
 
         let loaded = Rc::new(RefCell::new(is_expanded));

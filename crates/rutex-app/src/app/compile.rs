@@ -144,14 +144,14 @@ impl App {
     pub(super) fn show_log(&mut self) {
         self.log_visible = true;
         self.log_view.scroll_mark_onscreen(&self.log_end_mark);
-        animate_panel(&self.log_droplet, true, 12, &mut self.log_anim);
+        animate_revealer(&self.log_revealer, true);
     }
 
     pub(super) fn hide_log(&mut self) {
-        if !self.log_visible && !self.log_droplet.is_visible() {
+        if !self.log_visible {
             return;
         }
         self.log_visible = false;
-        animate_panel(&self.log_droplet, false, 12, &mut self.log_anim);
+        animate_revealer(&self.log_revealer, false);
     }
 }

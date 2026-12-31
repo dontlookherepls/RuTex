@@ -76,6 +76,8 @@ cargo test --workspace --locked --all-targets
 ./scripts/check-i18n.sh
 ./scripts/check-idle-cpu.sh
 ./scripts/update-translations.sh
+cargo run --release --example animation_bench
+./scripts/check-animation-frame-time.sh
 ```
 
 ## License

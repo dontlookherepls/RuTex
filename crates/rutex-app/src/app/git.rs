@@ -7,7 +7,6 @@ use std::time::Duration;
 use crate::i18n::tr;
 use crate::source_control::GitConnectRequest;
 use relm4::ComponentSender;
-use relm4::adw::prelude::*;
 use rutex_git::{GitCancel, GitError, GitOptions};
 
 pub(super) fn describe_git_error(err: &GitError) -> String {
@@ -70,28 +69,18 @@ impl App {
             self.hide_sidebar();
         }
         self.source_control_visible = true;
-        animate_panel(
-            self.source_control.widget(),
-            true,
-            14,
-            &mut self.source_control_anim,
-        );
+        animate_revealer(&self.source_control_revealer, true);
         self.git_need_fetch = true;
         self.source_control.set_status_ready(false);
         self.refresh_git_status(sender, false);
     }
 
     pub(super) fn hide_source_control(&mut self) {
-        if !self.source_control_visible && !self.source_control.widget().is_visible() {
+        if !self.source_control_visible {
             return;
         }
         self.source_control_visible = false;
-        animate_panel(
-            self.source_control.widget(),
-            false,
-            14,
-            &mut self.source_control_anim,
-        );
+        animate_revealer(&self.source_control_revealer, false);
     }
 
     pub(super) fn schedule_git_refresh(&mut self, sender: &ComponentSender<Self>) {

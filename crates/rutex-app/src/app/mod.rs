@@ -30,7 +30,8 @@ use rutex_git::{GitAuth, GitCancel, GitError, GitStatus};
 use writer::{WriteOutcome, WriteWorker};
 
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-const PANEL_ANIMATION_MS: u32 = 220;
+const PANEL_SHOW_MS: u32 = 180;
+const PANEL_HIDE_MS: u32 = 140;
 const OPEN_LOADING_DELAY_MS: u64 = 300;
 const LOG_FLUSH_INTERVAL_MS: u64 = 40;
 const LOG_FLUSH_MAX_BYTES: usize = 4096;
@@ -59,7 +60,6 @@ Start editing your LaTeX document here and press \textbf{Compile} to run \texttt
 
 struct LoadingDialog {
     dialog: adw::Dialog,
-    pulse_source: glib::SourceId,
 }
 
 enum ActiveModal {
@@ -142,8 +142,7 @@ pub(crate) struct App {
     cursor_line: usize,
     cursor_col: usize,
     sidebar_visible: bool,
-    sidebar_box: gtk::Box,
-    sidebar_anim: Option<adw::TimedAnimation>,
+    sidebar_revealer: gtk::Revealer,
     word_wrap: bool,
     dark_editor: bool,
     match_theme: bool,
@@ -153,7 +152,7 @@ pub(crate) struct App {
     dark_editor_action: gio::SimpleAction,
     match_theme_action: gio::SimpleAction,
     log_visible: bool,
-    log_anim: Option<adw::TimedAnimation>,
+    log_revealer: gtk::Revealer,
     compile_after_save: bool,
     compile_cancel: Option<CompileCancel>,
     write_worker: Rc<RefCell<WriteWorker>>,
@@ -172,7 +171,7 @@ pub(crate) struct App {
     active_modal: Option<ActiveModal>,
     source_control: SourceControl,
     source_control_visible: bool,
-    source_control_anim: Option<adw::TimedAnimation>,
+    source_control_revealer: gtk::Revealer,
     git_busy: bool,
     git_cancel: Option<GitCancel>,
     git_refresh_cancel: Option<GitCancel>,

@@ -144,118 +144,59 @@ pub(super) fn page_count_text(page_count: usize) -> String {
     }
 }
 
-pub(super) fn animate_panel<T: IsA<gtk::Widget>>(
-    widget: &T,
-    show: bool,
-    rest_margin: i32,
-    slot: &mut Option<adw::TimedAnimation>,
-) {
-    if show && widget.is_visible() && widget.opacity() >= 0.999 {
-        widget.set_margin_bottom(rest_margin);
-        return;
-    }
-    if !show && !widget.is_visible() {
-        return;
-    }
-
-    if let Some(previous) = slot.take() {
-        previous.pause();
-    }
-
-    let widget = widget.clone().upcast::<gtk::Widget>();
-    if show {
-        if !widget.is_visible() {
-            widget.set_opacity(0.0);
-            widget.set_margin_bottom(0);
-        }
-        widget.set_visible(true);
-    }
-
-    let from = widget.opacity().clamp(0.0, 1.0);
-    let to = if show { 1.0 } else { 0.0 };
-    let target_widget = widget.clone();
-    let target = adw::CallbackAnimationTarget::new(move |value| {
-        let value = value.clamp(0.0, 1.0);
-        target_widget.set_opacity(value);
-        target_widget.set_margin_bottom((value * rest_margin as f64).round() as i32);
-    });
-
-    let animation = adw::TimedAnimation::new(&widget, from, to, PANEL_ANIMATION_MS, target);
-    animation.set_easing(if show {
-        adw::Easing::EaseOutCubic
-    } else {
-        adw::Easing::EaseInCubic
-    });
-    let finish_widget = widget.clone();
-    animation.connect_done(move |_| {
-        if show {
-            finish_widget.set_opacity(1.0);
-            finish_widget.set_margin_bottom(rest_margin);
-        } else {
-            finish_widget.set_visible(false);
-            finish_widget.set_opacity(0.0);
-            finish_widget.set_margin_bottom(0);
-        }
-    });
-    animation.play();
-    *slot = Some(animation);
+pub(crate) fn animations_enabled() -> bool {
+    gtk::Settings::default()
+        .map(|settings| settings.property::<bool>("gtk-enable-animations"))
+        .unwrap_or(true)
 }
 
-pub(super) fn animate_sidebar(
-    widget: &gtk::Box,
-    show: bool,
-    rest_margin: i32,
-    slot: &mut Option<adw::TimedAnimation>,
+pub(super) fn configure_revealer(
+    revealer: &gtk::Revealer,
+    transition_type: gtk::RevealerTransitionType,
 ) {
-    if show && widget.is_visible() && widget.opacity() >= 0.999 {
-        widget.set_margin_start(rest_margin);
-        return;
-    }
-    if !show && !widget.is_visible() {
-        return;
-    }
-
-    if let Some(previous) = slot.take() {
-        previous.pause();
-    }
-
-    if show {
-        if !widget.is_visible() {
-            widget.set_opacity(0.0);
-            widget.set_margin_start(0);
-        }
-        widget.set_visible(true);
-    }
-
-    let from = widget.opacity().clamp(0.0, 1.0);
-    let to = if show { 1.0 } else { 0.0 };
-    let target_widget = widget.clone();
-    let rest_margin = f64::from(rest_margin);
-    let target = adw::CallbackAnimationTarget::new(move |value| {
-        let value = value.clamp(0.0, 1.0);
-        target_widget.set_opacity(value);
-        target_widget.set_margin_start((value * rest_margin).round() as i32);
-    });
-
-    let animation = adw::TimedAnimation::new(widget, from, to, PANEL_ANIMATION_MS, target);
-    animation.set_easing(if show {
-        adw::Easing::EaseOutCubic
+    revealer.set_transition_type(transition_type);
+    revealer.set_transition_duration(if animations_enabled() {
+        PANEL_SHOW_MS
     } else {
-        adw::Easing::EaseInCubic
+        0
     });
-    let finish_widget = widget.clone();
-    animation.connect_done(move |_| {
-        if show {
-            finish_widget.set_opacity(1.0);
-            finish_widget.set_margin_start(rest_margin.round() as i32);
-        } else {
-            finish_widget.set_visible(false);
-            finish_widget.set_opacity(0.0);
-            finish_widget.set_margin_start(0);
+    revealer.set_reveal_child(false);
+    revealer.set_can_target(false);
+    revealer.set_visible(false);
+    revealer.connect_child_revealed_notify(move |revealer| {
+        if !revealer.reveals_child() && !revealer.is_child_revealed() {
+            revealer.set_visible(false);
         }
     });
-    animation.play();
-    *slot = Some(animation);
+}
+
+pub(super) fn new_revealer(
+    child: &impl IsA<gtk::Widget>,
+    transition_type: gtk::RevealerTransitionType,
+) -> gtk::Revealer {
+    let revealer = gtk::Revealer::new();
+    configure_revealer(&revealer, transition_type);
+    revealer.set_child(Some(child));
+    revealer
+}
+
+pub(super) fn animate_revealer(revealer: &gtk::Revealer, show: bool) {
+    let duration = if !animations_enabled() {
+        0
+    } else if show {
+        PANEL_SHOW_MS
+    } else {
+        PANEL_HIDE_MS
+    };
+    revealer.set_transition_duration(duration);
+    if show {
+        revealer.set_visible(true);
+    }
+    revealer.set_can_target(show);
+    revealer.set_reveal_child(show);
+    if !show && duration == 0 {
+        revealer.set_visible(false);
+    }
 }
 
 pub(super) fn make_git_button() -> gtk::ToggleButton {
@@ -387,12 +328,7 @@ impl App {
             self.hide_source_control();
         }
         self.sidebar_visible = true;
-        animate_sidebar(
-            &self.sidebar_box,
-            true,
-            SIDEBAR_EDGE_MARGIN,
-            &mut self.sidebar_anim,
-        );
+        animate_revealer(&self.sidebar_revealer, true);
     }
 
     pub(super) fn hide_sidebar(&mut self) {
@@ -400,12 +336,7 @@ impl App {
             return;
         }
         self.sidebar_visible = false;
-        animate_sidebar(
-            &self.sidebar_box,
-            false,
-            SIDEBAR_EDGE_MARGIN,
-            &mut self.sidebar_anim,
-        );
+        animate_revealer(&self.sidebar_revealer, false);
         self.focus_editor();
     }
 

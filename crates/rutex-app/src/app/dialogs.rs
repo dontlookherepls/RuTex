@@ -2,7 +2,6 @@ use super::helpers::*;
 use super::*;
 
 use std::path::Path;
-use std::time::Duration;
 
 use crate::i18n::tr;
 use crate::recovery;
@@ -32,13 +31,17 @@ impl App {
         file_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
         file_label.set_halign(gtk::Align::Start);
 
-        let progress = gtk::ProgressBar::new();
-        progress.set_pulse_step(0.08);
-        progress.set_margin_top(6);
+        let spinner = gtk::Spinner::new();
+        spinner.set_margin_top(6);
+        spinner.set_halign(gtk::Align::Center);
+        spinner.set_size_request(24, 24);
+        if animations_enabled() {
+            spinner.start();
+        }
 
         content.append(&title);
         content.append(&file_label);
-        content.append(&progress);
+        content.append(&spinner);
 
         let dialog = adw::Dialog::builder()
             .title(tr("Opening File"))
@@ -48,21 +51,11 @@ impl App {
             .build();
         dialog.present(Some(root));
 
-        let pulse_progress = progress.clone();
-        let pulse_source = glib::timeout_add_local(Duration::from_millis(80), move || {
-            pulse_progress.pulse();
-            glib::ControlFlow::Continue
-        });
-
-        self.loading_dialog = Some(LoadingDialog {
-            dialog,
-            pulse_source,
-        });
+        self.loading_dialog = Some(LoadingDialog { dialog });
     }
 
     pub(super) fn close_loading_dialog(&mut self) {
         if let Some(loading) = self.loading_dialog.take() {
-            loading.pulse_source.remove();
             loading.dialog.force_close();
         }
     }

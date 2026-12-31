@@ -124,30 +124,30 @@ impl Component for App {
                         },
                     },
 
-                    add_overlay = &model.sidebar_box.clone() {
+                    add_overlay = &model.sidebar_revealer.clone() {
                         set_halign: gtk::Align::Start,
                         set_valign: gtk::Align::Fill,
                         set_margin_top: SIDEBAR_EDGE_MARGIN,
                         set_margin_bottom: SIDEBAR_EDGE_MARGIN,
-                        set_margin_start: 0,
                     },
 
-                    add_overlay = &model.source_control.widget().clone() {
+                    add_overlay = &model.source_control_revealer.clone() {
                         set_halign: gtk::Align::Start,
                         set_valign: gtk::Align::End,
                         set_margin_start: 14,
                         set_margin_bottom: 14,
                     },
 
-                    add_overlay = &model.log_droplet.clone() {
-                        set_orientation: gtk::Orientation::Vertical,
+                    add_overlay = &model.log_revealer.clone() {
                         set_halign: gtk::Align::End,
                         set_valign: gtk::Align::End,
                         set_margin_end: 12,
                         set_margin_bottom: 12,
+                        #[wrap(Some)]
+                        set_child = &model.log_droplet.clone() {
+                        set_orientation: gtk::Orientation::Vertical,
                         set_width_request: 660,
                         set_height_request: 340,
-                        set_visible: false,
                         add_css_class: "log-droplet",
 
                         gtk::Box {
@@ -205,6 +205,7 @@ impl Component for App {
                                 add_css_class: "terminal-view",
                             },
                         },
+                    },
                     },
                 },
 
@@ -496,6 +497,11 @@ impl Component for App {
             },
         );
 
+        let source_control_revealer = new_revealer(
+            source_control.widget(),
+            gtk::RevealerTransitionType::Crossfade,
+        );
+
         let pdf_preview = PdfPreview::builder()
             .launch(settings.clone())
             .forward(sender.input_sender(), AppMsg::PdfPreviewOutput);
@@ -691,12 +697,14 @@ impl Component for App {
         sidebar_box.set_hexpand(false);
         sidebar_box.set_vexpand(true);
         sidebar_box.set_size_request(SIDEBAR_WIDTH, -1);
-        sidebar_box.set_opacity(0.0);
-        sidebar_box.set_visible(false);
         sidebar_box.add_css_class("folder-droplet");
         sidebar_box.add_css_class("git-droplet");
         sidebar_box.add_css_class("rutex-folder-view");
         sidebar_box.append(file_tree.widget());
+        let sidebar_revealer = new_revealer(&sidebar_box, gtk::RevealerTransitionType::SlideRight);
+
+        let log_revealer = gtk::Revealer::new();
+        configure_revealer(&log_revealer, gtk::RevealerTransitionType::Crossfade);
 
         let (menu_popover, recent_menu_box) = build_primary_menu(sender.clone());
 
@@ -723,8 +731,7 @@ impl Component for App {
             cursor_line,
             cursor_col,
             sidebar_visible: false,
-            sidebar_box: sidebar_box.clone(),
-            sidebar_anim: None,
+            sidebar_revealer,
             word_wrap: initial_settings.word_wrap,
             dark_editor: initial_dark_editor,
             match_theme: initial_settings.match_theme,
@@ -734,7 +741,7 @@ impl Component for App {
             dark_editor_action: dark_editor_action.clone(),
             match_theme_action: match_theme_action.clone(),
             log_visible: false,
-            log_anim: None,
+            log_revealer,
             compile_after_save: false,
             compile_cancel: None,
             write_worker: Rc::new(RefCell::new(WriteWorker::new())),
@@ -761,7 +768,7 @@ impl Component for App {
             active_modal: None,
             source_control,
             source_control_visible: false,
-            source_control_anim: None,
+            source_control_revealer,
             git_busy: false,
             git_cancel: None,
             git_refresh_cancel: None,

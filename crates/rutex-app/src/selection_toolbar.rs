@@ -6,10 +6,11 @@ use relm4::adw;
 use relm4::adw::prelude::*;
 use relm4::gtk::{self, gdk, gio, glib, graphene};
 
+use crate::app::helpers::animations_enabled;
 use crate::i18n::tr;
 
-const SHOW_DURATION_MS: u32 = 160;
-const HIDE_DURATION_MS: u32 = 120;
+const SHOW_DURATION_MS: u32 = 150;
+const HIDE_DURATION_MS: u32 = 110;
 const SELECTION_SETTLE_MS: u64 = 220;
 const SELECTION_RELEASE_MS: u64 = 70;
 const SLIDE_DISTANCE: f64 = 5.0;
@@ -245,6 +246,15 @@ impl SelectionToolbar {
             previous.pause();
         }
 
+        if !animations_enabled() {
+            self.set_progress(1.0);
+            self.popover.set_pointing_to(Some(&rect));
+            if !self.popover.is_visible() {
+                self.popover.popup();
+            }
+            return;
+        }
+
         self.set_progress(0.0);
         self.popover.set_pointing_to(Some(&rect));
         if !self.popover.is_visible() {
@@ -266,6 +276,19 @@ impl SelectionToolbar {
         if !self.popover.is_visible() {
             state.visible = false;
             state.hiding = false;
+            return;
+        }
+
+        if !animations_enabled() {
+            state.visible = false;
+            state.hiding = false;
+            state.generation = state.generation.wrapping_add(1);
+            if let Some(previous) = state.animation.take() {
+                previous.pause();
+            }
+            drop(state);
+            self.set_progress(0.0);
+            self.popover.popdown();
             return;
         }
 
