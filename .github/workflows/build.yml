@@ -36,12 +36,17 @@ jobs:
       - name: Build RuTex
         run: nix build .# -L
 
-      - name: Run checks
-        run: |
-          nix develop -c bash -c '
-            cargo fmt --all --check &&
-            cargo clippy --workspace --locked --all-targets -- -D warnings &&
-            cargo test --workspace --locked --all-targets &&
-            cargo build --release --workspace --locked &&
-            ./scripts/check-i18n.sh
-          '
+      - name: Check formatting
+        run: nix develop -c cargo fmt --all --check
+
+      - name: Run Clippy
+        run: nix develop -c cargo clippy --workspace --locked --all-targets -- -D warnings
+
+      - name: Run tests
+        run: nix develop -c cargo test --workspace --locked --all-targets
+
+      - name: Build release binary
+        run: nix develop -c cargo build --release --workspace --locked
+
+      - name: Check i18n
+        run: nix develop -c ./scripts/check-i18n.sh

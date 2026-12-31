@@ -138,6 +138,7 @@
           env = {
             RUST_BACKTRACE = "1";
             LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath runtimeLibs;
+            LOCALE_ARCHIVE = "${pkgs.glibcLocales}/lib/locale/locale-archive";
           };
 
           shellHook = ''

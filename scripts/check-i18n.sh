@@ -14,7 +14,10 @@ trap 'rm -rf "$tmp_dir"' EXIT
 mkdir -p "$tmp_dir/it/LC_MESSAGES"
 msgfmt --check -o "$tmp_dir/it/LC_MESSAGES/rutex.mo" po/it.po
 
-output="$(LANG=it_IT.UTF-8 RUTEX_LOCALEDIR="$tmp_dir" "$BIN" --check-i18n)"
+output="$(
+  LC_ALL=it_IT.UTF-8 LANG=it_IT.UTF-8 LANGUAGE=it_IT:it \
+    RUTEX_LOCALEDIR="$tmp_dir" "$BIN" --check-i18n
+)"
 if [[ "$output" != "Impostazioni" ]]; then
   echo "Translation check failed: expected 'Impostazioni', got '$output'" >&2
   exit 1
