@@ -1,6 +1,7 @@
 mod file_load;
 mod file_tree;
 mod pdf_preview;
+mod selection_toolbar;
 mod smooth_caret;
 mod smooth_scroll;
 mod source_control;
@@ -24,6 +25,7 @@ use relm4::{
 };
 use rutex_compiler::{CompileOptions, compile_with_latexmk};
 use rutex_git::{GitAuth, GitStatus};
+use selection_toolbar::install_selection_toolbar;
 use smooth_caret::install_smooth_caret;
 use smooth_scroll::install_smooth_scrolling;
 use source_control::{GitConnectRequest, SourceControl};
@@ -63,6 +65,31 @@ struct LoadingDialog {
     pulse_source: glib::SourceId,
 }
 
+enum ActiveModal {
+    Settings(adw::Dialog),
+    About(adw::AboutDialog),
+}
+
+impl ActiveModal {
+    fn is_visible(&self) -> bool {
+        match self {
+            Self::Settings(dialog) => dialog.is_visible(),
+            Self::About(dialog) => dialog.is_visible(),
+        }
+    }
+
+    fn close(&self) {
+        match self {
+            Self::Settings(dialog) => {
+                dialog.force_close();
+            }
+            Self::About(dialog) => {
+                dialog.force_close();
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 enum PendingAction {
     OpenDialog,
@@ -70,9 +97,16 @@ enum PendingAction {
     CloseWindow,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActivePane {
+    Editor,
+    Pdf,
+}
+
 struct App {
     buffer: sourceview5::Buffer,
     source_view: Option<sourceview5::View>,
+    active_pane: ActivePane,
     log_buffer: gtk::TextBuffer,
     log_end_mark: gtk::TextMark,
     log_view: gtk::TextView,
@@ -94,8 +128,11 @@ struct App {
     sidebar_box: gtk::Box,
     sidebar_anim: Option<adw::TimedAnimation>,
     word_wrap: bool,
-    beige_editor: bool,
-    beige_menu_item: gio::MenuItem,
+    dark_editor: bool,
+    match_theme: bool,
+    word_wrap_action: gio::SimpleAction,
+    dark_editor_action: gio::SimpleAction,
+    match_theme_action: gio::SimpleAction,
     log_visible: bool,
     log_anim: Option<adw::TimedAnimation>,
     compile_after_save: bool,
@@ -105,6 +142,7 @@ struct App {
     file_loader: Option<PendingFileLoad>,
     file_load_restore_highlighting: Option<bool>,
     loading_dialog: Option<LoadingDialog>,
+    active_modal: Option<ActiveModal>,
     source_control: SourceControl,
     source_control_visible: bool,
     source_control_anim: Option<adw::TimedAnimation>,
@@ -170,7 +208,10 @@ enum AppMsg {
     TreeFileClicked(PathBuf),
     ToggleSidebar,
     SetWordWrap(bool),
-    SetBeigeEditor(bool),
+    SetDarkEditor(bool),
+    SetActivePane(ActivePane),
+    ShowSettings,
+    DismissModals,
     EditorThemeChanged,
     CursorMoved(usize, usize),
     FileOpened(PathBuf),
@@ -432,6 +473,71 @@ fn animate_sidebar(
     *slot = Some(animation);
 }
 
+const SAVE_AS_MENU_SHORTCUT: &str = "Ctrl + Shift + S";
+
+fn build_primary_menu(sender: ComponentSender<App>) -> gtk::Popover {
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    content.add_css_class("rutex-menu-content");
+
+    content.append(&menu_item_row(
+        "Save As…",
+        Some(SAVE_AS_MENU_SHORTCUT),
+        "win.save-as",
+    ));
+    content.append(&menu_separator());
+    content.append(&menu_item_row("Reload PDF", None, "win.reload-pdf"));
+    content.append(&menu_item_row("Open PDF Externally", None, "win.open-pdf"));
+    content.append(&menu_item_row(
+        "Show PDF in Folder",
+        None,
+        "win.show-folder",
+    ));
+    content.append(&menu_separator());
+    content.append(&menu_item_row("Settings", None, "win.settings"));
+    content.append(&menu_separator());
+    content.append(&menu_item_row("About RuTex", None, "win.about"));
+
+    let popover = gtk::Popover::new();
+    popover.set_has_arrow(false);
+    popover.set_position(gtk::PositionType::Bottom);
+    popover.set_child(Some(&content));
+    popover.connect_show(move |_| {
+        sender.input(AppMsg::DismissModals);
+    });
+    popover
+}
+
+fn menu_item_row(label: &str, shortcut: Option<&str>, action: &'static str) -> gtk::Button {
+    let button = gtk::Button::new();
+    button.add_css_class("flat");
+    button.add_css_class("rutex-menu-item");
+
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 18);
+    let text = gtk::Label::new(Some(label));
+    text.set_xalign(0.0);
+    text.set_hexpand(true);
+    row.append(&text);
+
+    if let Some(shortcut) = shortcut {
+        let accel = gtk::Label::new(Some(shortcut));
+        accel.add_css_class("rutex-menu-accel");
+        accel.set_xalign(1.0);
+        row.append(&accel);
+    }
+
+    button.set_child(Some(&row));
+    button.connect_clicked(move |button| {
+        let _ = button.activate_action(action, None);
+    });
+    button
+}
+
+fn menu_separator() -> gtk::Separator {
+    let separator = gtk::Separator::new(gtk::Orientation::Horizontal);
+    separator.add_css_class("rutex-menu-separator");
+    separator
+}
+
 fn make_git_button() -> gtk::ToggleButton {
     let button = gtk::ToggleButton::new();
 
@@ -502,42 +608,16 @@ impl Component for App {
             #[wrap(Some)]
             set_content = &adw::ToolbarView {
                 add_top_bar = &adw::HeaderBar {
-                    pack_start = &gtk::Button {
-                        set_icon_name: "document-open-symbolic",
-                        set_tooltip_text: Some("Open File (Ctrl+O)"),
-                        connect_clicked => AppMsg::OpenDialog,
-                    },
-
-                    pack_start = &gtk::Button {
-                        set_icon_name: "document-save-symbolic",
-                        set_tooltip_text: Some("Save File (Ctrl+S)"),
-                        #[watch]
-                        set_sensitive: model.is_dirty || model.current_file.is_none(),
-                        connect_clicked => AppMsg::Save,
-                    },
-
                     #[wrap(Some)]
                     set_title_widget = &adw::WindowTitle {
                         #[watch]
                         set_title: &window_title(&model.current_file, model.is_dirty),
-                        #[watch]
-                        set_subtitle: &model.status_text,
                     },
 
+                    #[name = "menu_button"]
                     pack_end = &gtk::MenuButton {
                         set_icon_name: "open-menu-symbolic",
                         set_tooltip_text: Some("Main Menu"),
-                        set_menu_model: Some(&primary_menu),
-                    },
-
-                    pack_end = &gtk::Button {
-                        set_label: "Compile",
-                        set_icon_name: "media-playback-start-symbolic",
-                        set_tooltip_text: Some("Compile (Ctrl+B / F5)"),
-                        add_css_class: "suggested-action",
-                        #[watch]
-                        set_sensitive: !model.is_compiling,
-                        connect_clicked => AppMsg::Compile,
                     },
                 },
 
@@ -557,9 +637,11 @@ impl Component for App {
                             add_css_class: "rutex-pane",
                             add_css_class: "rutex-editor",
                             #[watch]
-                            set_class_active: ("rutex-editor-beige", model.beige_editor),
+                            set_class_active: ("rutex-editor-dark", model.dark_editor),
+                            #[watch]
+                            set_class_active: ("pane-active", model.active_pane == ActivePane::Editor),
                             set_overflow: gtk::Overflow::Hidden,
-                            set_margin_end: 4,
+                            set_margin_end: 0,
 
                             #[wrap(Some)]
                             set_child = &gtk::ScrolledWindow {
@@ -571,10 +653,11 @@ impl Component for App {
                                     set_monospace: true,
                                     set_show_line_numbers: false,
                                     set_highlight_current_line: true,
+                                    set_cursor_visible: true,
                                     set_auto_indent: true,
                                     set_insert_spaces_instead_of_tabs: true,
                                     set_tab_width: 2,
-                                    set_margin_all: 4,
+                                    set_margin_all: 0,
                                     #[watch]
                                     set_wrap_mode: if model.word_wrap {
                                         gtk::WrapMode::WordChar
@@ -596,8 +679,10 @@ impl Component for App {
                         #[wrap(Some)]
                         set_end_child = &gtk::Box {
                             add_css_class: "rutex-pane",
+                            #[watch]
+                            set_class_active: ("pane-active", model.active_pane == ActivePane::Pdf),
                             set_overflow: gtk::Overflow::Hidden,
-                            set_margin_start: 4,
+                            set_margin_start: 0,
                             set_hexpand: true,
                             set_vexpand: true,
 
@@ -790,6 +875,34 @@ impl Component for App {
                         set_active: model.log_visible,
                         connect_clicked => AppMsg::ToggleLog,
                     },
+
+                    gtk::Button {
+                        set_tooltip_text: Some("Compile (Ctrl+B / F5)"),
+                        add_css_class: "flat",
+                        add_css_class: "panel-pill",
+                        set_valign: gtk::Align::Center,
+                        #[watch]
+                        set_sensitive: !model.is_compiling,
+                        connect_clicked => AppMsg::Compile,
+
+                        #[wrap(Some)]
+                        set_child = &gtk::Box {
+                            set_orientation: gtk::Orientation::Horizontal,
+                            set_spacing: 4,
+                            set_halign: gtk::Align::Center,
+                            set_valign: gtk::Align::Center,
+
+                            gtk::Image {
+                                set_icon_name: Some("media-playback-start-symbolic"),
+                                set_pixel_size: 16,
+                            },
+
+                            gtk::Label {
+                                set_label: "compile",
+                                add_css_class: "panel-pill-label",
+                            },
+                        },
+                    },
                 },
             },
         }
@@ -808,7 +921,8 @@ impl Component for App {
         buffer.set_highlight_matching_brackets(true);
         buffer.set_text(SAMPLE_DOCUMENT);
         buffer.set_modified(false);
-        apply_editor_style_scheme(&buffer, false, adw::StyleManager::default().is_dark());
+        let initial_dark_editor = adw::StyleManager::default().is_dark();
+        apply_editor_style_scheme(&buffer, initial_dark_editor);
 
         let theme_sender = sender.clone();
         adw::StyleManager::default().connect_dark_notify(move |_| {
@@ -888,24 +1002,6 @@ impl Component for App {
             .launch(())
             .forward(sender.input_sender(), AppMsg::PdfPageCount);
 
-        let primary_menu = gio::Menu::new();
-        primary_menu.append(Some("Save As…"), Some("win.save-as"));
-
-        let pdf_section = gio::Menu::new();
-        pdf_section.append(Some("Word Wrap"), Some("win.word-wrap"));
-        let beige_menu_item =
-            gio::MenuItem::new(Some("Enable editor theme"), Some("win.beige-editor"));
-        pdf_section.append_item(&beige_menu_item);
-        pdf_section.append(Some("Reload PDF"), Some("win.reload-pdf"));
-        pdf_section.append(Some("Open PDF Externally"), Some("win.open-pdf"));
-        pdf_section.append(Some("Show PDF in Folder"), Some("win.show-folder"));
-        pdf_section.append(Some("Match GTK Theme Colors"), Some("win.match-theme"));
-        primary_menu.append_section(None, &pdf_section);
-
-        let about_section = gio::Menu::new();
-        about_section.append(Some("About RuTex"), Some("win.about"));
-        primary_menu.append_section(None, &about_section);
-
         let actions = gio::SimpleActionGroup::new();
 
         let open_action = gio::SimpleAction::new("open", None);
@@ -971,6 +1067,13 @@ impl Component for App {
         });
         actions.add_action(&toggle_source_control_action);
 
+        let settings_action = gio::SimpleAction::new("settings", None);
+        let settings_sender = sender.clone();
+        settings_action.connect_activate(move |_, _| {
+            settings_sender.input(AppMsg::ShowSettings);
+        });
+        actions.add_action(&settings_action);
+
         let about_action = gio::SimpleAction::new("about", None);
         let about_sender = sender.clone();
         about_action.connect_activate(move |_, _| {
@@ -989,16 +1092,19 @@ impl Component for App {
         });
         actions.add_action(&word_wrap_action);
 
-        let beige_editor_action =
-            gio::SimpleAction::new_stateful("beige-editor", None, &glib::Variant::from(false));
-        let beige_sender = sender.clone();
-        beige_editor_action.connect_change_state(move |action, value| {
+        let dark_editor_action = gio::SimpleAction::new_stateful(
+            "dark-editor",
+            None,
+            &glib::Variant::from(initial_dark_editor),
+        );
+        let dark_sender = sender.clone();
+        dark_editor_action.connect_change_state(move |action, value| {
             if let Some(active) = value.and_then(|v| v.get::<bool>()) {
                 action.set_state(&glib::Variant::from(active));
-                beige_sender.input(AppMsg::SetBeigeEditor(active));
+                dark_sender.input(AppMsg::SetDarkEditor(active));
             }
         });
-        actions.add_action(&beige_editor_action);
+        actions.add_action(&dark_editor_action);
 
         let match_theme_action =
             gio::SimpleAction::new_stateful("match-theme", None, &glib::Variant::from(true));
@@ -1053,6 +1159,7 @@ impl Component for App {
         let mut model = App {
             buffer,
             source_view: None,
+            active_pane: ActivePane::Editor,
             log_buffer,
             log_end_mark,
             log_view: log_view.clone(),
@@ -1074,8 +1181,11 @@ impl Component for App {
             sidebar_box: sidebar_box.clone(),
             sidebar_anim: None,
             word_wrap: true,
-            beige_editor: false,
-            beige_menu_item,
+            dark_editor: initial_dark_editor,
+            match_theme: true,
+            word_wrap_action: word_wrap_action.clone(),
+            dark_editor_action: dark_editor_action.clone(),
+            match_theme_action: match_theme_action.clone(),
             log_visible: false,
             log_anim: None,
             compile_after_save: false,
@@ -1085,6 +1195,7 @@ impl Component for App {
             file_loader: None,
             file_load_restore_highlighting: None,
             loading_dialog: None,
+            active_modal: None,
             source_control,
             source_control_visible: false,
             source_control_anim: None,
@@ -1100,7 +1211,44 @@ impl Component for App {
 
         let git_button = make_git_button();
         let widgets = view_output!();
+        widgets
+            .menu_button
+            .set_popover(Some(&build_primary_menu(sender.clone())));
+        let menu_dismiss_sender = sender.clone();
+        widgets.menu_button.connect_active_notify(move |button| {
+            if button.is_active() {
+                menu_dismiss_sender.input(AppMsg::DismissModals);
+            }
+        });
         model.source_view = Some(widgets.source_view.clone());
+
+        let editor_focus_sender = sender.clone();
+        widgets.source_view.connect_has_focus_notify(move |view| {
+            if view.has_focus() {
+                editor_focus_sender.input(AppMsg::SetActivePane(ActivePane::Editor));
+            }
+        });
+
+        let pdf_widget = model.pdf_preview.widget().clone();
+        pdf_widget.set_focusable(true);
+        let pdf_focus_sender = sender.clone();
+        pdf_widget.connect_has_focus_notify(move |widget| {
+            if widget.has_focus() {
+                pdf_focus_sender.input(AppMsg::SetActivePane(ActivePane::Pdf));
+            }
+        });
+        let pdf_click_widget = pdf_widget.clone();
+        let pdf_click_controller = gtk::EventControllerLegacy::new();
+        pdf_click_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+        pdf_click_controller.connect_event(move |_, event| {
+            if let Some(button) = event.downcast_ref::<gdk::ButtonEvent>()
+                && button.event_type() == gdk::EventType::ButtonPress
+            {
+                let _ = pdf_click_widget.grab_focus();
+            }
+            glib::Propagation::Proceed
+        });
+        pdf_widget.add_controller(pdf_click_controller);
 
         let paned = widgets.editor_paned.clone();
         let paned_initialized = Rc::new(Cell::new(false));
@@ -1222,6 +1370,7 @@ impl Component for App {
             install_smooth_scrolling(&scrolled);
         }
         install_smooth_caret(&widgets.source_view, &model.caret_layer);
+        install_selection_toolbar(&widgets.source_view, &model.buffer);
         ComponentParts { model, widgets }
     }
 
@@ -1272,15 +1421,23 @@ impl Component for App {
             }
             AppMsg::SetWordWrap(active) => {
                 self.word_wrap = active;
+                self.word_wrap_action
+                    .set_state(&glib::Variant::from(active));
             }
-            AppMsg::SetBeigeEditor(active) => {
-                self.beige_editor = active;
-                self.beige_menu_item.set_label(Some(if active {
-                    "Disable editor theme"
-                } else {
-                    "Enable editor theme"
-                }));
+            AppMsg::SetDarkEditor(active) => {
+                self.dark_editor = active;
+                self.dark_editor_action
+                    .set_state(&glib::Variant::from(active));
                 self.apply_editor_style_scheme();
+            }
+            AppMsg::SetActivePane(pane) => {
+                self.active_pane = pane;
+            }
+            AppMsg::ShowSettings => {
+                self.show_settings_dialog(&sender, root);
+            }
+            AppMsg::DismissModals => {
+                self.dismiss_active_modal();
             }
             AppMsg::EditorThemeChanged => {
                 self.apply_editor_style_scheme();
@@ -1290,6 +1447,7 @@ impl Component for App {
                 self.cursor_col = col;
             }
             AppMsg::OpenFolderDialog => {
+                self.dismiss_active_modal();
                 let dialog = gtk::FileDialog::builder()
                     .title("Open Project Folder")
                     .modal(true)
@@ -1335,7 +1493,7 @@ impl Component for App {
                     .and_then(|e| e.to_str())
                     .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
                 if is_pdf {
-                    self.pdf_preview.emit(PdfPreviewMsg::Load(path));
+                    self.pdf_preview.emit(PdfPreviewMsg::LoadIfNeeded(path));
                 } else if is_binary_file(&path) {
                     let file = gio::File::for_path(&path);
                     let launcher = gtk::FileLauncher::new(Some(&file));
@@ -1349,6 +1507,9 @@ impl Component for App {
                 }
             }
             AppMsg::EscapePressed => {
+                if self.dismiss_active_modal() {
+                    return;
+                }
                 if self.source_control_visible {
                     self.hide_source_control();
                 }
@@ -1376,12 +1537,16 @@ impl Component for App {
                 self.pdf_preview.emit(PdfPreviewMsg::Reload);
             }
             AppMsg::SetThemeMatch(active) => {
+                self.match_theme = active;
+                self.match_theme_action
+                    .set_state(&glib::Variant::from(active));
                 self.pdf_preview.emit(PdfPreviewMsg::SetThemeMatch(active));
             }
             AppMsg::PdfPageCount(count) => {
                 self.pdf_page_count = count;
             }
             AppMsg::OpenDialog => {
+                self.dismiss_active_modal();
                 if self.is_dirty {
                     self.confirm_unsaved_changes(PendingAction::OpenDialog, &sender, root);
                     return;
@@ -1398,7 +1563,7 @@ impl Component for App {
                 let generation = self.open_generation;
                 self.pending_open = Some(generation);
                 self.close_loading_dialog();
-                self.status_text = format!("Opening {}…", path.display());
+                self.status_text = "Opening file…".to_string();
 
                 match PendingFileLoad::open(path.clone()) {
                     Ok(loader) => {
@@ -1427,6 +1592,7 @@ impl Component for App {
             }
             AppMsg::ShowLoading(generation, path) => {
                 if self.pending_open == Some(generation) && self.loading_dialog.is_none() {
+                    self.dismiss_active_modal();
                     self.show_loading_dialog(&path, root);
                 }
             }
@@ -1438,6 +1604,7 @@ impl Component for App {
                 }
             }
             AppMsg::SaveAsDialog => {
+                self.dismiss_active_modal();
                 let dialog = gtk::FileDialog::builder()
                     .title("Save LaTeX Document")
                     .filters(&tex_file_filters())
@@ -1499,28 +1666,17 @@ impl Component for App {
                 }
             }
             AppMsg::ShowAbout => {
-                let dialog = adw::AboutDialog::builder()
-                    .application_name("RuTex")
-                    .application_icon("org.rutex.RuTex")
-                    .developer_name("RuTex Contributors")
-                    .version(APP_VERSION)
-                    .comments("A GNOME-native LaTeX editor written in Rust.")
-                    .website("https://github.com/dontlookherepls/RuTex")
-                    .issue_url("https://github.com/dontlookherepls/RuTex/issues")
-                    .copyright("© 2026 RuTex Contributors")
-                    .license_type(gtk::License::Gpl30)
-                    .release_notes_version(APP_VERSION)
-                    .release_notes("<p>Moved the Folder View toggle to the bottom bar, restyled the Folder View as a floating rounded panel, made the PDF zoom percentage fit the page to width, and split the editor and PDF preview evenly on startup.</p>")
-                    .build();
-                dialog.present(Some(root));
+                self.show_about_dialog(root);
             }
             AppMsg::GitConnectRequested => {
+                self.dismiss_active_modal();
                 self.show_connect_dialog(&sender, root);
             }
             AppMsg::GitConnectConfirmed(request) => {
                 self.start_connect(request, &sender);
             }
             AppMsg::GitDisconnectRequested => {
+                self.dismiss_active_modal();
                 self.confirm_disconnect(&sender, root);
             }
             AppMsg::GitDisconnectConfirmed => {
@@ -1845,7 +2001,7 @@ impl App {
         self.current_file = Some(path.to_path_buf());
         self.is_dirty = false;
         self.close_dirty.set(false);
-        self.status_text = format!("Opened {}", path.display());
+        self.status_text = "Opened file".to_string();
 
         if self.file_tree.current_root().is_none()
             && let Some(parent) = path.parent()
@@ -1863,9 +2019,9 @@ impl App {
         self.focus_editor();
     }
 
-    fn report_file_open_error(&mut self, path: &Path, err: std::io::Error) {
+    fn report_file_open_error(&mut self, _path: &Path, err: std::io::Error) {
         self.status_text = if err.kind() == std::io::ErrorKind::InvalidData {
-            format!("Cannot open binary file as text: {}", path.display())
+            "Cannot open binary file as text".to_string()
         } else {
             format!("Failed to open file: {err}")
         };
@@ -1913,7 +2069,9 @@ impl App {
 
         let end = self.log_buffer.end_iter();
         self.log_buffer.move_mark(&self.log_end_mark, &end);
-        self.log_view.scroll_mark_onscreen(&self.log_end_mark);
+        if self.log_visible {
+            self.log_view.scroll_mark_onscreen(&self.log_end_mark);
+        }
     }
 
     fn start_compile(&mut self, tex_file: PathBuf, sender: &ComponentSender<Self>) {
@@ -1955,11 +2113,7 @@ impl App {
                 Ok(res) if res.success => AppCmdMsg::CompileFinished {
                     generation,
                     success: true,
-                    message: res
-                        .pdf_path
-                        .as_ref()
-                        .map(|p| format!("Built {}", p.display()))
-                        .unwrap_or_else(|| "Compilation succeeded".to_string()),
+                    message: "Compilation succeeded".to_string(),
                     pdf_path: res.pdf_path,
                 },
                 Ok(res) => AppCmdMsg::CompileFinished {
@@ -2296,17 +2450,142 @@ impl App {
         dialog.present(Some(root));
     }
 
+    fn show_settings_dialog(
+        &mut self,
+        sender: &ComponentSender<Self>,
+        root: &adw::ApplicationWindow,
+    ) {
+        self.dismiss_active_modal();
+
+        let page = adw::PreferencesPage::new();
+
+        let editor_group = adw::PreferencesGroup::builder()
+            .title("Editor")
+            .description("Configure how LaTeX text is displayed in the editor.")
+            .build();
+        let dark_sender = sender.clone();
+        add_settings_switch(
+            &editor_group,
+            "Enable dark editor",
+            "Use the dark editor color scheme.",
+            self.dark_editor,
+            move |active| dark_sender.input(AppMsg::SetDarkEditor(active)),
+        );
+        let wrap_sender = sender.clone();
+        add_settings_switch(
+            &editor_group,
+            "Word wrap",
+            "Wrap long lines to fit the editor pane.",
+            self.word_wrap,
+            move |active| wrap_sender.input(AppMsg::SetWordWrap(active)),
+        );
+
+        let appearance_group = adw::PreferencesGroup::builder()
+            .title("Appearance")
+            .description("Match the PDF preview to the system theme.")
+            .build();
+        let theme_sender = sender.clone();
+        add_settings_switch(
+            &appearance_group,
+            "Match GTK colors",
+            "Tint the PDF preview using the current GTK theme colors.",
+            self.match_theme,
+            move |active| theme_sender.input(AppMsg::SetThemeMatch(active)),
+        );
+
+        page.add(&editor_group);
+        page.add(&appearance_group);
+
+        let header = adw::HeaderBar::new();
+        header.set_show_start_title_buttons(false);
+        header.set_show_end_title_buttons(false);
+        let title = adw::WindowTitle::builder().title("Settings").build();
+        header.set_title_widget(Some(&title));
+        let close_button = gtk::Button::from_icon_name("window-close-symbolic");
+        close_button.set_tooltip_text(Some("Close"));
+        close_button.add_css_class("flat");
+        header.pack_end(&close_button);
+
+        let toolbar_view = adw::ToolbarView::new();
+        toolbar_view.add_top_bar(&header);
+        toolbar_view.set_content(Some(&page));
+
+        let dialog = adw::Dialog::builder()
+            .title("Settings")
+            .content_width(460)
+            .content_height(520)
+            .can_close(true)
+            .child(&toolbar_view)
+            .build();
+        let close_dialog = dialog.clone();
+        close_button.connect_clicked(move |_| {
+            close_dialog.close();
+        });
+        let escape_dialog = dialog.clone();
+        let key_controller = gtk::EventControllerKey::new();
+        key_controller.connect_key_pressed(move |_, key, _, _| {
+            if key == gdk::Key::Escape {
+                escape_dialog.close();
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        });
+        dialog.add_controller(key_controller);
+        self.active_modal = Some(ActiveModal::Settings(dialog.clone()));
+        dialog.present(Some(root));
+    }
+
+    fn dismiss_active_modal(&mut self) -> bool {
+        let Some(modal) = self.active_modal.take() else {
+            return false;
+        };
+        if modal.is_visible() {
+            modal.close();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn show_about_dialog(&mut self, root: &adw::ApplicationWindow) {
+        self.dismiss_active_modal();
+        let dialog = adw::AboutDialog::builder()
+            .application_name("RuTex")
+            .application_icon("org.rutex.RuTex")
+            .developer_name("RuTex Contributors")
+            .version(APP_VERSION)
+            .comments("A GNOME-native LaTeX editor written in Rust.")
+            .website("https://github.com/dontlookherepls/RuTex")
+            .issue_url("https://github.com/dontlookherepls/RuTex/issues")
+            .copyright("© 2026 RuTex Contributors")
+            .license_type(gtk::License::Gpl30)
+            .release_notes_version(APP_VERSION)
+            .release_notes("<p>Moved the Folder View toggle to the bottom bar, restyled the Folder View as a floating rounded panel, made the PDF zoom percentage fit the page to width, and split the editor and PDF preview evenly on startup.</p>")
+            .build();
+        let escape_dialog = dialog.clone();
+        let key_controller = gtk::EventControllerKey::new();
+        key_controller.connect_key_pressed(move |_, key, _, _| {
+            if key == gdk::Key::Escape {
+                escape_dialog.close();
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        });
+        dialog.add_controller(key_controller);
+        self.active_modal = Some(ActiveModal::About(dialog.clone()));
+        dialog.present(Some(root));
+    }
+
     fn show_log(&mut self) {
         self.log_visible = true;
+        self.log_view.scroll_mark_onscreen(&self.log_end_mark);
         animate_panel(&self.log_droplet, true, 12, &mut self.log_anim);
     }
 
     fn apply_editor_style_scheme(&self) {
-        apply_editor_style_scheme(
-            &self.buffer,
-            self.beige_editor,
-            adw::StyleManager::default().is_dark(),
-        );
+        apply_editor_style_scheme(&self.buffer, self.dark_editor);
     }
 
     fn hide_log(&mut self) {
@@ -2400,7 +2679,7 @@ impl App {
                 self.current_file = Some(path.clone());
                 self.is_dirty = false;
                 self.close_dirty.set(false);
-                self.status_text = format!("Saved {}", path.display());
+                self.status_text = "Saved".to_string();
                 if file_changed {
                     if self.file_tree.current_root().is_none()
                         && let Some(parent) = path.parent()
@@ -2417,6 +2696,27 @@ impl App {
             }
         }
     }
+}
+
+fn add_settings_switch(
+    group: &adw::PreferencesGroup,
+    title: &str,
+    subtitle: &str,
+    active: bool,
+    on_change: impl Fn(bool) + 'static,
+) {
+    let row = adw::ActionRow::builder()
+        .title(title)
+        .subtitle(subtitle)
+        .build();
+    let toggle = gtk::Switch::builder()
+        .active(active)
+        .valign(gtk::Align::Center)
+        .build();
+    toggle.connect_active_notify(move |toggle| on_change(toggle.is_active()));
+    row.add_suffix(&toggle);
+    row.set_activatable_widget(Some(&toggle));
+    group.add(&row);
 }
 
 fn load_editor_style_schemes() {
@@ -2437,14 +2737,9 @@ fn load_editor_style_schemes() {
     }
 }
 
-fn apply_editor_style_scheme(buffer: &sourceview5::Buffer, beige: bool, dark: bool) {
+fn apply_editor_style_scheme(buffer: &sourceview5::Buffer, dark_editor: bool) {
     let schemes = sourceview5::StyleSchemeManager::default();
-    let scheme = if beige {
-        schemes
-            .scheme("rutex-beige")
-            .or_else(|| schemes.scheme("classic"))
-            .or_else(|| schemes.scheme("Adwaita"))
-    } else if dark {
+    let scheme = if dark_editor {
         schemes
             .scheme("rutex-gtk-dark")
             .or_else(|| schemes.scheme("Adwaita-dark"))
@@ -2460,6 +2755,9 @@ fn apply_editor_style_scheme(buffer: &sourceview5::Buffer, beige: bool, dark: bo
 fn main() {
     let app = RelmApp::new("org.rutex.RuTex");
     relm4::main_adw_application().connect_startup(|_| {
+        if let Some(settings) = gtk::Settings::default() {
+            settings.set_gtk_cursor_blink(false);
+        }
         load_app_css();
         load_editor_style_schemes();
     });

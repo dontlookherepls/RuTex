@@ -3,13 +3,11 @@ use relm4::gtk::{self, gdk};
 const APP_CSS: &str = r#"
 headerbar {
     border-bottom: 1px solid alpha(@borders, 0.85);
-    box-shadow: 0 2px 10px alpha(black, 0.12);
 }
 
 .rutex-bottom-bar {
     border-top: 1px solid alpha(@borders, 0.95);
     background-color: @headerbar_bg_color;
-    box-shadow: 0 -2px 10px alpha(black, 0.08);
     padding: 4px 10px;
 }
 
@@ -26,8 +24,7 @@ headerbar {
     border: 1px solid alpha(@borders, 0.95);
     background-color: alpha(@window_fg_color, 0.06);
     color: @window_fg_color;
-    box-shadow: inset 0 1px alpha(white, 0.05);
-    transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+    transition: background-color 140ms ease, border-color 140ms ease;
 }
 
 .panel-pill:hover {
@@ -38,7 +35,6 @@ headerbar {
     background-color: alpha(@accent_bg_color, 0.20);
     border-color: alpha(@accent_bg_color, 0.85);
     color: @accent_color;
-    box-shadow: 0 0 0 1px alpha(@accent_bg_color, 0.20);
 }
 
 .panel-pill-label {
@@ -53,12 +49,32 @@ headerbar {
     margin: 0 1px;
 }
 
+.rutex-menu-content {
+    padding: 6px;
+}
+
+.rutex-menu-item {
+    min-height: 30px;
+    padding: 4px 10px;
+    border-radius: 6px;
+}
+
+.rutex-menu-accel {
+    color: alpha(@window_fg_color, 0.65);
+    font-size: 0.9em;
+}
+
+.rutex-menu-separator {
+    margin: 4px 6px;
+    min-height: 1px;
+    background-color: alpha(@borders, 0.75);
+}
+
 .log-droplet {
     background-color: @popover_bg_color;
     color: @popover_fg_color;
     border-radius: 14px;
     border: 1px solid alpha(@borders, 0.95);
-    box-shadow: 0 14px 36px alpha(black, 0.30), 0 3px 10px alpha(black, 0.16);
     transform-origin: bottom right;
 }
 
@@ -129,14 +145,12 @@ headerbar {
     border-radius: 999px;
     background-color: alpha(@headerbar_bg_color, 0.92);
     border: 1px solid alpha(@borders, 0.9);
-    box-shadow: 0 4px 16px alpha(black, 0.26), 0 1px 4px alpha(black, 0.14);
     opacity: 0.62;
-    transition: opacity 180ms ease, box-shadow 180ms ease;
+    transition: opacity 180ms ease;
 }
 
 .pdf-zoom-overlay:hover {
     opacity: 1;
-    box-shadow: 0 6px 20px alpha(black, 0.32), 0 2px 6px alpha(black, 0.18);
 }
 
 .folder-droplet {
@@ -144,7 +158,6 @@ headerbar {
     color: @popover_fg_color;
     border-radius: 18px 18px 18px 8px;
     border: 1px solid alpha(@borders, 0.95);
-    box-shadow: 0 18px 44px alpha(black, 0.34), 0 4px 12px alpha(black, 0.18);
     transform-origin: bottom left;
 }
 
@@ -191,7 +204,6 @@ headerbar {
 
 .file-tree-search:focus-within {
     border-color: alpha(@accent_bg_color, 0.75);
-    box-shadow: 0 0 0 2px alpha(@accent_bg_color, 0.16);
 }
 
 .file-tree-row {
@@ -240,45 +252,93 @@ headerbar {
 
 paned > separator {
     background-color: transparent;
+    background-image: linear-gradient(
+        to right,
+        transparent 2px,
+        alpha(@borders, 0.95) 2px,
+        alpha(@borders, 0.95) 3px,
+        transparent 3px
+    );
     min-width: 6px;
-    transition: background-color 160ms ease;
 }
 
 paned > separator:hover {
-    background-color: alpha(@accent_bg_color, 0.28);
-    border-radius: 4px;
+    background-image: linear-gradient(
+        to right,
+        transparent 2px,
+        alpha(@accent_bg_color, 0.6) 2px,
+        alpha(@accent_bg_color, 0.6) 3px,
+        transparent 3px
+    );
 }
 
 .rutex-pane {
+    border: 2px solid transparent;
     border-radius: 10px;
-    border: 1.5px solid alpha(@borders, 0.95);
-    box-shadow: 0 4px 12px alpha(black, 0.16), 0 1px 3px alpha(black, 0.10);
-    transition: border-color 160ms ease, box-shadow 160ms ease;
 }
 
-.rutex-pane:focus-within {
-    border-color: @accent_bg_color;
-    box-shadow: 0 0 0 2.5px alpha(@accent_bg_color, 0.30), 0 6px 20px alpha(black, 0.20);
+.rutex-pane.pane-active {
+    border-color: alpha(@accent_bg_color, 0.95);
 }
 
-.rutex-editor-beige {
-    background-color: #f5efe2;
+.rutex-editor-dark {
+    background-color: #242424;
 }
 
-.rutex-editor-beige textview,
-.rutex-editor-beige textview text {
-    background-color: #f5efe2;
-    color: #2c2620;
-    caret-color: #2c2620;
+.rutex-editor-dark textview,
+.rutex-editor-dark textview text {
+    background-color: #242424;
+    color: #f6f5f4;
+    caret-color: #f6f5f4;
 }
 
-.rutex-editor-beige textview selection {
-    background-color: #dfd2b8;
-    color: #1f1a15;
+.rutex-editor-dark textview selection {
+    background-color: #3584e4;
+    color: #ffffff;
 }
 
-.rutex-editor textview.smooth-caret {
+.rutex-editor textview.smooth-caret,
+.rutex-editor-dark textview.smooth-caret {
     caret-color: transparent;
+}
+
+popover.selection-popover {
+    background-color: transparent;
+    box-shadow: none;
+}
+
+popover.selection-popover > contents {
+    background-color: @headerbar_bg_color;
+    color: @popover_fg_color;
+    border-radius: 12px;
+    border: 1.5px solid alpha(@accent_bg_color, 0.95);
+}
+
+.selection-toolbar {
+    padding: 3px;
+}
+
+.selection-toolbar button {
+    min-width: 24px;
+    min-height: 24px;
+    padding: 3px;
+    border-radius: 7px;
+    color: @accent_color;
+    transition: background-color 140ms ease;
+}
+
+.selection-toolbar button:hover {
+    background-color: alpha(@accent_bg_color, 0.24);
+}
+
+.selection-toolbar button:active {
+    background-color: alpha(@accent_bg_color, 0.35);
+}
+
+.selection-toolbar-separator {
+    min-width: 1px;
+    margin: 4px 2px;
+    background-color: alpha(@accent_bg_color, 0.45);
 }
 
 .git-panel-body {

@@ -2,6 +2,9 @@ use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
+use std::sync::{Arc, Mutex};
+use std::thread;
 use std::time::Duration;
 
 use relm4::adw::prelude::*;
@@ -17,12 +20,10 @@ const MAX_ZOOM: f64 = 4.0;
 const ZOOM_STEP: f64 = 0.15;
 const DEFAULT_ZOOM: f64 = 1.25;
 const ZOOM_RENDER_DELAY_MS: u64 = 140;
-const PAGE_RENDER_TICK_MS: u64 = 12;
-const MAX_RENDER_PIXELS: f64 = 4_000_000.0;
-const RENDER_BANDS_PER_PAGE: usize = 12;
-const MIN_RENDER_BAND_ROWS: usize = 96;
-const MAX_RENDER_BAND_ROWS: usize = 384;
+const MAX_RENDER_PIXELS: f64 = 2_500_000.0;
 const FIT_WIDTH_SCROLLBAR_GUARD: f64 = 1.0;
+const WORKER_POLL_INTERVAL_MS: u64 = 4;
+const MAX_IN_FLIGHT_RENDERS: usize = 2;
 
 fn fit_width_zoom(viewport_width: f64, max_page_width: f64) -> Option<f64> {
     if !viewport_width.is_finite()
@@ -158,6 +159,16 @@ impl From<Rgb> for ColorKey {
     }
 }
 
+impl From<ColorKey> for Rgb {
+    fn from(c: ColorKey) -> Self {
+        Self {
+            r: f64::from(c.0) / 255.0,
+            g: f64::from(c.1) / 255.0,
+            b: f64::from(c.2) / 255.0,
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct CacheKey {
     doc_version: u64,
@@ -169,8 +180,6 @@ struct CacheKey {
 }
 
 struct TintLut {
-    bg: ColorKey,
-    fg: ColorKey,
     lut: [u32; 256],
 }
 
@@ -193,11 +202,7 @@ impl TintLut {
             *entry = (0xff << 24) | (out_r << 16) | (out_g << 8) | out_b;
         }
 
-        Self {
-            bg: bg.into(),
-            fg: fg.into(),
-            lut,
-        }
+        Self { lut }
     }
 }
 
@@ -243,61 +248,99 @@ struct CachedPage {
     surface: ImageSurface,
 }
 
-struct PendingPage {
-    idx: usize,
-    key: CacheKey,
-    surface: ImageSurface,
-    render_scale: f64,
-    band_rows: usize,
-    next_row: usize,
+struct WorkerDesired {
+    version: u64,
+    key: Option<CacheKey>,
+    visible_pages: Vec<usize>,
 }
 
 struct RenderState {
-    doc: Option<poppler::Document>,
     doc_version: u64,
     zoom: f64,
     page_sizes: Vec<(f64, f64)>,
     match_theme: bool,
-    tint_lut: Option<TintLut>,
     desired_key: Option<CacheKey>,
     page_cache: HashMap<usize, CachedPage>,
-    pending_page: Option<PendingPage>,
     pending_pages: VecDeque<usize>,
+    in_flight: Vec<(usize, CacheKey)>,
     visible_pages: Vec<usize>,
-    render_scheduled: bool,
+    dispatch_scheduled: bool,
     render_epoch: u64,
     zoom_settled: bool,
     zoom_generation: u64,
+    worker_tx: Sender<WorkerCommand>,
+    worker_rx: Receiver<WorkerReply>,
+    worker_desired: Arc<Mutex<WorkerDesired>>,
+    worker_pending: usize,
+    worker_poll_running: bool,
+    sender: ComponentSender<PdfPreview>,
+    drawing_area: gtk::DrawingArea,
+}
+
+enum WorkerCommand {
+    Load {
+        path: PathBuf,
+        version: u64,
+    },
+    Render {
+        version: u64,
+        idx: usize,
+        key: CacheKey,
+    },
+}
+
+enum WorkerReply {
+    Loaded {
+        version: u64,
+        result: Result<Vec<(f64, f64)>, String>,
+    },
+    Rendered {
+        version: u64,
+        idx: usize,
+        key: CacheKey,
+        pixels: Option<(i32, i32, Vec<u8>)>,
+    },
 }
 
 impl RenderState {
-    fn new() -> Self {
+    fn new(
+        sender: ComponentSender<PdfPreview>,
+        drawing_area: gtk::DrawingArea,
+        worker_tx: Sender<WorkerCommand>,
+        worker_rx: Receiver<WorkerReply>,
+        worker_desired: Arc<Mutex<WorkerDesired>>,
+    ) -> Self {
         Self {
-            doc: None,
             doc_version: 0,
             zoom: DEFAULT_ZOOM,
             page_sizes: Vec::new(),
             match_theme: true,
-            tint_lut: None,
             desired_key: None,
             page_cache: HashMap::new(),
-            pending_page: None,
             pending_pages: VecDeque::new(),
+            in_flight: Vec::new(),
             visible_pages: Vec::new(),
-            render_scheduled: false,
+            dispatch_scheduled: false,
             render_epoch: 0,
             zoom_settled: true,
             zoom_generation: 0,
+            worker_tx,
+            worker_rx,
+            worker_desired,
+            worker_pending: 0,
+            worker_poll_running: false,
+            sender,
+            drawing_area,
         }
     }
 
     fn invalidate_cache(&mut self) {
         self.desired_key = None;
         self.page_cache.clear();
-        self.pending_page = None;
         self.pending_pages.clear();
+        self.in_flight.clear();
         self.visible_pages.clear();
-        self.render_scheduled = false;
+        self.dispatch_scheduled = false;
         self.render_epoch = self.render_epoch.wrapping_add(1);
         self.zoom_settled = true;
         self.zoom_generation = self.zoom_generation.wrapping_add(1);
@@ -306,129 +349,13 @@ impl RenderState {
     fn bump_doc_version(&mut self) {
         self.doc_version = self.doc_version.wrapping_add(1);
         self.desired_key = None;
-        self.pending_page = None;
         self.pending_pages.clear();
+        self.in_flight.clear();
         self.visible_pages.clear();
-        self.render_scheduled = false;
+        self.dispatch_scheduled = false;
         self.render_epoch = self.render_epoch.wrapping_add(1);
         self.zoom_settled = true;
         self.zoom_generation = self.zoom_generation.wrapping_add(1);
-    }
-
-    fn start_page(&self, idx: usize, key: CacheKey) -> Option<PendingPage> {
-        let &(page_w, page_h) = self.page_sizes.get(idx)?;
-        let zoom = f64::from_bits(key.zoom_bits);
-        let mut render_scale = zoom * key.scale_factor.max(1) as f64;
-        let pixels = page_w * render_scale * page_h * render_scale;
-        if pixels > MAX_RENDER_PIXELS {
-            render_scale *= (MAX_RENDER_PIXELS / pixels).sqrt();
-        }
-
-        let surf_w = (page_w * render_scale).ceil().max(1.0) as i32;
-        let surf_h = (page_h * render_scale).ceil().max(1.0) as i32;
-        let surface = ImageSurface::create(Format::ARgb32, surf_w, surf_h).ok()?;
-        if let Ok(offscreen) = Context::new(&surface) {
-            offscreen.set_source_rgb(1.0, 1.0, 1.0);
-            let _ = offscreen.paint();
-        }
-
-        let height = surf_h as usize;
-        let band_rows =
-            (height / RENDER_BANDS_PER_PAGE).clamp(MIN_RENDER_BAND_ROWS, MAX_RENDER_BAND_ROWS);
-
-        Some(PendingPage {
-            idx,
-            key,
-            surface,
-            render_scale,
-            band_rows,
-            next_row: 0,
-        })
-    }
-
-    /// Renders the next horizontal band of the current pending page.
-    /// Returns true if this tick finished a page and added it to the cache.
-    fn render_next_band(&mut self, key: CacheKey, palette: &ThemePalette) -> bool {
-        if self.pending_page.is_none() {
-            while let Some(idx) = self.pending_pages.pop_front() {
-                if self.visible_pages.binary_search(&idx).is_err() {
-                    continue;
-                }
-                if let Some(pending) = self.start_page(idx, key) {
-                    self.pending_page = Some(pending);
-                    break;
-                }
-            }
-        }
-
-        let Some(pending) = self.pending_page.as_mut() else {
-            return false;
-        };
-        if pending.key != key {
-            self.pending_page = None;
-            return false;
-        }
-
-        let idx = pending.idx;
-        let width = pending.surface.width();
-        let height = pending.surface.height() as usize;
-        let band_start = pending.next_row;
-        if band_start >= height {
-            let finished = self.pending_page.take().expect("pending page exists");
-            self.page_cache.insert(
-                finished.idx,
-                CachedPage {
-                    key: finished.key,
-                    surface: finished.surface,
-                },
-            );
-            return true;
-        }
-        let band_end = (band_start + pending.band_rows).min(height);
-        let render_scale = pending.render_scale;
-
-        if let Some(page) = self.doc.as_ref().and_then(|doc| doc.page(idx as i32))
-            && let Ok(offscreen) = Context::new(&pending.surface)
-        {
-            offscreen.rectangle(
-                0.0,
-                band_start as f64,
-                width as f64,
-                (band_end - band_start) as f64,
-            );
-            offscreen.clip();
-            offscreen.scale(render_scale, render_scale);
-            page.render(&offscreen);
-        }
-
-        if key.match_theme {
-            let bg_key: ColorKey = palette.page_bg.into();
-            let fg_key: ColorKey = palette.page_fg.into();
-            let needs_rebuild = self
-                .tint_lut
-                .as_ref()
-                .is_none_or(|cached| cached.bg != bg_key || cached.fg != fg_key);
-            if needs_rebuild {
-                self.tint_lut = Some(TintLut::build(palette.page_bg, palette.page_fg));
-            }
-            if let Some(ref cached) = self.tint_lut {
-                apply_theme_tint_rows(&mut pending.surface, band_start, band_end, &cached.lut);
-            }
-        }
-        pending.next_row = band_end;
-
-        if band_end >= height {
-            let finished = self.pending_page.take().expect("pending page exists");
-            self.page_cache.insert(
-                finished.idx,
-                CachedPage {
-                    key: finished.key,
-                    surface: finished.surface,
-                },
-            );
-            return true;
-        }
-        false
     }
 
     fn content_dimensions(&self) -> (i32, i32) {
@@ -450,51 +377,302 @@ impl RenderState {
     }
 }
 
-fn render_next_page(state: Rc<RefCell<RenderState>>, area: gtk::DrawingArea, epoch: u64) {
-    let palette = ThemePalette::from_widget(&area);
-    let scale_factor = area.scale_factor().max(1);
-    let next_state = Rc::clone(&state);
-    let mut state = state.borrow_mut();
+fn pdf_worker_loop(
+    commands: Receiver<WorkerCommand>,
+    replies: Sender<WorkerReply>,
+    desired: Arc<Mutex<WorkerDesired>>,
+) {
+    let mut doc: Option<poppler::Document> = None;
+    let mut loaded_version: Option<u64> = None;
+    let mut tint_lut: Option<(ColorKey, ColorKey, TintLut)> = None;
+
+    while let Ok(command) = commands.recv() {
+        match command {
+            WorkerCommand::Load { path, version } => {
+                doc = None;
+                loaded_version = Some(version);
+                let result = load_worker_document(&path);
+                match result {
+                    Ok((document, page_sizes)) => {
+                        doc = Some(document);
+                        let _ = replies.send(WorkerReply::Loaded {
+                            version,
+                            result: Ok(page_sizes),
+                        });
+                    }
+                    Err(err) => {
+                        let _ = replies.send(WorkerReply::Loaded {
+                            version,
+                            result: Err(err),
+                        });
+                    }
+                }
+            }
+            WorkerCommand::Render { version, idx, key } => {
+                let is_desired = desired.lock().ok().is_some_and(|desired| {
+                    desired.version == version
+                        && desired.key == Some(key)
+                        && desired.visible_pages.binary_search(&idx).is_ok()
+                });
+                let pixels = if is_desired && loaded_version == Some(version) {
+                    doc.as_ref()
+                        .and_then(|doc| render_page_pixels(doc, idx, key, &mut tint_lut))
+                } else {
+                    None
+                };
+                let _ = replies.send(WorkerReply::Rendered {
+                    version,
+                    idx,
+                    key,
+                    pixels,
+                });
+            }
+        }
+    }
+}
+
+fn load_worker_document(path: &PathBuf) -> Result<(poppler::Document, Vec<(f64, f64)>), String> {
+    let uri = gio::File::for_path(path).uri();
+    let doc = poppler::Document::from_file(&uri, None).map_err(|err| err.to_string())?;
+    let n = doc.n_pages().max(0) as usize;
+    let mut page_sizes = Vec::with_capacity(n);
+    for i in 0..n {
+        if let Some(page) = doc.page(i as i32) {
+            page_sizes.push(page.size());
+        }
+    }
+    Ok((doc, page_sizes))
+}
+
+fn render_page_pixels(
+    doc: &poppler::Document,
+    idx: usize,
+    key: CacheKey,
+    tint_lut: &mut Option<(ColorKey, ColorKey, TintLut)>,
+) -> Option<(i32, i32, Vec<u8>)> {
+    let page = doc.page(idx as i32)?;
+    let (page_w, page_h) = page.size();
+    let zoom = f64::from_bits(key.zoom_bits);
+    let mut render_scale = zoom * key.scale_factor.max(1) as f64;
+    let pixels = page_w * render_scale * page_h * render_scale;
+    if pixels > MAX_RENDER_PIXELS {
+        render_scale *= (MAX_RENDER_PIXELS / pixels).sqrt();
+    }
+
+    let surf_w = (page_w * render_scale).ceil().max(1.0) as i32;
+    let surf_h = (page_h * render_scale).ceil().max(1.0) as i32;
+    let mut surface = ImageSurface::create(Format::ARgb32, surf_w, surf_h).ok()?;
+    {
+        let offscreen = Context::new(&surface).ok()?;
+        offscreen.set_source_rgb(1.0, 1.0, 1.0);
+        let _ = offscreen.paint();
+        offscreen.scale(render_scale, render_scale);
+        page.render(&offscreen);
+    }
+
+    if key.match_theme {
+        let needs_rebuild = tint_lut
+            .as_ref()
+            .is_none_or(|(bg, fg, _)| *bg != key.bg || *fg != key.fg);
+        if needs_rebuild {
+            *tint_lut = Some((key.bg, key.fg, TintLut::build(key.bg.into(), key.fg.into())));
+        }
+        if let Some((_, _, lut)) = tint_lut.as_ref() {
+            let height = surface.height() as usize;
+            apply_theme_tint_rows(&mut surface, 0, height, &lut.lut);
+        }
+    }
+
+    let stride = surface.stride() as usize;
+    let width = surface.width();
+    let height = surface.height();
+    let row_bytes = width as usize * 4;
+    let data = surface.data().ok()?;
+    let mut out = Vec::with_capacity(row_bytes * height as usize);
+    for row in 0..height as usize {
+        let start = row * stride;
+        let end = start + row_bytes;
+        if end > data.len() {
+            return None;
+        }
+        out.extend_from_slice(&data[start..end]);
+    }
+    drop(data);
+    Some((width, height, out))
+}
+
+fn surface_from_pixels(width: i32, height: i32, pixels: Vec<u8>) -> Option<ImageSurface> {
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    let stride = width.checked_mul(4)?;
+    if pixels.len() != stride as usize * height as usize {
+        return None;
+    }
+    ImageSurface::create_for_data(pixels, Format::ARgb32, width, height, stride).ok()
+}
+
+fn ensure_worker_poll(state_rc: &Rc<RefCell<RenderState>>) {
+    {
+        let mut state = state_rc.borrow_mut();
+        if state.worker_poll_running {
+            return;
+        }
+        state.worker_poll_running = true;
+    }
+
+    let poll_state = Rc::clone(state_rc);
+    glib::timeout_add_local(Duration::from_millis(WORKER_POLL_INTERVAL_MS), move || {
+        let mut forwarded = Vec::new();
+        let mut dispatch_epoch = None;
+        let keep_running = {
+            let mut state = poll_state.borrow_mut();
+            let mut accepted_page = false;
+            loop {
+                match state.worker_rx.try_recv() {
+                    Ok(reply) => {
+                        state.worker_pending = state.worker_pending.saturating_sub(1);
+                        match reply {
+                            WorkerReply::Loaded { version, result } => {
+                                forwarded.push(PdfPreviewMsg::DocumentLoaded { version, result });
+                            }
+                            WorkerReply::Rendered {
+                                version,
+                                idx,
+                                key,
+                                pixels,
+                            } => {
+                                state.in_flight.retain(|(i, k)| !(*i == idx && *k == key));
+                                if version == state.doc_version
+                                    && state.desired_key == Some(key)
+                                    && let Some((width, height, data)) = pixels
+                                    && let Some(surface) = surface_from_pixels(width, height, data)
+                                {
+                                    state.page_cache.insert(idx, CachedPage { key, surface });
+                                    accepted_page = true;
+                                }
+                            }
+                        }
+                    }
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => {
+                        state.worker_pending = 0;
+                        break;
+                    }
+                }
+            }
+            if accepted_page {
+                state.drawing_area.queue_draw();
+            }
+            if !state.pending_pages.is_empty() && !state.dispatch_scheduled && state.zoom_settled {
+                state.dispatch_scheduled = true;
+                dispatch_epoch = Some(state.render_epoch);
+            }
+            let keep = state.worker_pending > 0;
+            if !keep {
+                state.worker_poll_running = false;
+            }
+            keep
+        };
+
+        if let Some(epoch) = dispatch_epoch {
+            let next_state = Rc::clone(&poll_state);
+            glib::idle_add_local_once(move || dispatch_worker_requests(next_state, epoch));
+        }
+
+        if !forwarded.is_empty() {
+            let sender = poll_state.borrow().sender.clone();
+            for message in forwarded {
+                sender.input(message);
+            }
+        }
+
+        if keep_running {
+            glib::ControlFlow::Continue
+        } else {
+            glib::ControlFlow::Break
+        }
+    });
+}
+
+fn dispatch_worker_requests(state_rc: Rc<RefCell<RenderState>>, epoch: u64) {
+    let mut state = state_rc.borrow_mut();
     if state.render_epoch != epoch {
         return;
     }
+    state.dispatch_scheduled = false;
     if !state.zoom_settled {
-        state.pending_page = None;
         state.pending_pages.clear();
-        state.render_scheduled = false;
         return;
     }
-
-    let current_key = CacheKey {
-        doc_version: state.doc_version,
-        zoom_bits: state.zoom.to_bits(),
-        scale_factor,
-        match_theme: state.match_theme,
-        bg: palette.page_bg.into(),
-        fg: palette.page_fg.into(),
+    let Some(key) = state.desired_key else {
+        state.pending_pages.clear();
+        return;
     };
-    if state.desired_key != Some(current_key) {
-        state.render_scheduled = false;
-        state.pending_page = None;
-        drop(state);
-        area.queue_draw();
+    let version = state.doc_version;
+    let mut requests = Vec::new();
+    while state.in_flight.len() < MAX_IN_FLIGHT_RENDERS {
+        let Some(idx) = state.pending_pages.pop_front() else {
+            break;
+        };
+        if state.in_flight.iter().any(|(i, k)| *i == idx && *k == key) {
+            continue;
+        }
+        if state
+            .page_cache
+            .get(&idx)
+            .is_some_and(|cached| cached.key == key)
+        {
+            continue;
+        }
+        state.in_flight.push((idx, key));
+        requests.push(idx);
+    }
+    if requests.is_empty() {
         return;
     }
 
-    let finished_page = state.render_next_band(current_key, &palette);
-    let more = state.pending_page.is_some() || !state.pending_pages.is_empty();
-    state.render_scheduled = more;
+    let mut sent = 0usize;
+    for idx in requests {
+        if state
+            .worker_tx
+            .send(WorkerCommand::Render { version, idx, key })
+            .is_ok()
+        {
+            sent += 1;
+        } else {
+            state.in_flight.retain(|(i, k)| !(*i == idx && *k == key));
+        }
+    }
+    state.worker_pending += sent;
     drop(state);
 
-    if finished_page {
-        area.queue_draw();
+    if sent > 0 {
+        ensure_worker_poll(&state_rc);
     }
+}
 
-    if more {
-        glib::timeout_add_local_once(Duration::from_millis(PAGE_RENDER_TICK_MS), move || {
-            render_next_page(next_state, area, epoch);
-        });
-    }
+fn restore_adjustment_value(adjustment: &gtk::Adjustment, value: f64) {
+    let apply = {
+        let adjustment = adjustment.clone();
+        move || {
+            let lower = adjustment.lower();
+            let upper = (adjustment.upper() - adjustment.page_size()).max(lower);
+            adjustment.set_value(value.clamp(lower, upper));
+        }
+    };
+    apply();
+    let idle_apply = apply.clone();
+    glib::idle_add_local_once(move || {
+        idle_apply();
+    });
+    glib::timeout_add_local_once(Duration::from_millis(24), apply);
+}
+
+struct PendingLoad {
+    version: u64,
+    path: PathBuf,
+    previous_scroll: Option<f64>,
 }
 
 pub struct PdfPreview {
@@ -503,15 +681,22 @@ pub struct PdfPreview {
     scroll: Option<gtk::ScrolledWindow>,
     drawing_area: gtk::DrawingArea,
     current_path: Option<PathBuf>,
+    content_size: (i32, i32),
     page_count: usize,
     zoom: f64,
     error_message: Option<String>,
+    pending_load: Option<PendingLoad>,
 }
 
 #[derive(Debug)]
 pub enum PdfPreviewMsg {
     Load(PathBuf),
+    LoadIfNeeded(PathBuf),
     Reload,
+    DocumentLoaded {
+        version: u64,
+        result: Result<Vec<(f64, f64)>, String>,
+    },
     ZoomIn,
     ZoomOut,
     ZoomFitWidth,
@@ -610,20 +795,28 @@ impl SimpleComponent for PdfPreview {
     fn init(
         _init: Self::Init,
         root: Self::Root,
-        _sender: ComponentSender<Self>,
+        sender: ComponentSender<Self>,
     ) -> ComponentParts<Self> {
-        let state = Rc::new(RefCell::new(RenderState::new()));
         let stack = gtk::Stack::new();
         let drawing_area = gtk::DrawingArea::new();
-        drawing_area.set_focusable(true);
-
-        let focus_click = gtk::GestureClick::new();
-        focus_click.set_button(0);
-        let focus_area = drawing_area.clone();
-        focus_click.connect_pressed(move |_, _, _, _| {
-            focus_area.grab_focus();
-        });
-        drawing_area.add_controller(focus_click);
+        let (worker_tx, worker_rx) = mpsc::channel();
+        let (reply_tx, reply_rx) = mpsc::channel();
+        let worker_desired = Arc::new(Mutex::new(WorkerDesired {
+            version: 0,
+            key: None,
+            visible_pages: Vec::new(),
+        }));
+        let worker_desired_thread = Arc::clone(&worker_desired);
+        let _ = thread::Builder::new()
+            .name("rutex-pdf-worker".to_string())
+            .spawn(move || pdf_worker_loop(worker_rx, reply_tx, worker_desired_thread));
+        let state = Rc::new(RefCell::new(RenderState::new(
+            sender.clone(),
+            drawing_area.clone(),
+            worker_tx,
+            reply_rx,
+            worker_desired,
+        )));
 
         // Redraw automatically when the user switches GNOME light/dark mode.
         let theme_area = drawing_area.clone();
@@ -639,7 +832,7 @@ impl SimpleComponent for PdfPreview {
             cr.set_source_rgb(palette.backdrop.r, palette.backdrop.g, palette.backdrop.b);
             let _ = cr.paint();
 
-            if state.doc.is_none() {
+            if state.page_sizes.is_empty() {
                 return;
             }
 
@@ -660,9 +853,9 @@ impl SimpleComponent for PdfPreview {
             };
             if state.desired_key != Some(key) {
                 state.desired_key = Some(key);
-                state.pending_page = None;
                 state.pending_pages.clear();
-                state.render_scheduled = false;
+                state.in_flight.clear();
+                state.dispatch_scheduled = false;
                 state.render_epoch = state.render_epoch.wrapping_add(1);
             }
 
@@ -692,6 +885,7 @@ impl SimpleComponent for PdfPreview {
                     if !cached_key_matches
                         && state.zoom_settled
                         && !state.pending_pages.contains(&idx)
+                        && !state.in_flight.iter().any(|(i, k)| *i == idx && *k == key)
                     {
                         state.pending_pages.push_back(idx);
                     }
@@ -733,32 +927,35 @@ impl SimpleComponent for PdfPreview {
                 y += draw_h + PAGE_GAP;
             }
 
-            state
-                .page_cache
-                .retain(|idx, _| visible_pages.binary_search(idx).is_ok());
-            if state
-                .pending_page
-                .as_ref()
-                .is_some_and(|pending| visible_pages.binary_search(&pending.idx).is_err())
-            {
-                state.pending_page = None;
+            if let (Some(first), Some(last)) = (
+                visible_pages.first().copied(),
+                visible_pages.last().copied(),
+            ) {
+                let keep_start = first.saturating_sub(1);
+                let keep_end = last.saturating_add(1);
+                state
+                    .page_cache
+                    .retain(|idx, _| *idx >= keep_start && *idx <= keep_end);
+            } else {
+                state.page_cache.clear();
             }
+            state
+                .pending_pages
+                .retain(|idx| visible_pages.binary_search(idx).is_ok());
             state.visible_pages = visible_pages;
+            if let Ok(mut desired) = state.worker_desired.lock() {
+                desired.version = state.doc_version;
+                desired.key = state.desired_key;
+                desired.visible_pages.clone_from(&state.visible_pages);
+            }
 
-            if state.zoom_settled
-                && (!state.pending_pages.is_empty() || state.pending_page.is_some())
-                && !state.render_scheduled
-            {
-                state.render_scheduled = true;
+            if state.zoom_settled && !state.pending_pages.is_empty() && !state.dispatch_scheduled {
+                state.dispatch_scheduled = true;
                 let epoch = state.render_epoch;
                 let next_state = Rc::clone(&draw_state);
-                let next_area = area.clone();
-                glib::timeout_add_local_once(
-                    Duration::from_millis(PAGE_RENDER_TICK_MS),
-                    move || {
-                        render_next_page(next_state, next_area, epoch);
-                    },
-                );
+                glib::idle_add_local_once(move || {
+                    dispatch_worker_requests(next_state, epoch);
+                });
             }
         });
 
@@ -768,9 +965,11 @@ impl SimpleComponent for PdfPreview {
             scroll: None,
             drawing_area: drawing_area.clone(),
             current_path: None,
+            content_size: (0, 0),
             page_count: 0,
             zoom: DEFAULT_ZOOM,
             error_message: None,
+            pending_load: None,
         };
 
         let widgets = view_output!();
@@ -786,14 +985,27 @@ impl SimpleComponent for PdfPreview {
     fn update(&mut self, msg: Self::Input, sender: ComponentSender<Self>) {
         match msg {
             PdfPreviewMsg::Load(path) => {
-                let page_count = self.load_pdf(path);
-                let _ = sender.output(page_count);
+                self.start_load(path);
+            }
+            PdfPreviewMsg::LoadIfNeeded(path) => {
+                let already_loaded = self.current_path.as_ref() == Some(&path)
+                    && self.pending_load.is_none()
+                    && self.error_message.is_none();
+                let already_loading = self
+                    .pending_load
+                    .as_ref()
+                    .is_some_and(|pending| pending.path == path);
+                if !already_loaded && !already_loading {
+                    self.start_load(path);
+                }
             }
             PdfPreviewMsg::Reload => {
                 if let Some(path) = self.current_path.clone() {
-                    let page_count = self.load_pdf(path);
-                    let _ = sender.output(page_count);
+                    self.start_load(path);
                 }
+            }
+            PdfPreviewMsg::DocumentLoaded { version, result } => {
+                self.finish_load(version, result, &sender);
             }
             PdfPreviewMsg::ZoomIn => {
                 self.set_zoom((self.zoom + ZOOM_STEP).min(MAX_ZOOM));
@@ -841,67 +1053,126 @@ impl SimpleComponent for PdfPreview {
 }
 
 impl PdfPreview {
-    fn load_pdf(&mut self, path: PathBuf) -> usize {
+    fn start_load(&mut self, path: PathBuf) {
         let same_path = self.current_path.as_ref() == Some(&path);
-        {
+        let previous_scroll = if same_path {
+            self.scroll
+                .as_ref()
+                .map(|scrolled| scrolled.vadjustment().value())
+        } else {
+            None
+        };
+        let (version, sent) = {
             let mut state = self.state.borrow_mut();
-            // Drop the previous document before opening the next one so two
-            // PDFs are never resident at the same time.
-            state.doc = None;
-            if !same_path {
+            if same_path {
+                state.bump_doc_version();
+            } else {
+                state.doc_version = state.doc_version.wrapping_add(1);
                 state.page_sizes.clear();
                 state.invalidate_cache();
             }
+            let version = state.doc_version;
+            if let Ok(mut desired) = state.worker_desired.lock() {
+                desired.version = version;
+                desired.key = None;
+                desired.visible_pages.clear();
+            }
+            let sent = state
+                .worker_tx
+                .send(WorkerCommand::Load {
+                    path: path.clone(),
+                    version,
+                })
+                .is_ok();
+            if sent {
+                state.worker_pending += 1;
+            }
+            (version, sent)
+        };
+        if !sent {
+            self.pending_load = None;
+            self.page_count = 0;
+            self.error_message = Some("Failed to start PDF renderer".to_string());
+            self.stack.set_visible_child_name("empty");
+            self.drawing_area.queue_draw();
+            return;
         }
-        let uri = gio::File::for_path(&path).uri();
-        match poppler::Document::from_file(&uri, None) {
-            Ok(doc) => {
-                let n = doc.n_pages().max(0) as usize;
-                let mut page_sizes = Vec::with_capacity(n);
-                for i in 0..n {
-                    if let Some(page) = doc.page(i as i32) {
-                        page_sizes.push(page.size());
-                    }
-                }
+        self.pending_load = Some(PendingLoad {
+            version,
+            path,
+            previous_scroll,
+        });
+        ensure_worker_poll(&self.state);
+    }
 
-                let mut state = self.state.borrow_mut();
-                state.doc = Some(doc);
-                state.page_sizes = page_sizes;
-                state.zoom = self.zoom;
-                if same_path {
-                    // Keep the previous page bitmaps on screen while updated pages render.
-                    state.bump_doc_version();
-                } else {
-                    state.invalidate_cache();
-                }
-                let (w, h) = state.content_dimensions();
-                drop(state);
-
-                self.current_path = Some(path);
+    fn finish_load(
+        &mut self,
+        version: u64,
+        result: Result<Vec<(f64, f64)>, String>,
+        sender: &ComponentSender<Self>,
+    ) {
+        let Some(pending) = self.pending_load.take() else {
+            return;
+        };
+        if pending.version != version {
+            self.pending_load = Some(pending);
+            return;
+        }
+        match result {
+            Ok(page_sizes) => {
+                let n = page_sizes.len();
+                let (w, h) = {
+                    let mut state = self.state.borrow_mut();
+                    state.page_sizes = page_sizes;
+                    state.zoom = self.zoom;
+                    state.content_dimensions()
+                };
+                self.current_path = Some(pending.path);
                 self.page_count = n;
                 self.error_message = None;
-                self.drawing_area.set_content_width(w);
-                self.drawing_area.set_content_height(h);
+                self.update_content_size(w, h);
                 self.stack
                     .set_visible_child_name(if n > 0 { "pdf" } else { "empty" });
                 self.drawing_area.queue_draw();
-                n
+                if let Some(value) = pending.previous_scroll {
+                    self.restore_scroll(value);
+                }
+                let _ = sender.output(n);
             }
             Err(err) => {
-                let mut state = self.state.borrow_mut();
-                state.doc = None;
-                state.page_sizes.clear();
-                state.invalidate_cache();
-                drop(state);
-
-                self.current_path = Some(path);
+                {
+                    let mut state = self.state.borrow_mut();
+                    state.page_sizes.clear();
+                    state.invalidate_cache();
+                }
+                self.current_path = Some(pending.path);
                 self.page_count = 0;
                 self.error_message = Some(format!("Failed to load PDF: {err}"));
                 self.stack.set_visible_child_name("empty");
                 self.drawing_area.queue_draw();
-                0
+                let _ = sender.output(0);
             }
         }
+    }
+
+    fn update_content_size(&mut self, width: i32, height: i32) {
+        if self.content_size == (width, height) {
+            return;
+        }
+        if self.content_size.0 != width {
+            self.drawing_area.set_content_width(width);
+        }
+        if self.content_size.1 != height {
+            self.drawing_area.set_content_height(height);
+        }
+        self.content_size = (width, height);
+    }
+
+    fn restore_scroll(&self, value: f64) {
+        let Some(scrolled) = self.scroll.as_ref() else {
+            return;
+        };
+        restore_adjustment_value(&scrolled.vadjustment(), value);
     }
 
     fn fit_to_width_zoom(&self) -> Option<f64> {
@@ -928,17 +1199,19 @@ impl PdfPreview {
         let mut state = self.state.borrow_mut();
         state.zoom = zoom;
         state.zoom_settled = false;
-        state.pending_page = None;
+        if let Ok(mut desired) = state.worker_desired.lock() {
+            desired.key = None;
+        }
         state.pending_pages.clear();
-        state.render_scheduled = false;
+        state.in_flight.clear();
+        state.dispatch_scheduled = false;
         state.render_epoch = state.render_epoch.wrapping_add(1);
         state.zoom_generation = state.zoom_generation.wrapping_add(1);
         let generation = state.zoom_generation;
         let (w, h) = state.content_dimensions();
         drop(state);
 
-        self.drawing_area.set_content_width(w);
-        self.drawing_area.set_content_height(h);
+        self.update_content_size(w, h);
         self.drawing_area.queue_draw();
 
         let render_state = Rc::clone(&self.state);
