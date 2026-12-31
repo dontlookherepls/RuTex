@@ -4,7 +4,7 @@ use std::rc::Rc;
 use relm4::ComponentSender;
 use relm4::adw;
 use relm4::adw::prelude::*;
-use relm4::gtk::{self, glib, graphene};
+use relm4::gtk::{self, gdk, glib, graphene};
 
 use crate::app::helpers::animations_enabled;
 use crate::app::{APP_VERSION, App, AppMsg};
@@ -40,6 +40,8 @@ struct SettingsCard {
 
 struct AboutCard {
     focus: gtk::Button,
+    website: gtk::LinkButton,
+    issues: gtk::LinkButton,
 }
 
 pub struct ModalHost {
@@ -51,6 +53,8 @@ pub struct ModalHost {
     state: Rc<RefCell<ModalState>>,
     current_kind: Cell<ModalKind>,
     updating_switches: Rc<Cell<bool>>,
+    focus_order: Rc<RefCell<Vec<gtk::Widget>>>,
+    previous_focus: Rc<RefCell<Option<gtk::Widget>>>,
     settings_card: RefCell<Option<SettingsCard>>,
     about_card: RefCell<Option<AboutCard>>,
 }
@@ -89,9 +93,35 @@ impl ModalHost {
         stack.set_opacity(0.0);
 
         let updating_switches = Rc::new(Cell::new(false));
+        let focus_order: Rc<RefCell<Vec<gtk::Widget>>> = Rc::new(RefCell::new(Vec::new()));
+        let previous_focus = Rc::new(RefCell::new(None));
 
         fixed.put(&stack, 0.0, 0.0);
         root.add_overlay(&fixed);
+
+        let trap_root = root.clone();
+        let trap_order = Rc::clone(&focus_order);
+        let key_controller = gtk::EventControllerKey::new();
+        key_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+        key_controller.connect_key_pressed(move |_, key, _, modifiers| {
+            if key != gdk::Key::Tab {
+                return glib::Propagation::Proceed;
+            }
+            let order = trap_order.borrow();
+            if order.is_empty() {
+                return glib::Propagation::Stop;
+            }
+            let current = trap_root
+                .root()
+                .and_then(|root| root.downcast::<gtk::Window>().ok())
+                .and_then(|window| gtk::prelude::GtkWindowExt::focus(&window))
+                .and_then(|focus| order.iter().position(|widget| widget == &focus));
+            let backward = modifiers.contains(gdk::ModifierType::SHIFT_MASK);
+            let next = focus_cycle_index(current, order.len(), backward);
+            order[next].grab_focus();
+            glib::Propagation::Stop
+        });
+        root.add_controller(key_controller);
 
         Self {
             root,
@@ -102,6 +132,8 @@ impl ModalHost {
             state: Rc::new(RefCell::new(ModalState::default())),
             current_kind: Cell::new(ModalKind::Settings),
             updating_switches,
+            focus_order,
+            previous_focus,
             settings_card: RefCell::new(None),
             about_card: RefCell::new(None),
         }
@@ -151,9 +183,26 @@ impl ModalHost {
         if state.visible && !state.hiding && self.current_kind.get() == kind {
             return;
         }
+        if !state.visible
+            && let Some(focus) = current_window_focus(&self.root)
+        {
+            *self.previous_focus.borrow_mut() = Some(focus);
+        }
 
         self.current_kind.set(kind);
         self.apply_page(kind);
+        self.set_focus_order(kind);
+        let title = match kind {
+            ModalKind::Settings => tr("Settings"),
+            ModalKind::About => tr("About RuTex"),
+        };
+        let role = tr("Dialog");
+        self.root.update_property(&[
+            gtk::accessible::Property::Label(&title),
+            gtk::accessible::Property::Description(&role),
+            gtk::accessible::Property::RoleDescription(&role),
+            gtk::accessible::Property::Modal(true),
+        ]);
         self.set_background_sensitive(false);
         self.root.set_visible(true);
 
@@ -190,6 +239,14 @@ impl ModalHost {
             return true;
         }
         self.set_background_sensitive(true);
+        let previous_focus = self.previous_focus.borrow_mut().take();
+        if let Some(previous) = previous_focus {
+            glib::idle_add_local_once(move || {
+                if previous.is_mapped() && previous.is_sensitive() {
+                    previous.grab_focus();
+                }
+            });
+        }
         if let Some(previous) = state.animation.take() {
             previous.pause();
         }
@@ -256,6 +313,37 @@ impl ModalHost {
         self.fixed.set_size_request(MODAL_WIDTH, height);
     }
 
+    fn set_focus_order(&self, kind: ModalKind) {
+        let order = match kind {
+            ModalKind::Settings => self
+                .settings_card
+                .borrow()
+                .as_ref()
+                .map(|card| {
+                    vec![
+                        card.focus.clone().upcast::<gtk::Widget>(),
+                        card.dark_switch.clone().upcast::<gtk::Widget>(),
+                        card.word_wrap_switch.clone().upcast::<gtk::Widget>(),
+                        card.match_theme_switch.clone().upcast::<gtk::Widget>(),
+                    ]
+                })
+                .unwrap_or_default(),
+            ModalKind::About => self
+                .about_card
+                .borrow()
+                .as_ref()
+                .map(|card| {
+                    vec![
+                        card.focus.clone().upcast::<gtk::Widget>(),
+                        card.website.clone().upcast::<gtk::Widget>(),
+                        card.issues.clone().upcast::<gtk::Widget>(),
+                    ]
+                })
+                .unwrap_or_default(),
+        };
+        *self.focus_order.borrow_mut() = order;
+    }
+
     fn set_background_sensitive(&self, sensitive: bool) {
         let Some(content) = self
             .root
@@ -302,6 +390,30 @@ impl ModalHost {
     }
 }
 
+fn focus_cycle_index(current: Option<usize>, len: usize, backward: bool) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    match current {
+        None if backward => len - 1,
+        None => 0,
+        Some(index) if backward => {
+            if index == 0 {
+                len - 1
+            } else {
+                index - 1
+            }
+        }
+        Some(index) => (index + 1) % len,
+    }
+}
+
+fn current_window_focus(widget: &impl IsA<gtk::Widget>) -> Option<gtk::Widget> {
+    let root = widget.as_ref().root()?;
+    let window = root.downcast::<gtk::Window>().ok()?;
+    gtk::prelude::GtkWindowExt::focus(&window)
+}
+
 fn animation_target(
     scrim: &gtk::Box,
     fixed: &gtk::Fixed,
@@ -342,7 +454,9 @@ fn modal_header(
     let close = gtk::Button::from_icon_name("window-close-symbolic");
     close.add_css_class("flat");
     close.add_css_class("rutex-modal-close");
-    close.set_tooltip_text(Some(&tr("Close")));
+    let close_label = tr("Close");
+    close.set_tooltip_text(Some(&close_label));
+    close.update_property(&[gtk::accessible::Property::Label(&close_label)]);
     close.connect_clicked(move |_| {
         sender.input(AppMsg::DismissModals);
     });
@@ -546,5 +660,28 @@ fn build_about_card(sender: &ComponentSender<App>) -> (gtk::Box, AboutCard) {
 
     scrolled.set_child(Some(&body));
     card.append(&scrolled);
-    (card, AboutCard { focus: close })
+    (
+        card,
+        AboutCard {
+            focus: close,
+            website,
+            issues,
+        },
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn focus_cycle_wraps_in_both_directions() {
+        assert_eq!(focus_cycle_index(None, 3, false), 0);
+        assert_eq!(focus_cycle_index(None, 3, true), 2);
+        assert_eq!(focus_cycle_index(Some(0), 3, false), 1);
+        assert_eq!(focus_cycle_index(Some(2), 3, false), 0);
+        assert_eq!(focus_cycle_index(Some(0), 3, true), 2);
+        assert_eq!(focus_cycle_index(Some(1), 3, true), 0);
+        assert_eq!(focus_cycle_index(None, 0, false), 0);
+    }
 }

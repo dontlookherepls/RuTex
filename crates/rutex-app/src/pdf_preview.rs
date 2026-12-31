@@ -906,6 +906,7 @@ impl SimpleComponent for PdfPreview {
                 #[watch]
                 set_visible: model.page_count > 0,
 
+                #[name = "zoom_out_button"]
                 gtk::Button {
                     set_icon_name: "zoom-out-symbolic",
                     set_tooltip_text: Some(&tr("Zoom Out")),
@@ -915,6 +916,7 @@ impl SimpleComponent for PdfPreview {
                     connect_clicked => PdfPreviewMsg::ZoomOut,
                 },
 
+                #[name = "zoom_fit_button"]
                 gtk::Button {
                     #[watch]
                     set_label: &format!("{}%", (model.zoom * 100.0).round() as i32),
@@ -923,6 +925,7 @@ impl SimpleComponent for PdfPreview {
                     connect_clicked => PdfPreviewMsg::ZoomFitWidth,
                 },
 
+                #[name = "zoom_in_button"]
                 gtk::Button {
                     set_icon_name: "zoom-in-symbolic",
                     set_tooltip_text: Some(&tr("Zoom In")),
@@ -1178,6 +1181,18 @@ impl SimpleComponent for PdfPreview {
         };
 
         let widgets = view_output!();
+        let zoom_out_label = tr("Zoom Out");
+        widgets
+            .zoom_out_button
+            .update_property(&[gtk::accessible::Property::Label(&zoom_out_label)]);
+        let zoom_fit_label = tr("Fit PDF to Width");
+        widgets
+            .zoom_fit_button
+            .update_property(&[gtk::accessible::Property::Label(&zoom_fit_label)]);
+        let zoom_in_label = tr("Zoom In");
+        widgets
+            .zoom_in_button
+            .update_property(&[gtk::accessible::Property::Label(&zoom_in_label)]);
         let mut model = model;
         model.scroll = stack
             .child_by_name("pdf")

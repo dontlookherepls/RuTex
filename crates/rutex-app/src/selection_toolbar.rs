@@ -112,7 +112,7 @@ pub fn install_selection_toolbar(view: &sourceview5::View, buffer: &sourceview5:
 
     let blur_toolbar = toolbar.clone();
     view.connect_has_focus_notify(move |view| {
-        if !view.has_focus() {
+        if !view.has_focus() && !blur_toolbar.focus_is_inside_toolbar() {
             blur_toolbar.hide();
         }
     });
@@ -134,10 +134,29 @@ pub fn install_selection_toolbar(view: &sourceview5::View, buffer: &sourceview5:
 }
 
 impl SelectionToolbar {
+    fn focus_is_inside_toolbar(&self) -> bool {
+        let Some(root) = self.popover.root() else {
+            return false;
+        };
+        let Ok(window) = root.downcast::<gtk::Window>() else {
+            return false;
+        };
+        let Some(focus) = gtk::prelude::GtkWindowExt::focus(&window) else {
+            return false;
+        };
+        let mut current = Some(focus);
+        while let Some(widget) = current {
+            if widget == self.toolbar {
+                return true;
+            }
+            current = widget.parent();
+        }
+        false
+    }
+
     fn new(view: &sourceview5::View, buffer: &sourceview5::Buffer) -> Self {
         let popover = gtk::Popover::new();
         popover.set_has_arrow(false);
-        popover.set_autohide(false);
         popover.set_position(gtk::PositionType::Top);
         popover.add_css_class("selection-popover");
 
@@ -360,7 +379,7 @@ fn add_toolbar_button(
 ) {
     let button = gtk::Button::from_icon_name(icon_name);
     button.add_css_class("flat");
-    button.set_can_focus(false);
+    button.set_can_focus(true);
     button.set_tooltip_text(Some(tooltip));
     button.update_property(&[gtk::accessible::Property::Label(accessible_label)]);
     let buffer = buffer.clone();
@@ -406,7 +425,7 @@ fn add_image_toolbar_button(
 ) {
     let button = gtk::Button::from_icon_name("insert-image-symbolic");
     button.add_css_class("flat");
-    button.set_can_focus(false);
+    button.set_can_focus(true);
     button.set_tooltip_text(Some(&tr("Insert image (\\includegraphics{…})")));
     button.update_property(&[gtk::accessible::Property::Label(&tr("Insert image"))]);
 

@@ -95,21 +95,27 @@ impl FileTree {
         path_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
 
         let refresh_btn = gtk::Button::from_icon_name("view-refresh-symbolic");
-        refresh_btn.set_tooltip_text(Some(&tr("Refresh Folder")));
+        let refresh_label = tr("Refresh Folder");
+        refresh_btn.set_tooltip_text(Some(&refresh_label));
+        refresh_btn.update_property(&[gtk::accessible::Property::Label(&refresh_label)]);
         refresh_btn.add_css_class("flat");
         refresh_btn.add_css_class("circular");
         refresh_btn.set_valign(gtk::Align::Center);
 
         let pdf_toggle_btn = gtk::ToggleButton::new();
         pdf_toggle_btn.set_icon_name("application-pdf-symbolic");
-        pdf_toggle_btn.set_tooltip_text(Some(&tr("Hide PDF Files")));
+        let pdf_label = tr("Hide PDF Files");
+        pdf_toggle_btn.set_tooltip_text(Some(&pdf_label));
+        pdf_toggle_btn.update_property(&[gtk::accessible::Property::Label(&pdf_label)]);
         pdf_toggle_btn.add_css_class("flat");
         pdf_toggle_btn.add_css_class("circular");
         pdf_toggle_btn.set_valign(gtk::Align::Center);
         pdf_toggle_btn.set_active(true);
 
         let open_folder_btn = gtk::Button::from_icon_name("folder-open-symbolic");
-        open_folder_btn.set_tooltip_text(Some(&tr("Open Folder")));
+        let open_folder_label = tr("Open Folder");
+        open_folder_btn.set_tooltip_text(Some(&open_folder_label));
+        open_folder_btn.update_property(&[gtk::accessible::Property::Label(&open_folder_label)]);
         open_folder_btn.add_css_class("flat");
         open_folder_btn.add_css_class("circular");
         open_folder_btn.set_valign(gtk::Align::Center);
@@ -186,11 +192,13 @@ impl FileTree {
         pdf_toggle_btn.connect_toggled(move |btn| {
             let show = btn.is_active();
             toggle_tree.show_pdf_files.set(show);
-            btn.set_tooltip_text(Some(&if show {
+            let label = if show {
                 tr("Hide PDF Files")
             } else {
                 tr("Show PDF Files")
-            }));
+            };
+            btn.set_tooltip_text(Some(&label));
+            btn.update_property(&[gtk::accessible::Property::Label(&label)]);
             toggle_tree.refresh();
         });
 

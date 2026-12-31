@@ -186,6 +186,7 @@ impl Component for App {
                                 set_halign: gtk::Align::Start,
                             },
 
+                            #[name = "log_close_button"]
                             gtk::Button {
                                 set_icon_name: "window-close-symbolic",
                                 set_tooltip_text: Some(&tr("Close Terminal")),
@@ -316,6 +317,7 @@ impl Component for App {
                         set_margin_end: 6,
                     },
 
+                    #[name = "terminal_toggle"]
                     gtk::ToggleButton {
                         set_icon_name: "utilities-terminal-symbolic",
                         set_tooltip_text: Some(&tr("Toggle Terminal")),
@@ -794,6 +796,18 @@ impl Component for App {
 
         let git_button = make_git_button();
         let widgets = view_output!();
+        let main_menu_label = tr("Main Menu");
+        widgets
+            .menu_button
+            .update_property(&[gtk::accessible::Property::Label(&main_menu_label)]);
+        let close_terminal_label = tr("Close Terminal");
+        widgets
+            .log_close_button
+            .update_property(&[gtk::accessible::Property::Label(&close_terminal_label)]);
+        let terminal_toggle_label = tr("Toggle Terminal");
+        widgets
+            .terminal_toggle
+            .update_property(&[gtk::accessible::Property::Label(&terminal_toggle_label)]);
         widgets.root_overlay.add_overlay(model.modal_host.root());
         widgets.menu_button.set_popover(Some(&menu_popover));
         model.refresh_recent_menu(&sender);

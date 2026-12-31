@@ -339,6 +339,31 @@ mod tests {
     }
 
     #[test]
+    fn pending_snapshots_are_sorted_newest_first() {
+        let dir = temp_dir("order");
+        let older = Path::new("/tmp/older-doc.tex");
+        let newer = Path::new("/tmp/newer-doc.tex");
+        assert!(write_snapshot_in_dir(&dir, "older content", Some(older)));
+        assert!(write_snapshot_in_dir(&dir, "newer content", Some(newer)));
+        for (path, seconds) in [
+            (snapshot_paths_for_dir(&dir, Some(older)).0, 100u64),
+            (snapshot_paths_for_dir(&dir, Some(newer)).0, 200u64),
+        ] {
+            let file = fs::OpenOptions::new().write(true).open(&path).unwrap();
+            file.set_times(
+                fs::FileTimes::new()
+                    .set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)),
+            )
+            .unwrap();
+        }
+        let pending = pending_in_dir(&dir);
+        assert_eq!(pending.len(), 2);
+        assert_eq!(pending[0].original_path.as_deref(), Some(newer));
+        assert_eq!(pending[1].original_path.as_deref(), Some(older));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn pending_discards_snapshot_when_original_is_newer() {
         let dir = temp_dir("stale");
         let original = dir.join("source.tex");

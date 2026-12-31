@@ -134,7 +134,9 @@ impl SourceControl {
         spinner.set_valign(gtk::Align::Center);
 
         let refresh_btn = gtk::Button::from_icon_name("view-refresh-symbolic");
-        refresh_btn.set_tooltip_text(Some(&tr("Refresh Git Status")));
+        let refresh_label = tr("Refresh Git Status");
+        refresh_btn.set_tooltip_text(Some(&refresh_label));
+        refresh_btn.update_property(&[gtk::accessible::Property::Label(&refresh_label)]);
         refresh_btn.add_css_class("flat");
         refresh_btn.add_css_class("circular");
         refresh_btn.set_valign(gtk::Align::Center);
@@ -209,7 +211,9 @@ impl SourceControl {
         status_label.add_css_class("git-status-label");
 
         let cancel_btn = gtk::Button::from_icon_name("process-stop-symbolic");
-        cancel_btn.set_tooltip_text(Some(&tr("Cancel Git operation")));
+        let cancel_label = tr("Cancel Git operation");
+        cancel_btn.set_tooltip_text(Some(&cancel_label));
+        cancel_btn.update_property(&[gtk::accessible::Property::Label(&cancel_label)]);
         cancel_btn.add_css_class("flat");
         cancel_btn.add_css_class("circular");
         cancel_btn.set_valign(gtk::Align::Center);

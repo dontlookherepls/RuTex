@@ -529,6 +529,21 @@ mod tests {
     }
 
     #[test]
+    fn temp_build_dirs_are_unique_and_cleanup_on_drop() {
+        let _guard = TEMP_BUILD_TEST_LOCK.blocking_lock();
+        let (first_path, second_path) = {
+            let first = TempBuildDir::create().unwrap();
+            let second = TempBuildDir::create().unwrap();
+            assert_ne!(first.path(), second.path());
+            assert!(first.path().is_dir());
+            assert!(second.path().is_dir());
+            (first.path().to_path_buf(), second.path().to_path_buf())
+        };
+        assert!(!first_path.exists());
+        assert!(!second_path.exists());
+    }
+
+    #[test]
     fn copy_file_atomic_replaces_destination() {
         let _lock = TEMP_BUILD_TEST_LOCK.blocking_lock();
         let guard = TempBuildDir::create().unwrap();
