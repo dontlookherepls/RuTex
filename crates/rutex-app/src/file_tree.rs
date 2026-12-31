@@ -60,8 +60,9 @@ impl FileTree {
         let path_label = gtk::Label::new(Some("No folder selected"));
         path_label.add_css_class("file-tree-path");
         path_label.set_hexpand(true);
-        path_label.set_halign(gtk::Align::Start);
+        path_label.set_halign(gtk::Align::Fill);
         path_label.set_xalign(0.0);
+        path_label.set_max_width_chars(1);
         path_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
 
         let refresh_btn = gtk::Button::from_icon_name("view-refresh-symbolic");
@@ -412,8 +413,10 @@ impl FileTree {
 
         let label = gtk::Label::new(Some(&name));
         label.add_css_class("file-tree-label");
-        label.set_halign(gtk::Align::Start);
+        label.set_halign(gtk::Align::Fill);
+        label.set_xalign(0.0);
         label.set_hexpand(true);
+        label.set_max_width_chars(1);
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
 
         content.append(&folder_icon);
@@ -490,8 +493,10 @@ impl FileTree {
 
         let label = gtk::Label::new(Some(&name));
         label.add_css_class("file-tree-label");
-        label.set_halign(gtk::Align::Start);
+        label.set_halign(gtk::Align::Fill);
+        label.set_xalign(0.0);
         label.set_hexpand(true);
+        label.set_max_width_chars(1);
         label.set_ellipsize(gtk::pango::EllipsizeMode::End);
         label.set_tooltip_text(Some(&name));
 

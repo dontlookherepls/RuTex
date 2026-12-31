@@ -30,9 +30,8 @@ use source_control::{GitConnectRequest, SourceControl};
 use sourceview5::prelude::*;
 use style::load_app_css;
 
-const APP_VERSION: &str = "alpha 0.1.4";
+const APP_VERSION: &str = "alpha 0.1.5";
 const PANEL_ANIMATION_MS: u32 = 220;
-const SIDEBAR_ICON_ANIMATION_MS: u32 = 170;
 const OPEN_LOADING_DELAY_MS: u64 = 300;
 const LOG_FLUSH_INTERVAL_MS: u64 = 40;
 const LOG_FLUSH_MAX_BYTES: usize = 4096;
@@ -40,9 +39,8 @@ const SAVE_CHUNK_CHARS: i32 = 64 * 1024;
 const MAX_LOG_CHARS: i32 = 200_000;
 const FILE_LOAD_MAX_STEPS_PER_TICK: usize = 16;
 const FILE_LOAD_TICK_BUDGET_MS: u64 = 6;
-const SIDEBAR_MIN_WIDTH: f64 = 220.0;
-const SIDEBAR_MAX_WIDTH: f64 = 440.0;
-const SIDEBAR_WIDTH_FRACTION: f64 = 0.27;
+const SIDEBAR_WIDTH: i32 = 300;
+const SIDEBAR_EDGE_MARGIN: i32 = 10;
 
 const SAMPLE_DOCUMENT: &str = r#"\documentclass{article}
 \usepackage[utf8]{inputenc}
@@ -93,6 +91,7 @@ struct App {
     cursor_col: usize,
     sidebar_visible: bool,
     sidebar_box: gtk::Box,
+    sidebar_anim: Option<adw::TimedAnimation>,
     word_wrap: bool,
     beige_editor: bool,
     beige_menu_item: gio::MenuItem,
@@ -375,6 +374,63 @@ fn animate_panel<T: IsA<gtk::Widget>>(
     *slot = Some(animation);
 }
 
+fn animate_sidebar(
+    widget: &gtk::Box,
+    show: bool,
+    rest_margin: i32,
+    slot: &mut Option<adw::TimedAnimation>,
+) {
+    if show && widget.is_visible() && widget.opacity() >= 0.999 {
+        widget.set_margin_start(rest_margin);
+        return;
+    }
+    if !show && !widget.is_visible() {
+        return;
+    }
+
+    if let Some(previous) = slot.take() {
+        previous.pause();
+    }
+
+    if show {
+        if !widget.is_visible() {
+            widget.set_opacity(0.0);
+            widget.set_margin_start(0);
+        }
+        widget.set_visible(true);
+    }
+
+    let from = widget.opacity().clamp(0.0, 1.0);
+    let to = if show { 1.0 } else { 0.0 };
+    let target_widget = widget.clone();
+    let rest_margin = f64::from(rest_margin);
+    let target = adw::CallbackAnimationTarget::new(move |value| {
+        let value = value.clamp(0.0, 1.0);
+        target_widget.set_opacity(value);
+        target_widget.set_margin_start((value * rest_margin).round() as i32);
+    });
+
+    let animation = adw::TimedAnimation::new(widget, from, to, PANEL_ANIMATION_MS, target);
+    animation.set_easing(if show {
+        adw::Easing::EaseOutCubic
+    } else {
+        adw::Easing::EaseInCubic
+    });
+    let finish_widget = widget.clone();
+    animation.connect_done(move |_| {
+        if show {
+            finish_widget.set_opacity(1.0);
+            finish_widget.set_margin_start(rest_margin.round() as i32);
+        } else {
+            finish_widget.set_visible(false);
+            finish_widget.set_opacity(0.0);
+            finish_widget.set_margin_start(0);
+        }
+    });
+    animation.play();
+    *slot = Some(animation);
+}
+
 fn make_git_button() -> gtk::ToggleButton {
     let button = gtk::ToggleButton::new();
 
@@ -421,7 +477,7 @@ fn make_git_button() -> gtk::ToggleButton {
     });
 
     let label = gtk::Label::new(Some("git"));
-    label.add_css_class("git-pill-label");
+    label.add_css_class("panel-pill-label");
 
     content.append(&glyph);
     content.append(&label);
@@ -445,37 +501,6 @@ impl Component for App {
             #[wrap(Some)]
             set_content = &adw::ToolbarView {
                 add_top_bar = &adw::HeaderBar {
-                    pack_start = &gtk::ToggleButton {
-                        set_tooltip_text: Some("Toggle Project Files (Ctrl+Shift+E)"),
-                        #[watch]
-                        set_active: model.sidebar_visible,
-                        connect_clicked => AppMsg::ToggleSidebar,
-
-                        #[wrap(Some)]
-                        set_child = &gtk::Stack {
-                            set_transition_type: gtk::StackTransitionType::Crossfade,
-                            set_transition_duration: SIDEBAR_ICON_ANIMATION_MS,
-                            set_hhomogeneous: true,
-                            set_vhomogeneous: true,
-                            #[watch]
-                            set_visible_child_name: if model.sidebar_visible {
-                                "open"
-                            } else {
-                                "closed"
-                            },
-
-                            add_named[Some("closed")] = &gtk::Image {
-                                set_icon_name: Some("folder-symbolic"),
-                                set_pixel_size: 16,
-                            },
-
-                            add_named[Some("open")] = &gtk::Image {
-                                set_icon_name: Some("folder-open-symbolic"),
-                                set_pixel_size: 16,
-                            },
-                        },
-                    },
-
                     pack_start = &gtk::Button {
                         set_icon_name: "document-open-symbolic",
                         set_tooltip_text: Some("Open File (Ctrl+O)"),
@@ -518,80 +543,72 @@ impl Component for App {
                 #[wrap(Some)]
                 set_content = &gtk::Overlay {
                     #[wrap(Some)]
-                    #[name = "split_view"]
-                    set_child = &adw::OverlaySplitView::new() {
-                        #[watch]
-                        set_show_sidebar: model.sidebar_visible,
-                        set_sidebar: Some(&model.sidebar_box),
-                        set_collapsed: true,
-                        set_min_sidebar_width: SIDEBAR_MIN_WIDTH,
-                        set_max_sidebar_width: SIDEBAR_MAX_WIDTH,
-                        set_sidebar_width_fraction: SIDEBAR_WIDTH_FRACTION,
-                        set_enable_show_gesture: true,
-                        set_enable_hide_gesture: true,
+                    set_child = &gtk::Paned::new(gtk::Orientation::Horizontal) {
+                        set_wide_handle: true,
+                        set_position: 560,
                         set_hexpand: true,
                         set_vexpand: true,
                         set_margin_all: 8,
 
                         #[wrap(Some)]
-                        set_content = &gtk::Paned::new(gtk::Orientation::Horizontal) {
-                            set_wide_handle: true,
-                            set_position: 560,
+                        set_start_child = &gtk::Overlay {
+                            add_css_class: "rutex-pane",
+                            add_css_class: "rutex-editor",
+                            #[watch]
+                            set_class_active: ("rutex-editor-beige", model.beige_editor),
+                            set_overflow: gtk::Overflow::Hidden,
+                            set_margin_end: 4,
+
+                            #[wrap(Some)]
+                            set_child = &gtk::ScrolledWindow {
+                                set_vexpand: true,
+                                set_hexpand: true,
+
+                                #[name = "source_view"]
+                                sourceview5::View::with_buffer(&model.buffer) {
+                                    set_monospace: true,
+                                    set_show_line_numbers: false,
+                                    set_highlight_current_line: true,
+                                    set_auto_indent: true,
+                                    set_insert_spaces_instead_of_tabs: true,
+                                    set_tab_width: 2,
+                                    set_margin_all: 4,
+                                    #[watch]
+                                    set_wrap_mode: if model.word_wrap {
+                                        gtk::WrapMode::WordChar
+                                    } else {
+                                        gtk::WrapMode::None
+                                    },
+                                },
+                            },
+
+                            add_overlay = &model.caret_layer.clone() {
+                                set_can_target: false,
+                                set_hexpand: true,
+                                set_vexpand: true,
+                                set_halign: gtk::Align::Fill,
+                                set_valign: gtk::Align::Fill,
+                            },
+                        },
+
+                        #[wrap(Some)]
+                        set_end_child = &gtk::Box {
+                            add_css_class: "rutex-pane",
+                            set_overflow: gtk::Overflow::Hidden,
+                            set_margin_start: 4,
                             set_hexpand: true,
                             set_vexpand: true,
 
-                            #[wrap(Some)]
-                            set_start_child = &gtk::Overlay {
-                                add_css_class: "rutex-pane",
-                                add_css_class: "rutex-editor",
-                                #[watch]
-                                set_class_active: ("rutex-editor-beige", model.beige_editor),
-                                set_overflow: gtk::Overflow::Hidden,
-                                set_margin_end: 4,
-
-                                #[wrap(Some)]
-                                set_child = &gtk::ScrolledWindow {
-                                    set_vexpand: true,
-                                    set_hexpand: true,
-
-                                    #[name = "source_view"]
-                                    sourceview5::View::with_buffer(&model.buffer) {
-                                        set_monospace: true,
-                                        set_show_line_numbers: false,
-                                        set_highlight_current_line: true,
-                                        set_auto_indent: true,
-                                        set_insert_spaces_instead_of_tabs: true,
-                                        set_tab_width: 2,
-                                        set_margin_all: 4,
-                                        #[watch]
-                                        set_wrap_mode: if model.word_wrap {
-                                            gtk::WrapMode::WordChar
-                                        } else {
-                                            gtk::WrapMode::None
-                                        },
-                                    },
-                                },
-
-                                add_overlay = &model.caret_layer.clone() {
-                                    set_can_target: false,
-                                    set_hexpand: true,
-                                    set_vexpand: true,
-                                    set_halign: gtk::Align::Fill,
-                                    set_valign: gtk::Align::Fill,
-                                },
-                            },
-
-                            #[wrap(Some)]
-                            set_end_child = &gtk::Box {
-                                add_css_class: "rutex-pane",
-                                set_overflow: gtk::Overflow::Hidden,
-                                set_margin_start: 4,
-                                set_hexpand: true,
-                                set_vexpand: true,
-
-                                append = model.pdf_preview.widget(),
-                            },
+                            append = model.pdf_preview.widget(),
                         },
+                    },
+
+                    add_overlay = &model.sidebar_box.clone() {
+                        set_halign: gtk::Align::Start,
+                        set_valign: gtk::Align::Fill,
+                        set_margin_top: SIDEBAR_EDGE_MARGIN,
+                        set_margin_bottom: SIDEBAR_EDGE_MARGIN,
+                        set_margin_start: 0,
                     },
 
                     add_overlay = &model.source_control.widget().clone() {
@@ -675,11 +692,44 @@ impl Component for App {
                     set_spacing: 6,
                     add_css_class: "rutex-bottom-bar",
 
+                    gtk::ToggleButton {
+                        set_tooltip_text: Some("Toggle Project Files (Ctrl+Shift+E)"),
+                        add_css_class: "flat",
+                        add_css_class: "panel-pill",
+                        set_valign: gtk::Align::Center,
+                        #[watch]
+                        set_active: model.sidebar_visible,
+                        connect_clicked => AppMsg::ToggleSidebar,
+
+                        #[wrap(Some)]
+                        set_child = &gtk::Box {
+                            set_orientation: gtk::Orientation::Horizontal,
+                            set_spacing: 4,
+                            set_halign: gtk::Align::Center,
+                            set_valign: gtk::Align::Center,
+
+                            gtk::Image {
+                                #[watch]
+                                set_icon_name: Some(if model.sidebar_visible {
+                                    "folder-open-symbolic"
+                                } else {
+                                    "folder-symbolic"
+                                }),
+                                set_pixel_size: 16,
+                            },
+
+                            gtk::Label {
+                                set_label: "folder",
+                                add_css_class: "panel-pill-label",
+                            },
+                        },
+                    },
+
                     #[local_ref]
                     git_button -> gtk::ToggleButton {
                         set_tooltip_text: Some("Toggle Git / Source Control (Ctrl+Shift+G)"),
                         add_css_class: "flat",
-                        add_css_class: "git-pill",
+                        add_css_class: "panel-pill",
                         set_valign: gtk::Align::Center,
                         #[watch]
                         set_active: model.source_control_visible,
@@ -986,20 +1036,17 @@ impl Component for App {
             }
         });
 
-        let resize_handle = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        resize_handle.set_width_request(5);
-        resize_handle.set_hexpand(false);
-        resize_handle.set_vexpand(true);
-        resize_handle.set_cursor_from_name(Some("col-resize"));
-        resize_handle.set_tooltip_text(Some("Drag to resize Folder View"));
-        resize_handle.add_css_class("sidebar-resize-handle");
-
         let sidebar_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         sidebar_box.set_overflow(gtk::Overflow::Hidden);
         sidebar_box.set_hexpand(false);
         sidebar_box.set_vexpand(true);
+        sidebar_box.set_size_request(SIDEBAR_WIDTH, -1);
+        sidebar_box.set_opacity(0.0);
+        sidebar_box.set_visible(false);
+        sidebar_box.add_css_class("folder-droplet");
+        sidebar_box.add_css_class("git-droplet");
+        sidebar_box.add_css_class("rutex-folder-view");
         sidebar_box.append(file_tree.widget());
-        sidebar_box.append(&resize_handle);
 
         let mut model = App {
             buffer,
@@ -1022,7 +1069,8 @@ impl Component for App {
             cursor_line,
             cursor_col,
             sidebar_visible: false,
-            sidebar_box,
+            sidebar_box: sidebar_box.clone(),
+            sidebar_anim: None,
             word_wrap: true,
             beige_editor: false,
             beige_menu_item,
@@ -1051,32 +1099,6 @@ impl Component for App {
         let git_button = make_git_button();
         let widgets = view_output!();
         model.source_view = Some(widgets.source_view.clone());
-
-        let drag_start_fraction = Rc::new(Cell::new(SIDEBAR_WIDTH_FRACTION));
-        let resize_gesture = gtk::GestureDrag::new();
-        let begin_split = widgets.split_view.clone();
-        let begin_fraction = Rc::clone(&drag_start_fraction);
-        let begin_handle = resize_handle.clone();
-        resize_gesture.connect_drag_begin(move |_, _, _| {
-            begin_fraction.set(begin_split.sidebar_width_fraction());
-            begin_handle.add_css_class("sidebar-resize-dragging");
-        });
-        let update_split = widgets.split_view.clone();
-        let update_fraction = Rc::clone(&drag_start_fraction);
-        resize_gesture.connect_drag_update(move |_, offset_x, _| {
-            let total = f64::from(update_split.width());
-            if total <= 0.0 {
-                return;
-            }
-            let start_width = update_fraction.get() * total;
-            let width = (start_width + offset_x).clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH);
-            update_split.set_sidebar_width_fraction(width / total);
-        });
-        let end_handle = resize_handle.clone();
-        resize_gesture.connect_drag_end(move |_, _, _| {
-            end_handle.remove_css_class("sidebar-resize-dragging");
-        });
-        resize_handle.add_controller(resize_gesture);
 
         let compact_panel = adw::Breakpoint::new(
             adw::BreakpointCondition::parse("max-width: 720sp")
@@ -1453,7 +1475,7 @@ impl Component for App {
                     .copyright("© 2026 RuTex Contributors")
                     .license_type(gtk::License::Gpl30)
                     .release_notes_version(APP_VERSION)
-                    .release_notes("<p>Added a resizable, smoother folder sidebar, PDF visibility toggle and improved file tree sorting, custom editor themes with highlighted LaTeX commands, and automatic terminal opening only on compile errors.</p>")
+                    .release_notes("<p>Moved the Folder View toggle to the bottom bar, restyled the Folder View as a floating rounded panel, and made the PDF zoom percentage fit the page to width.</p>")
                     .build();
                 dialog.present(Some(root));
             }
@@ -1928,6 +1950,12 @@ impl App {
             self.hide_source_control();
         }
         self.sidebar_visible = true;
+        animate_sidebar(
+            &self.sidebar_box,
+            true,
+            SIDEBAR_EDGE_MARGIN,
+            &mut self.sidebar_anim,
+        );
     }
 
     fn hide_sidebar(&mut self) {
@@ -1935,6 +1963,12 @@ impl App {
             return;
         }
         self.sidebar_visible = false;
+        animate_sidebar(
+            &self.sidebar_box,
+            false,
+            SIDEBAR_EDGE_MARGIN,
+            &mut self.sidebar_anim,
+        );
         self.focus_editor();
     }
 

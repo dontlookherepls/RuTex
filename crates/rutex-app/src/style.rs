@@ -19,7 +19,7 @@ headerbar {
     padding: 2px 6px;
 }
 
-.git-pill {
+.panel-pill {
     min-height: 24px;
     padding: 1px 10px 1px 9px;
     border-radius: 9px;
@@ -30,18 +30,18 @@ headerbar {
     transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
 }
 
-.git-pill:hover {
+.panel-pill:hover {
     background-color: alpha(@window_fg_color, 0.11);
 }
 
-.git-pill:checked {
+.panel-pill:checked {
     background-color: alpha(@accent_bg_color, 0.20);
     border-color: alpha(@accent_bg_color, 0.85);
     color: @accent_color;
     box-shadow: 0 0 0 1px alpha(@accent_bg_color, 0.20);
 }
 
-.git-pill-label {
+.panel-pill-label {
     font-size: 0.80em;
     font-weight: 700;
     letter-spacing: 0.02em;
@@ -157,6 +157,11 @@ headerbar {
     color: @sidebar_fg_color;
 }
 
+.rutex-folder-view .rutex-sidebar {
+    background-color: transparent;
+    color: @popover_fg_color;
+}
+
 .rutex-sidebar-header {
     padding: 8px 8px 6px 12px;
     background-color: alpha(@window_fg_color, 0.025);
@@ -172,14 +177,14 @@ headerbar {
 .file-tree-path {
     font-weight: 600;
     font-size: 0.88em;
-    color: alpha(@sidebar_fg_color, 0.92);
+    color: alpha(@popover_fg_color, 0.92);
 }
 
 .file-tree-search {
     margin: 6px 8px 2px 8px;
     min-height: 28px;
     border-radius: 7px;
-    background-color: alpha(@sidebar_fg_color, 0.05);
+    background-color: alpha(@popover_fg_color, 0.05);
     border: 1px solid alpha(@borders, 0.45);
     font-size: 0.88em;
 }
@@ -198,7 +203,7 @@ headerbar {
 }
 
 .file-tree-row:hover {
-    background-color: alpha(@sidebar_fg_color, 0.08);
+    background-color: alpha(@popover_fg_color, 0.08);
 }
 
 .file-tree-folder .file-tree-label {
@@ -224,18 +229,7 @@ headerbar {
 }
 
 .file-tree-icon {
-    color: alpha(@sidebar_fg_color, 0.72);
-}
-
-.sidebar-resize-handle {
-    min-width: 5px;
-    background-color: alpha(@borders, 0.45);
-    transition: background-color 140ms ease;
-}
-
-.sidebar-resize-handle:hover,
-.sidebar-resize-handle.sidebar-resize-dragging {
-    background-color: alpha(@accent_bg_color, 0.55);
+    color: alpha(@popover_fg_color, 0.72);
 }
 
 .file-tree-footer {

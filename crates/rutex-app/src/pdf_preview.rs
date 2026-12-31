@@ -22,6 +22,19 @@ const MAX_RENDER_PIXELS: f64 = 4_000_000.0;
 const RENDER_BANDS_PER_PAGE: usize = 12;
 const MIN_RENDER_BAND_ROWS: usize = 96;
 const MAX_RENDER_BAND_ROWS: usize = 384;
+const FIT_WIDTH_SCROLLBAR_GUARD: f64 = 1.0;
+
+fn fit_width_zoom(viewport_width: f64, max_page_width: f64) -> Option<f64> {
+    if !viewport_width.is_finite()
+        || viewport_width <= 0.0
+        || !max_page_width.is_finite()
+        || max_page_width <= 0.0
+    {
+        return None;
+    }
+    let available = (viewport_width - CANVAS_PAD * 2.0 - FIT_WIDTH_SCROLLBAR_GUARD).max(1.0);
+    Some((available / max_page_width).clamp(MIN_ZOOM, MAX_ZOOM))
+}
 
 #[derive(Clone, Copy)]
 struct Rgb {
@@ -487,6 +500,7 @@ fn render_next_page(state: Rc<RefCell<RenderState>>, area: gtk::DrawingArea, epo
 pub struct PdfPreview {
     state: Rc<RefCell<RenderState>>,
     stack: gtk::Stack,
+    scroll: Option<gtk::ScrolledWindow>,
     drawing_area: gtk::DrawingArea,
     current_path: Option<PathBuf>,
     page_count: usize,
@@ -500,7 +514,7 @@ pub enum PdfPreviewMsg {
     Reload,
     ZoomIn,
     ZoomOut,
-    ZoomReset,
+    ZoomFitWidth,
     SetThemeMatch(bool),
     OpenExternal,
     ShowInFolder,
@@ -576,9 +590,9 @@ impl SimpleComponent for PdfPreview {
                 gtk::Button {
                     #[watch]
                     set_label: &format!("{}%", (model.zoom * 100.0).round() as i32),
-                    set_tooltip_text: Some("Reset Zoom"),
+                    set_tooltip_text: Some("Fit PDF to Width"),
                     add_css_class: "flat",
-                    connect_clicked => PdfPreviewMsg::ZoomReset,
+                    connect_clicked => PdfPreviewMsg::ZoomFitWidth,
                 },
 
                 gtk::Button {
@@ -751,6 +765,7 @@ impl SimpleComponent for PdfPreview {
         let model = PdfPreview {
             state,
             stack: stack.clone(),
+            scroll: None,
             drawing_area: drawing_area.clone(),
             current_path: None,
             page_count: 0,
@@ -759,6 +774,10 @@ impl SimpleComponent for PdfPreview {
         };
 
         let widgets = view_output!();
+        let mut model = model;
+        model.scroll = stack
+            .child_by_name("pdf")
+            .and_then(|child| child.downcast::<gtk::ScrolledWindow>().ok());
         stack.set_visible_child_name("empty");
 
         ComponentParts { model, widgets }
@@ -782,8 +801,10 @@ impl SimpleComponent for PdfPreview {
             PdfPreviewMsg::ZoomOut => {
                 self.set_zoom((self.zoom - ZOOM_STEP).max(MIN_ZOOM));
             }
-            PdfPreviewMsg::ZoomReset => {
-                self.set_zoom(DEFAULT_ZOOM);
+            PdfPreviewMsg::ZoomFitWidth => {
+                if let Some(zoom) = self.fit_to_width_zoom() {
+                    self.set_zoom(zoom);
+                }
             }
             PdfPreviewMsg::SetThemeMatch(active) => {
                 self.state.borrow_mut().match_theme = active;
@@ -883,6 +904,25 @@ impl PdfPreview {
         }
     }
 
+    fn fit_to_width_zoom(&self) -> Option<f64> {
+        let viewport_width = self.scroll.as_ref().and_then(|scrolled| {
+            let page_size = scrolled.hadjustment().page_size();
+            if page_size > 0.0 {
+                Some(page_size)
+            } else {
+                let width = f64::from(scrolled.width());
+                (width > 0.0).then_some(width)
+            }
+        })?;
+        let state = self.state.borrow();
+        let max_page_width = state
+            .page_sizes
+            .iter()
+            .map(|(width, _)| *width)
+            .fold(0.0_f64, f64::max);
+        fit_width_zoom(viewport_width, max_page_width)
+    }
+
     fn set_zoom(&mut self, zoom: f64) {
         self.zoom = zoom;
         let mut state = self.state.borrow_mut();
@@ -912,5 +952,30 @@ impl PdfPreview {
             drop(state);
             render_area.queue_draw();
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fit_width_zoom_accounts_for_canvas_padding() {
+        let zoom = fit_width_zoom(916.0, 612.0).expect("valid dimensions");
+        let expected = (916.0 - CANVAS_PAD * 2.0 - FIT_WIDTH_SCROLLBAR_GUARD) / 612.0;
+        assert!((zoom - expected).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn fit_width_zoom_clamps_to_zoom_limits() {
+        assert_eq!(fit_width_zoom(100.0, 1000.0), Some(MIN_ZOOM));
+        assert_eq!(fit_width_zoom(100_000.0, 100.0), Some(MAX_ZOOM));
+    }
+
+    #[test]
+    fn fit_width_zoom_rejects_invalid_dimensions() {
+        assert_eq!(fit_width_zoom(0.0, 612.0), None);
+        assert_eq!(fit_width_zoom(916.0, 0.0), None);
+        assert_eq!(fit_width_zoom(f64::NAN, 612.0), None);
     }
 }
