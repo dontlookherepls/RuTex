@@ -294,35 +294,39 @@ impl GitCredentials {
                     let auth_file = dir.join("auth");
                     let hooks_dir = dir.join("hooks");
                     let setup = (|| -> std::io::Result<()> {
-                        let mut options = fs::OpenOptions::new();
-                        options.write(true).create_new(true);
-                        #[cfg(unix)]
                         {
-                            use std::os::unix::fs::OpenOptionsExt;
-                            options.mode(0o700);
+                            let mut options = fs::OpenOptions::new();
+                            options.write(true).create_new(true);
+                            #[cfg(unix)]
+                            {
+                                use std::os::unix::fs::OpenOptionsExt;
+                                options.mode(0o700);
+                            }
+                            let mut file = options.open(&askpass)?;
+                            file.write_all(ASKPASS_SCRIPT.as_bytes())?;
+                            file.flush()?;
+                            #[cfg(unix)]
+                            {
+                                use std::os::unix::fs::PermissionsExt;
+                                fs::set_permissions(&askpass, fs::Permissions::from_mode(0o700))?;
+                            }
                         }
-                        let mut file = options.open(&askpass)?;
-                        file.write_all(ASKPASS_SCRIPT.as_bytes())?;
-                        file.flush()?;
-                        #[cfg(unix)]
                         {
-                            use std::os::unix::fs::PermissionsExt;
-                            fs::set_permissions(&askpass, fs::Permissions::from_mode(0o700))?;
-                        }
-                        let mut options = fs::OpenOptions::new();
-                        options.write(true).create_new(true);
-                        #[cfg(unix)]
-                        {
-                            use std::os::unix::fs::OpenOptionsExt;
-                            options.mode(0o600);
-                        }
-                        let mut file = options.open(&auth_file)?;
-                        file.write_all(format!("{username}\n{}\n", auth.token).as_bytes())?;
-                        file.flush()?;
-                        #[cfg(unix)]
-                        {
-                            use std::os::unix::fs::PermissionsExt;
-                            fs::set_permissions(&auth_file, fs::Permissions::from_mode(0o600))?;
+                            let mut options = fs::OpenOptions::new();
+                            options.write(true).create_new(true);
+                            #[cfg(unix)]
+                            {
+                                use std::os::unix::fs::OpenOptionsExt;
+                                options.mode(0o600);
+                            }
+                            let mut file = options.open(&auth_file)?;
+                            file.write_all(format!("{username}\n{}\n", auth.token).as_bytes())?;
+                            file.flush()?;
+                            #[cfg(unix)]
+                            {
+                                use std::os::unix::fs::PermissionsExt;
+                                fs::set_permissions(&auth_file, fs::Permissions::from_mode(0o600))?;
+                            }
                         }
                         fs::create_dir(&hooks_dir)?;
                         #[cfg(unix)]
@@ -1238,6 +1242,26 @@ mod tests {
     }
 
     #[cfg(unix)]
+    fn run_askpass(askpass: &Path, arg: &str, auth_file: &Path) -> Output {
+        for attempt in 0..100 {
+            match Command::new(askpass)
+                .arg(arg)
+                .env("RUTEX_GIT_AUTH_FILE", auth_file)
+                .output()
+            {
+                Ok(output) => return output,
+                Err(err)
+                    if err.kind() == std::io::ErrorKind::ExecutableFileBusy && attempt < 99 =>
+                {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(err) => panic!("failed to execute askpass script: {err}"),
+            }
+        }
+        unreachable!()
+    }
+
+    #[cfg(unix)]
     #[test]
     fn credentials_use_private_files_and_no_token_environment() {
         use std::os::unix::fs::PermissionsExt;
@@ -1264,21 +1288,21 @@ mod tests {
             "user\nsecret-token\n"
         );
 
-        let username_output = Command::new(&credentials.askpass)
-            .arg("Username for 'https://example.com':")
-            .env("RUTEX_GIT_AUTH_FILE", &credentials.auth_file)
-            .output()
-            .unwrap();
+        let username_output = run_askpass(
+            &credentials.askpass,
+            "Username for 'https://example.com':",
+            &credentials.auth_file,
+        );
         assert!(username_output.status.success());
         assert_eq!(
             String::from_utf8_lossy(&username_output.stdout).trim(),
             "user"
         );
-        let password_output = Command::new(&credentials.askpass)
-            .arg("Password for 'https://user@example.com':")
-            .env("RUTEX_GIT_AUTH_FILE", &credentials.auth_file)
-            .output()
-            .unwrap();
+        let password_output = run_askpass(
+            &credentials.askpass,
+            "Password for 'https://user@example.com':",
+            &credentials.auth_file,
+        );
         assert!(password_output.status.success());
         assert_eq!(
             String::from_utf8_lossy(&password_output.stdout).trim(),
