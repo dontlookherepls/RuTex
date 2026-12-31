@@ -1,10 +1,12 @@
 use std::cell::RefCell;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
 use relm4::gtk::glib;
+
+use crate::persist;
 
 const SETTINGS_DIR: &str = "rutex";
 const SETTINGS_FILE: &str = "settings.conf";
@@ -186,7 +188,11 @@ pub struct SettingsStore {
 
 impl SettingsStore {
     pub fn load(default_dark_editor: bool) -> Self {
-        let settings = config_path()
+        let path = config_path();
+        if let Some(parent) = path.as_ref().and_then(|path| path.parent()) {
+            persist::cleanup_stale_temps(parent, persist::STALE_TEMP_AGE);
+        }
+        let settings = path
             .and_then(|path| fs::read_to_string(path).ok())
             .map(|text| AppSettings::parse(&text, default_dark_editor))
             .unwrap_or_else(|| AppSettings::default_with_dark(default_dark_editor));
@@ -237,32 +243,44 @@ fn write_settings(settings: &AppSettings) {
     let Some(path) = config_path() else {
         return;
     };
+    write_settings_to(&path, settings);
+}
+
+fn write_settings_to(path: &Path, settings: &AppSettings) {
     let Some(parent) = path.parent() else {
         return;
     };
     if fs::create_dir_all(parent).is_err() {
         return;
     }
-    let temp_name = format!(
-        ".{}.{}.tmp",
-        path.file_name()
-            .map(|name| name.to_string_lossy())
-            .unwrap_or_default(),
-        std::process::id()
-    );
-    let temp_path = parent.join(temp_name);
-    if fs::write(&temp_path, settings.serialize()).is_err() {
-        let _ = fs::remove_file(&temp_path);
-        return;
-    }
-    if fs::rename(&temp_path, &path).is_err() {
-        let _ = fs::remove_file(&temp_path);
-    }
+    let _ = persist::write_text_atomic(path, &settings.serialize(), Some(0o600));
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn writes_settings_privately_and_atomically() {
+        let dir = std::env::temp_dir().join(format!("rutex-settings-write-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("settings.conf");
+        let settings = AppSettings::default_with_dark(true);
+        write_settings_to(&path, &settings);
+        assert_eq!(
+            AppSettings::parse(&fs::read_to_string(&path).unwrap(), false),
+            settings
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn parse_roundtrips_serialized_settings() {

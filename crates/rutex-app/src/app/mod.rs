@@ -100,12 +100,17 @@ pub(crate) enum ActivePane {
     Pdf,
 }
 
+struct PendingPush {
+    message: String,
+    paths: Option<Vec<PathBuf>>,
+}
+
 struct PendingExplicitSave {
     revision: u64,
     remember_recent: bool,
     pending_action: Option<PendingAction>,
     compile_after_save: bool,
-    push_after_save: Option<String>,
+    push_after_save: Option<PendingPush>,
 }
 
 enum PendingSaveKind {
@@ -291,7 +296,10 @@ pub(crate) enum AppMsg {
     GitDisconnectConfirmed,
     GitPullRequested,
     GitPushRequested,
-    GitPushConfirmed(String),
+    GitPushConfirmed {
+        message: String,
+        paths: Option<Vec<PathBuf>>,
+    },
     GitRefreshRequested,
     GitCancelRequested,
     GitFileClicked(PathBuf),

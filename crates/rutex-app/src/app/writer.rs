@@ -148,7 +148,7 @@ fn execute_request(id: u64, request: WriteRequest) -> WriteOutcome {
         WriteRequest::Explicit { path, text } => {
             let result = file_ops::write_text_atomically(&path, &text, None);
             if result.is_ok() {
-                recovery::clear();
+                recovery::clear_document(Some(&path));
             }
             let result = result
                 .map(|()| fs::metadata(&path).and_then(|meta| meta.modified()).ok())
@@ -163,7 +163,7 @@ fn execute_request(id: u64, request: WriteRequest) -> WriteOutcome {
             let _ = recovery::write_snapshot_text(&text, Some(&path));
             let result = file_ops::write_text_atomically(&path, &text, None);
             if result.is_ok() {
-                recovery::clear();
+                recovery::clear_document(Some(&path));
             }
             let result = result
                 .map(|()| fs::metadata(&path).and_then(|meta| meta.modified()).ok())

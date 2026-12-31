@@ -3,7 +3,10 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rutex_git::{ChangeKind, connect, disconnect, fetch, pull, push, push_with_message, status};
+use rutex_git::{
+    ChangeKind, connect, disconnect, fetch, pull, push, push_with_message, push_with_selection,
+    status,
+};
 
 fn temp_dir(name: &str) -> PathBuf {
     let nanos = SystemTime::now()
@@ -266,6 +269,39 @@ fn push_accepts_custom_commit_message() {
     assert_eq!(
         git_output(&project, &["log", "-1", "--pretty=%s"]),
         "Editor changes"
+    );
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn push_with_selection_commits_only_selected_paths() {
+    let base = temp_dir("selection");
+    let remote = base.join("remote.git");
+    let project = base.join("project");
+    fs::create_dir_all(&remote).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    git(&remote, &["init", "--bare"]);
+    git(&project, &["init"]);
+    set_identity(&project);
+    fs::write(project.join("one.tex"), "initial one\n").unwrap();
+    fs::write(project.join("two.tex"), "initial two\n").unwrap();
+    let remote_url = remote.to_string_lossy().into_owned();
+    connect(&project, &remote_url, "main", None).unwrap();
+    fs::write(project.join("one.tex"), "changed one\n").unwrap();
+    fs::write(project.join("two.tex"), "changed two\n").unwrap();
+    let selected = vec![std::path::PathBuf::from("one.tex")];
+    push_with_selection(&project, None, "Only one", Some(&selected)).unwrap();
+    let committed = git_output(
+        &project,
+        &["show", "--name-only", "--pretty=format:", "HEAD"],
+    );
+    assert!(committed.contains("one.tex"));
+    assert!(!committed.contains("two.tex"));
+    let remaining = status(&project).unwrap();
+    assert_eq!(remaining.changes.len(), 1);
+    assert_eq!(
+        remaining.changes[0].path,
+        std::path::PathBuf::from("two.tex")
     );
     let _ = fs::remove_dir_all(&base);
 }

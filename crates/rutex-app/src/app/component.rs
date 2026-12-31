@@ -984,7 +984,7 @@ impl Component for App {
                     self.buffer.set_modified(false);
                     self.is_dirty = false;
                     self.close_dirty.set(false);
-                    recovery::clear();
+                    recovery::clear_document(self.current_file.as_deref());
                     self.run_pending_action(action, &sender, root);
                 }
                 "save" => {
@@ -1072,7 +1072,7 @@ impl Component for App {
                 if recover {
                     self.recover_document(content_path, original_path, &sender);
                 } else {
-                    recovery::clear();
+                    recovery::clear_document(original_path.as_deref());
                     self.restore_session_file(&sender);
                 }
             }
@@ -1378,24 +1378,38 @@ impl Component for App {
                     &sender,
                     &tr("Disconnecting…"),
                     None,
+                    None,
                 );
             }
             AppMsg::GitPullRequested => {
-                self.start_git_op(GitTaskKind::Pull, &sender, &tr("Pulling changes…"), None);
+                self.start_git_op(
+                    GitTaskKind::Pull,
+                    &sender,
+                    &tr("Pulling changes…"),
+                    None,
+                    None,
+                );
             }
             AppMsg::GitPushRequested => {
                 if self.git_status.changes.is_empty() {
-                    self.start_git_op(GitTaskKind::Push, &sender, &tr("Pushing changes…"), None);
+                    self.start_git_op(
+                        GitTaskKind::Push,
+                        &sender,
+                        &tr("Pushing changes…"),
+                        None,
+                        None,
+                    );
                 } else {
                     self.confirm_push(&sender, root);
                 }
             }
-            AppMsg::GitPushConfirmed(message) => {
+            AppMsg::GitPushConfirmed { message, paths } => {
                 self.start_git_op(
                     GitTaskKind::Push,
                     &sender,
                     &tr("Pushing changes…"),
                     Some(message),
+                    paths,
                 );
             }
             AppMsg::GitRefreshRequested => {
@@ -1526,7 +1540,7 @@ impl Component for App {
             } => match result {
                 Ok(contents) => self.apply_recovered_document(contents, original_path),
                 Err(err) => {
-                    recovery::clear();
+                    recovery::clear_document(original_path.as_deref());
                     self.status_text = format!("{}: {err}", tr("Failed to recover document"));
                 }
             },
@@ -1629,7 +1643,7 @@ impl Component for App {
                             let reported = if err.is_timeout() {
                                 tr("Git operation timed out")
                             } else {
-                                err.to_string()
+                                super::git::describe_git_error(&err)
                             };
                             self.source_control.set_error(&reported);
                             self.status_text = if err.is_timeout() {

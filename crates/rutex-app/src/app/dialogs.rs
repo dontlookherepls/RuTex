@@ -72,35 +72,36 @@ impl App {
         sender: &ComponentSender<Self>,
         root: &adw::ApplicationWindow,
     ) {
-        let changed = self.git_status.changes.len();
-        let files = self
-            .git_status
-            .changes
-            .iter()
-            .take(5)
-            .map(|change| change.path.to_string_lossy().into_owned())
-            .collect::<Vec<_>>()
-            .join("\n");
-        let body = if changed > 5 {
-            format!(
-                "{}\n{files}\n…",
-                tr("The following changes will be committed and pushed:")
-            )
-        } else {
-            format!(
-                "{}\n{files}",
-                tr("The following changes will be committed and pushed:")
-            )
-        };
+        let changes = self.git_status.changes.clone();
+        let ahead = self.git_status.ahead;
         let message_entry = gtk::Entry::builder()
             .text("Update from RuTex")
             .hexpand(true)
             .build();
+        let files = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        let mut selections = Vec::new();
+        let mut checkbuttons = Vec::new();
+        for change in &changes {
+            let label = change.path.to_string_lossy();
+            let check = gtk::CheckButton::with_label(&label);
+            check.set_active(true);
+            files.append(&check);
+            selections.push((change.path.clone(), check.clone()));
+            checkbuttons.push(check);
+        }
+        let scrolled = gtk::ScrolledWindow::new();
+        scrolled.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        scrolled.set_min_content_height((changes.len() as i32 * 26).clamp(52, 180));
+        scrolled.set_max_content_height(220);
+        scrolled.set_propagate_natural_height(true);
+        scrolled.set_child(Some(&files));
+
         let form = gtk::Box::new(gtk::Orientation::Vertical, 8);
         form.append(&entry_field(&tr("Commit message"), &message_entry));
+        form.append(&scrolled);
         let dialog = adw::AlertDialog::builder()
             .heading(tr("Commit and Push?"))
-            .body(body)
+            .body(tr("Select the files to include in the commit and push:"))
             .extra_child(&form)
             .close_response("cancel")
             .default_response("push")
@@ -108,10 +109,34 @@ impl App {
         dialog.add_response("cancel", &tr("Cancel"));
         dialog.add_response("push", &tr("Commit and Push"));
         dialog.set_response_appearance("push", adw::ResponseAppearance::Suggested);
+
+        for check in checkbuttons {
+            let dialog_for_toggle = dialog.clone();
+            let selections_for_toggle: Vec<_> =
+                selections.iter().map(|(_, check)| check.clone()).collect();
+            check.connect_toggled(move |_| {
+                let has_selection = selections_for_toggle.iter().any(|check| check.is_active());
+                dialog_for_toggle.set_response_enabled("push", has_selection || ahead > 0);
+            });
+        }
+
         let response_sender = sender.clone();
         dialog.connect_response(None, move |_dialog, response| {
             if response == "push" {
-                response_sender.input(AppMsg::GitPushConfirmed(message_entry.text().to_string()));
+                let selected: Vec<_> = selections
+                    .iter()
+                    .filter(|(_, check)| check.is_active())
+                    .map(|(path, _)| path.clone())
+                    .collect();
+                let paths = if selected.len() == selections.len() {
+                    None
+                } else {
+                    Some(selected)
+                };
+                response_sender.input(AppMsg::GitPushConfirmed {
+                    message: message_entry.text().to_string(),
+                    paths,
+                });
             }
         });
         dialog.present(Some(root));

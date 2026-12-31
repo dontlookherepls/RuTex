@@ -8,7 +8,30 @@ use crate::i18n::tr;
 use crate::source_control::GitConnectRequest;
 use relm4::ComponentSender;
 use relm4::adw::prelude::*;
-use rutex_git::{GitCancel, GitOptions};
+use rutex_git::{GitCancel, GitError, GitOptions};
+
+pub(super) fn describe_git_error(err: &GitError) -> String {
+    let text = err.to_string();
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("please tell me who you are")
+        || lower.contains("author identity unknown")
+        || lower.contains("committer identity unknown")
+    {
+        return tr("Git identity not configured. Set user.name and user.email with git config.");
+    }
+    if lower.contains("authentication failed")
+        || lower.contains("could not read username")
+        || lower.contains("invalid username or password")
+        || lower.contains("permission denied")
+        || lower.contains("access denied")
+    {
+        return tr("Git authentication failed. Check username, token and repository permissions.");
+    }
+    if lower.contains("conflict") {
+        return tr("Git found merge conflicts. Resolve them before pulling or pushing.");
+    }
+    text
+}
 
 impl App {
     pub(super) fn git_project_dir(&self) -> Option<PathBuf> {
@@ -220,6 +243,7 @@ impl App {
         sender: &ComponentSender<Self>,
         label: &str,
         commit_message: Option<String>,
+        selected_paths: Option<Vec<PathBuf>>,
     ) {
         if self.git_busy {
             return;
@@ -237,7 +261,11 @@ impl App {
             && let Some(path) = self.current_file.clone()
         {
             let message = commit_message.clone().unwrap_or_default();
-            if !self.request_explicit_save(path, false, None, false, Some(message), sender) {
+            let push = PendingPush {
+                message,
+                paths: selected_paths.clone(),
+            };
+            if !self.request_explicit_save(path, false, None, false, Some(push), sender) {
                 self.source_control
                     .set_error(&tr("Could not save the current file before pushing."));
             }
@@ -265,10 +293,11 @@ impl App {
             let result = rutex_git::with_options(options, || match kind {
                 GitTaskKind::Disconnect => rutex_git::disconnect(&dir),
                 GitTaskKind::Pull => rutex_git::pull(&dir, auth.as_ref()),
-                GitTaskKind::Push => rutex_git::push_with_message(
+                GitTaskKind::Push => rutex_git::push_with_selection(
                     &dir,
                     auth.as_ref(),
                     commit_message.as_deref().unwrap_or("Update from RuTex"),
+                    selected_paths.as_deref(),
                 ),
                 GitTaskKind::Connect => unreachable!(),
             });

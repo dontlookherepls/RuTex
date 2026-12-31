@@ -314,7 +314,7 @@ impl App {
         remember_recent: bool,
         pending_action: Option<PendingAction>,
         compile_after_save: bool,
-        push_after_save: Option<String>,
+        push_after_save: Option<PendingPush>,
         sender: &ComponentSender<Self>,
     ) -> bool {
         let revision = self.content_revision.get();
@@ -380,12 +380,13 @@ impl App {
                             if let Some(action) = context.pending_action {
                                 self.run_pending_action(action, sender, root);
                             }
-                            if let Some(message) = context.push_after_save {
+                            if let Some(push) = context.push_after_save {
                                 self.start_git_op(
                                     GitTaskKind::Push,
                                     sender,
                                     &tr("Pushing changes…"),
-                                    Some(message),
+                                    Some(push.message),
+                                    push.paths,
                                 );
                             }
                         } else if self.is_dirty {

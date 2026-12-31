@@ -1,99 +1,25 @@
+#[cfg(test)]
 use std::fs;
-use std::io::Write as _;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::Path;
 
-fn temporary_sibling(parent: &Path, file_name: &str) -> PathBuf {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .unwrap_or_default();
-    let id = COUNTER.fetch_add(1, Ordering::Relaxed);
-    parent.join(format!(
-        ".{file_name}.{}.{nonce}.{id}.tmp",
-        std::process::id()
-    ))
-}
+use crate::persist;
 
 #[cfg(test)]
 pub fn write_file_atomically(
     path: &Path,
     write: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    write_file_atomically_with_mode(path, None, write)
-}
-
-fn write_file_atomically_with_mode(
-    path: &Path,
-    mode: Option<u32>,
-    write: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
-) -> std::io::Result<()> {
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let file_name = path
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "untitled".to_string());
-    let mut temp_file = None;
-    for _ in 0..16 {
-        let temp_path = temporary_sibling(parent, &file_name);
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        if let Some(mode) = mode {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(mode);
-        }
-        match options.open(&temp_path) {
-            Ok(file) => {
-                temp_file = Some((temp_path, file));
-                break;
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(err) => return Err(err),
-        }
-    }
-    let Some((temp_path, mut file)) = temp_file else {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            "could not create temporary file",
-        ));
-    };
-
-    let result = (|| -> std::io::Result<()> {
-        write(&mut file)?;
-        file.flush()?;
-        drop(file);
-        if let Some(mode) = mode {
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                let _ = fs::set_permissions(&temp_path, fs::Permissions::from_mode(mode));
-            }
-            #[cfg(not(unix))]
-            let _ = mode;
-        } else if let Ok(metadata) = fs::metadata(path) {
-            let _ = fs::set_permissions(&temp_path, metadata.permissions());
-        }
-        fs::rename(&temp_path, path)
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temp_path);
-    }
-    result
+    persist::write_atomic(path, None, write)
 }
 
 pub fn write_text_atomically(path: &Path, text: &str, mode: Option<u32>) -> std::io::Result<()> {
-    write_file_atomically_with_mode(path, mode, |file| file.write_all(text.as_bytes()))
+    persist::write_text_atomic(path, text, mode)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write as _;
     use std::path::PathBuf;
 
     fn temp_dir(name: &str) -> PathBuf {

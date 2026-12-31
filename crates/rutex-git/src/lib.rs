@@ -1074,6 +1074,16 @@ pub fn push(dir: &Path, auth: Option<&GitAuth>) -> Result<GitStatus> {
 
 /// Like [`push`], using an explicit commit message for pending changes.
 pub fn push_with_message(dir: &Path, auth: Option<&GitAuth>, message: &str) -> Result<GitStatus> {
+    push_with_selection(dir, auth, message, None)
+}
+
+/// Like [`push_with_message`], optionally committing only the selected paths.
+pub fn push_with_selection(
+    dir: &Path,
+    auth: Option<&GitAuth>,
+    message: &str,
+    selected_paths: Option<&[PathBuf]>,
+) -> Result<GitStatus> {
     if !is_inside_work_tree(dir)? {
         return Err(GitError::other("Not a Git repository.".to_string()));
     }
@@ -1095,20 +1105,46 @@ pub fn push_with_message(dir: &Path, auth: Option<&GitAuth>, message: &str) -> R
         ));
     }
 
-    run_git_ok(&root, &["add", "-A"], None)?;
-    let staged = run_git(&root, &["diff", "--cached", "--quiet"], None)?;
-    match staged.status.code() {
-        Some(0) => {}
-        Some(1) => {
-            let message = message.trim();
-            let message = if message.is_empty() {
-                "Update from RuTex"
-            } else {
-                message
-            };
-            run_git_ok(&root, &["commit", "-m", message], None)?;
+    let message = message.trim();
+    let message = if message.is_empty() {
+        "Update from RuTex"
+    } else {
+        message
+    };
+    match selected_paths {
+        None => {
+            run_git_ok(&root, &["add", "-A"], None)?;
+            let staged = run_git(&root, &["diff", "--cached", "--quiet"], None)?;
+            match staged.status.code() {
+                Some(0) => {}
+                Some(1) => {
+                    run_git_ok(&root, &["commit", "-m", message], None)?;
+                }
+                _ => return Err(GitError::other(describe_failure(&staged))),
+            }
         }
-        _ => return Err(GitError::other(describe_failure(&staged))),
+        Some([]) => {}
+        Some(paths) => {
+            let path_strings: Vec<String> = paths
+                .iter()
+                .map(|path| path.to_string_lossy().into_owned())
+                .collect();
+            let mut add_args = vec!["add", "-A", "--"];
+            add_args.extend(path_strings.iter().map(String::as_str));
+            run_git_ok(&root, &add_args, None)?;
+            let mut diff_args = vec!["diff", "--cached", "--quiet", "--"];
+            diff_args.extend(path_strings.iter().map(String::as_str));
+            let staged = run_git(&root, &diff_args, None)?;
+            match staged.status.code() {
+                Some(0) => {}
+                Some(1) => {
+                    let mut commit_args = vec!["commit", "-m", message, "--"];
+                    commit_args.extend(path_strings.iter().map(String::as_str));
+                    run_git_ok(&root, &commit_args, None)?;
+                }
+                _ => return Err(GitError::other(describe_failure(&staged))),
+            }
+        }
     }
 
     let has_upstream = run_git(

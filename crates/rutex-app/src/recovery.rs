@@ -2,9 +2,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use crate::persist;
+
 const RECOVERY_DIR: &str = "recovery";
-const CONTENT_FILE: &str = "document.tex";
-const META_FILE: &str = "meta.txt";
+const LEGACY_CONTENT_FILE: &str = "document.tex";
+const LEGACY_META_FILE: &str = "meta.txt";
+const UNTITLED_KEY: &str = "untitled";
 
 #[derive(Clone, Debug)]
 pub struct PendingRecovery {
@@ -21,7 +24,7 @@ fn recovery_dir() -> Option<PathBuf> {
     Some(base.join("rutex").join(RECOVERY_DIR))
 }
 
-pub fn prepare() -> Option<(PathBuf, PathBuf)> {
+fn prepare_dir() -> Option<PathBuf> {
     let dir = recovery_dir()?;
     fs::create_dir_all(&dir).ok()?;
     #[cfg(unix)]
@@ -29,72 +32,72 @@ pub fn prepare() -> Option<(PathBuf, PathBuf)> {
         use std::os::unix::fs::PermissionsExt;
         let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
     }
-    Some((dir.join(CONTENT_FILE), dir.join(META_FILE)))
+    Some(dir)
 }
 
-pub fn restrict_file_permissions(path: &Path) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+fn normalized_original(path: Option<&Path>) -> Option<PathBuf> {
+    path.map(|path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf()))
+}
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in bytes {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
     }
-    #[cfg(not(unix))]
-    let _ = path;
+    hash
+}
+
+fn document_key(original_path: Option<&Path>) -> String {
+    match normalized_original(original_path) {
+        Some(path) => {
+            let hash = fnv1a(path.to_string_lossy().as_bytes());
+            format!("doc-{hash:016x}")
+        }
+        None => UNTITLED_KEY.to_string(),
+    }
+}
+
+fn snapshot_paths_for_dir(dir: &Path, original_path: Option<&Path>) -> (PathBuf, PathBuf) {
+    let key = document_key(original_path);
+    (
+        dir.join(format!("{key}.tex")),
+        dir.join(format!("{key}.meta")),
+    )
+}
+
+fn write_snapshot_in_dir(dir: &Path, text: &str, original_path: Option<&Path>) -> bool {
+    let (content_path, meta_path) = snapshot_paths_for_dir(dir, original_path);
+    let stored_path = normalized_original(original_path)
+        .map(|path| path.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    if persist::write_text_atomic(&content_path, text, Some(0o600)).is_err() {
+        return false;
+    }
+    if persist::write_text_atomic(&meta_path, &stored_path, Some(0o600)).is_err() {
+        let _ = fs::remove_file(&content_path);
+        return false;
+    }
+    true
 }
 
 pub fn write_snapshot_text(text: &str, original_path: Option<&Path>) -> bool {
-    let Some((content_path, _)) = prepare() else {
+    let Some(dir) = prepare_dir() else {
         return false;
     };
-    if crate::file_ops::write_text_atomically(&content_path, text, Some(0o600)).is_err() {
-        return false;
-    }
-    restrict_file_permissions(&content_path);
-    write_meta(original_path).is_ok()
+    write_snapshot_in_dir(&dir, text, original_path)
 }
 
-pub fn write_meta(original_path: Option<&Path>) -> std::io::Result<()> {
-    let Some((_, meta_path)) = prepare() else {
-        return Err(std::io::Error::other("recovery directory unavailable"));
-    };
-    let text = original_path
-        .map(|path| path.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let temp = meta_path.with_file_name(format!("meta.{}.tmp", std::process::id()));
-    let mut options = fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    {
-        use std::io::Write as _;
-        let mut file = options.open(&temp)?;
-        file.write_all(text.as_bytes())?;
-        file.flush()?;
-    }
-    restrict_file_permissions(&temp);
-    if let Err(err) = fs::rename(&temp, &meta_path) {
-        let _ = fs::remove_file(&temp);
-        return Err(err);
-    }
-    restrict_file_permissions(&meta_path);
-    Ok(())
-}
-
-pub fn pending() -> Option<PendingRecovery> {
-    let dir = recovery_dir()?;
-    let content_path = dir.join(CONTENT_FILE);
-    let meta_path = dir.join(META_FILE);
+fn read_pending_snapshot(content_path: &Path, meta_path: &Path) -> Option<PendingRecovery> {
     if !content_path.is_file() || !meta_path.is_file() {
         return None;
     }
-    if fs::metadata(&content_path).ok()?.len() == 0 {
-        clear();
+    if fs::metadata(content_path).ok()?.len() == 0 {
+        let _ = fs::remove_file(content_path);
+        let _ = fs::remove_file(meta_path);
         return None;
     }
-    let meta = fs::read_to_string(&meta_path).ok().unwrap_or_default();
+    let meta = fs::read_to_string(meta_path).ok().unwrap_or_default();
     let trimmed = meta.trim();
     let original_path = if trimmed.is_empty() {
         None
@@ -103,28 +106,129 @@ pub fn pending() -> Option<PendingRecovery> {
     };
     if let Some(original) = &original_path
         && let (Ok(recovery_meta), Ok(original_meta)) =
-            (fs::metadata(&content_path), fs::metadata(original))
+            (fs::metadata(content_path), fs::metadata(original))
         && let (Ok(recovery_time), Ok(original_time)) =
             (recovery_meta.modified(), original_meta.modified())
         && original_is_newer(original_time, recovery_time)
     {
-        clear();
+        let _ = fs::remove_file(content_path);
+        let _ = fs::remove_file(meta_path);
         return None;
     }
     Some(PendingRecovery {
-        content_path,
+        content_path: content_path.to_path_buf(),
         original_path,
     })
+}
+
+fn migrate_legacy_snapshot(dir: &Path) {
+    let content = dir.join(LEGACY_CONTENT_FILE);
+    let meta = dir.join(LEGACY_META_FILE);
+    if !content.is_file() && !meta.is_file() {
+        return;
+    }
+    if content.is_file() && meta.is_file() {
+        let text = fs::read_to_string(&content).ok();
+        let meta_text = fs::read_to_string(&meta).ok();
+        if let (Some(text), Some(meta_text)) = (text, meta_text)
+            && !text.is_empty()
+        {
+            let trimmed = meta_text.trim();
+            let original_path = if trimmed.is_empty() {
+                None
+            } else {
+                Some(PathBuf::from(trimmed))
+            };
+            if write_snapshot_in_dir(dir, &text, original_path.as_deref()) {
+                let _ = fs::remove_file(content);
+                let _ = fs::remove_file(meta);
+                return;
+            }
+        }
+    }
+    // Incomplete or empty legacy snapshot: leave a valid migrated file alone
+    // and clean up the legacy pair only if content and metadata are unusable.
+    if !content.is_file()
+        || fs::metadata(&content).is_ok_and(|meta| meta.len() == 0)
+        || !meta.is_file()
+    {
+        let _ = fs::remove_file(content);
+        let _ = fs::remove_file(meta);
+    }
+}
+
+fn pending_in_dir(dir: &Path) -> Vec<PendingRecovery> {
+    if !dir.is_dir() {
+        return Vec::new();
+    }
+    persist::cleanup_stale_temps(dir, persist::STALE_TEMP_AGE);
+    migrate_legacy_snapshot(dir);
+
+    let mut pending = Vec::new();
+    if let Ok(read_dir) = fs::read_dir(dir) {
+        for entry in read_dir.flatten() {
+            let content_path = entry.path();
+            if content_path.extension().and_then(|ext| ext.to_str()) != Some("tex") {
+                continue;
+            }
+            let meta_path = content_path.with_extension("meta");
+            if let Some(snapshot) = read_pending_snapshot(&content_path, &meta_path) {
+                pending.push(snapshot);
+            }
+        }
+    }
+    let legacy_content = dir.join(LEGACY_CONTENT_FILE);
+    let legacy_meta = dir.join(LEGACY_META_FILE);
+    if let Some(snapshot) = read_pending_snapshot(&legacy_content, &legacy_meta) {
+        pending.push(snapshot);
+    }
+    pending.sort_by(|left, right| {
+        let left_time = fs::metadata(&left.content_path)
+            .and_then(|meta| meta.modified())
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+        let right_time = fs::metadata(&right.content_path)
+            .and_then(|meta| meta.modified())
+            .unwrap_or(SystemTime::UNIX_EPOCH);
+        right_time.cmp(&left_time)
+    });
+    pending
+}
+
+pub fn pending() -> Option<PendingRecovery> {
+    let dir = recovery_dir()?;
+    pending_in_dir(&dir).into_iter().next()
 }
 
 fn original_is_newer(original: SystemTime, recovery: SystemTime) -> bool {
     original > recovery
 }
 
-pub fn clear() {
-    if let Some(dir) = recovery_dir() {
-        let _ = fs::remove_file(dir.join(CONTENT_FILE));
-        let _ = fs::remove_file(dir.join(META_FILE));
+pub fn clear_document(original_path: Option<&Path>) {
+    let Some(dir) = recovery_dir() else {
+        return;
+    };
+    clear_document_in_dir(&dir, original_path);
+}
+
+fn clear_document_in_dir(dir: &Path, original_path: Option<&Path>) {
+    let (content_path, meta_path) = snapshot_paths_for_dir(dir, original_path);
+    let _ = fs::remove_file(content_path);
+    let _ = fs::remove_file(meta_path);
+
+    let legacy_content = dir.join(LEGACY_CONTENT_FILE);
+    let legacy_meta = dir.join(LEGACY_META_FILE);
+    if legacy_meta.is_file() {
+        let stored = fs::read_to_string(&legacy_meta).unwrap_or_default();
+        let stored_trimmed = stored.trim();
+        let stored_path = if stored_trimmed.is_empty() {
+            None
+        } else {
+            Some(PathBuf::from(stored_trimmed))
+        };
+        if normalized_original(stored_path.as_deref()) == normalized_original(original_path) {
+            let _ = fs::remove_file(legacy_content);
+            let _ = fs::remove_file(legacy_meta);
+        }
     }
 }
 
@@ -132,6 +236,14 @@ pub fn clear() {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("rutex-recovery-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
 
     #[test]
     fn original_newer_than_recovery_invalidates_stale_snapshot() {
@@ -143,16 +255,75 @@ mod tests {
         assert!(!original_is_newer(older, recovery));
     }
 
+    #[test]
+    fn document_keys_are_stable_and_distinct() {
+        assert_eq!(
+            document_key(Some(Path::new("/tmp/a.tex"))),
+            document_key(Some(Path::new("/tmp/a.tex")))
+        );
+        assert_ne!(
+            document_key(Some(Path::new("/tmp/a.tex"))),
+            document_key(Some(Path::new("/tmp/b.tex")))
+        );
+        assert_ne!(
+            document_key(None),
+            document_key(Some(Path::new("/tmp/a.tex")))
+        );
+    }
+
+    #[test]
+    fn snapshots_are_independent_per_document() {
+        let dir = temp_dir("per-doc");
+        let first = Path::new("/tmp/first-doc.tex");
+        let second = Path::new("/tmp/second-doc.tex");
+        assert!(write_snapshot_in_dir(&dir, "first content", Some(first)));
+        assert!(write_snapshot_in_dir(&dir, "second content", Some(second)));
+        assert!(write_snapshot_in_dir(&dir, "untitled content", None));
+
+        let pending = pending_in_dir(&dir);
+        assert_eq!(pending.len(), 3);
+        assert!(
+            pending
+                .iter()
+                .any(|item| item.original_path.as_deref() == Some(first))
+        );
+        assert!(
+            pending
+                .iter()
+                .any(|item| item.original_path.as_deref() == Some(second))
+        );
+        assert!(pending.iter().any(|item| item.original_path.is_none()));
+
+        clear_document_in_dir(&dir, Some(first));
+        let pending = pending_in_dir(&dir);
+        assert_eq!(pending.len(), 2);
+        assert!(
+            pending
+                .iter()
+                .all(|item| item.original_path.as_deref() != Some(first))
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[cfg(unix)]
     #[test]
-    fn restrict_file_permissions_sets_owner_only_mode() {
+    fn snapshot_files_are_private() {
         use std::os::unix::fs::PermissionsExt;
-        let path =
-            std::env::temp_dir().join(format!("rutex-recovery-perm-{}.txt", std::process::id()));
-        fs::write(&path, "secret").unwrap();
-        restrict_file_permissions(&path);
-        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
-        assert_eq!(mode, 0o600);
-        let _ = fs::remove_file(path);
+        let dir = temp_dir("private");
+        assert!(write_snapshot_in_dir(
+            &dir,
+            "secret",
+            Some(Path::new("/tmp/doc.tex"))
+        ));
+        let (content, meta) = snapshot_paths_for_dir(&dir, Some(Path::new("/tmp/doc.tex")));
+        assert_eq!(
+            fs::metadata(&content).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert_eq!(
+            fs::metadata(&meta).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 }

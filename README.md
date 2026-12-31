@@ -54,10 +54,10 @@ The flake also configures the cache automatically; pass `--accept-flake-config` 
 - LaTeX editor with syntax highlighting, smooth cursor, selection toolbar and clickable diagnostics.
 - PDF preview rendered off the UI thread, with synced scroll position and SyncTeX forward/inverse search.
 - Cancellable `latexmk` builds in isolated temporary directories.
-- Automatic saving, atomic writes and crash-recovery snapshots.
+- Automatic saving with durable atomic writes (fsync) and per-document crash-recovery snapshots.
 - Persistent settings, last session/file/folder, window size and recent files.
 - Opens `.tex` documents from the file manager or command line, including while the app is already running.
-- Git source control with safer credential handling and an explicit commit/push confirmation.
+- Git source control with cancellable operations, safer credential handling, selective file commit/push confirmation, and translated error guidance.
 - Italian translation via gettext (`po/it.po`) with an up-to-date catalog check in CI.
 
 ## Development

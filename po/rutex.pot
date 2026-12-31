@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: RuTex 0.1.9-alpha\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 21:03+0000\n"
+"POT-Creation-Date: 2026-12-31 21:18+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -37,8 +37,8 @@ msgstr ""
 msgid "Go to PDF (SyncTeX)"
 msgstr ""
 
-#: crates/rutex-app/src/menu.rs:44 crates/rutex-app/src/app/dialogs.rs:259
-#: crates/rutex-app/src/app/dialogs.rs:271
+#: crates/rutex-app/src/menu.rs:44 crates/rutex-app/src/app/dialogs.rs:284
+#: crates/rutex-app/src/app/dialogs.rs:296
 msgid "Settings"
 msgstr ""
 
@@ -160,7 +160,7 @@ msgid "Connect Repository…"
 msgstr ""
 
 #: crates/rutex-app/src/source_control.rs:185
-#: crates/rutex-app/src/app/dialogs.rs:198
+#: crates/rutex-app/src/app/dialogs.rs:223
 msgid "Disconnect"
 msgstr ""
 
@@ -417,7 +417,7 @@ msgid "Compiling with latexmk…"
 msgstr ""
 
 #: crates/rutex-app/src/app/compile.rs:92
-#: crates/rutex-app/src/app/component.rs:1448
+#: crates/rutex-app/src/app/component.rs:1462
 msgid "Compilation cancelled"
 msgstr ""
 
@@ -513,62 +513,62 @@ msgstr ""
 msgid "Disconnecting…"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1384
+#: crates/rutex-app/src/app/component.rs:1388
 msgid "Pulling changes…"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1388
-#: crates/rutex-app/src/app/component.rs:1397
+#: crates/rutex-app/src/app/component.rs:1398
+#: crates/rutex-app/src/app/component.rs:1410
 #: crates/rutex-app/src/app/files.rs:387
 msgid "Pushing changes…"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1452
+#: crates/rutex-app/src/app/component.rs:1466
 msgid "Compilation failed"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1471
+#: crates/rutex-app/src/app/component.rs:1485
 msgid "Compilation Succeeded"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1473
+#: crates/rutex-app/src/app/component.rs:1487
 msgid "Compilation Failed"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1530
+#: crates/rutex-app/src/app/component.rs:1544
 msgid "Failed to recover document"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1595
+#: crates/rutex-app/src/app/component.rs:1609
 msgid "Connected to Git repository"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1599
+#: crates/rutex-app/src/app/component.rs:1613
 msgid "Disconnected from Git remote"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1602
+#: crates/rutex-app/src/app/component.rs:1616
 msgid "Pulled changes from origin"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1605
+#: crates/rutex-app/src/app/component.rs:1619
 msgid "Pushed changes to origin"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1621
+#: crates/rutex-app/src/app/component.rs:1635
 msgid "Git operation cancelled"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1630
-#: crates/rutex-app/src/app/component.rs:1636
+#: crates/rutex-app/src/app/component.rs:1644
+#: crates/rutex-app/src/app/component.rs:1650
 msgid "Git operation timed out"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1638
+#: crates/rutex-app/src/app/component.rs:1652
 msgid "Git"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1638
+#: crates/rutex-app/src/app/component.rs:1652
 msgid "failed"
 msgstr ""
 
@@ -580,166 +580,165 @@ msgstr ""
 msgid "Opening File"
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:87
-#: crates/rutex-app/src/app/dialogs.rs:92
-msgid "The following changes will be committed and pushed:"
-msgstr ""
-
 #: crates/rutex-app/src/app/dialogs.rs:100
 msgid "Commit message"
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:102
+#: crates/rutex-app/src/app/dialogs.rs:103
 msgid "Commit and Push?"
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:108
-#: crates/rutex-app/src/app/dialogs.rs:162
-#: crates/rutex-app/src/app/dialogs.rs:197
-#: crates/rutex-app/src/app/dialogs.rs:383
-msgid "Cancel"
+#: crates/rutex-app/src/app/dialogs.rs:104
+msgid "Select the files to include in the commit and push:"
 msgstr ""
 
 #: crates/rutex-app/src/app/dialogs.rs:109
+#: crates/rutex-app/src/app/dialogs.rs:187
+#: crates/rutex-app/src/app/dialogs.rs:222
+#: crates/rutex-app/src/app/dialogs.rs:408
+msgid "Cancel"
+msgstr ""
+
+#: crates/rutex-app/src/app/dialogs.rs:110
 msgid "Commit and Push"
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:141
-#: crates/rutex-app/src/app/dialogs.rs:152
+#: crates/rutex-app/src/app/dialogs.rs:166
+#: crates/rutex-app/src/app/dialogs.rs:177
 msgid "Username (optional)"
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:144
+#: crates/rutex-app/src/app/dialogs.rs:169
 msgid "Personal access token / password (optional)"
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:150
+#: crates/rutex-app/src/app/dialogs.rs:175
 msgid "Repository URL"
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:151
+#: crates/rutex-app/src/app/dialogs.rs:176
 msgid "Branch"
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:153
+#: crates/rutex-app/src/app/dialogs.rs:178
 msgid "Access token (optional)"
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:156
+#: crates/rutex-app/src/app/dialogs.rs:181
 msgid "Connect Git Repository"
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:157
+#: crates/rutex-app/src/app/dialogs.rs:182
 msgid ""
 "Enter the URL of your repository. For private repositories over HTTPS, add "
 "your username and a personal access token or app password."
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:163
+#: crates/rutex-app/src/app/dialogs.rs:188
 msgid "Connect"
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:192
+#: crates/rutex-app/src/app/dialogs.rs:217
 msgid "Disconnect Repository?"
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:193
+#: crates/rutex-app/src/app/dialogs.rs:218
 msgid ""
 "This removes the origin remote from the project. Your local files and commit "
 "history are kept."
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:220
+#: crates/rutex-app/src/app/dialogs.rs:245
 msgid "Editor"
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:221
+#: crates/rutex-app/src/app/dialogs.rs:246
 msgid "Configure how LaTeX text is displayed in the editor."
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:226
+#: crates/rutex-app/src/app/dialogs.rs:251
 msgid "Enable dark editor"
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:227
+#: crates/rutex-app/src/app/dialogs.rs:252
 msgid "Use the dark editor color scheme."
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:234
+#: crates/rutex-app/src/app/dialogs.rs:259
 msgid "Word wrap"
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:235
+#: crates/rutex-app/src/app/dialogs.rs:260
 msgid "Wrap long lines to fit the editor pane."
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:241
+#: crates/rutex-app/src/app/dialogs.rs:266
 msgid "Appearance"
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:242
+#: crates/rutex-app/src/app/dialogs.rs:267
 msgid "Match the PDF preview to the system theme."
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:247
+#: crates/rutex-app/src/app/dialogs.rs:272
 msgid "Match GTK colors"
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:248
+#: crates/rutex-app/src/app/dialogs.rs:273
 msgid "Tint the PDF preview using the current GTK theme colors."
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:262
+#: crates/rutex-app/src/app/dialogs.rs:287
 msgid "Close"
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:313
+#: crates/rutex-app/src/app/dialogs.rs:338
 msgid "RuTex Contributors"
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:315
+#: crates/rutex-app/src/app/dialogs.rs:340
 msgid "A GNOME-native LaTeX editor written in Rust."
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:318
+#: crates/rutex-app/src/app/dialogs.rs:343
 msgid "© 2026 RuTex Contributors"
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:344
+#: crates/rutex-app/src/app/dialogs.rs:369
 msgid "Open LaTeX Document"
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:377
+#: crates/rutex-app/src/app/dialogs.rs:402
 msgid "Save Changes?"
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:378
+#: crates/rutex-app/src/app/dialogs.rs:403
 msgid "Unsaved changes in "
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:384
-#: crates/rutex-app/src/app/dialogs.rs:420
+#: crates/rutex-app/src/app/dialogs.rs:409
+#: crates/rutex-app/src/app/dialogs.rs:445
 msgid "Discard"
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:385
+#: crates/rutex-app/src/app/dialogs.rs:410
 msgid "Save"
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:410
+#: crates/rutex-app/src/app/dialogs.rs:435
 #: crates/rutex-app/src/app/helpers.rs:62
 msgid "Untitled.tex"
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:412
+#: crates/rutex-app/src/app/dialogs.rs:437
 msgid "Recover unsaved document?"
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:415
+#: crates/rutex-app/src/app/dialogs.rs:440
 msgid "An unsaved recovery snapshot was found for"
 msgstr ""
 
-#: crates/rutex-app/src/app/dialogs.rs:421
+#: crates/rutex-app/src/app/dialogs.rs:446
 msgid "Recover"
 msgstr ""
 
@@ -764,7 +763,7 @@ msgid "File changed on disk; recovery snapshot saved"
 msgstr ""
 
 #: crates/rutex-app/src/app/files.rs:288 crates/rutex-app/src/app/files.rs:324
-#: crates/rutex-app/src/app/files.rs:396
+#: crates/rutex-app/src/app/files.rs:397
 msgid "Failed to save file"
 msgstr ""
 
@@ -776,47 +775,61 @@ msgstr ""
 msgid "Saved"
 msgstr ""
 
-#: crates/rutex-app/src/app/files.rs:422
+#: crates/rutex-app/src/app/files.rs:423
 msgid "Auto-saved"
 msgstr ""
 
-#: crates/rutex-app/src/app/files.rs:428
+#: crates/rutex-app/src/app/files.rs:429
 msgid "Auto-save failed; recovery snapshot saved"
 msgstr ""
 
-#: crates/rutex-app/src/app/files.rs:445
+#: crates/rutex-app/src/app/files.rs:446
 msgid "Recovery snapshot saved"
 msgstr ""
 
-#: crates/rutex-app/src/app/files.rs:491
+#: crates/rutex-app/src/app/files.rs:492
 msgid "Recovered unsaved document"
 msgstr ""
 
-#: crates/rutex-app/src/app/files.rs:547
+#: crates/rutex-app/src/app/files.rs:548
 msgid "Diagnostic file not found"
 msgstr ""
 
-#: crates/rutex-app/src/app/git.rs:133
+#: crates/rutex-app/src/app/git.rs:20
+msgid ""
+"Git identity not configured. Set user.name and user.email with git config."
+msgstr ""
+
+#: crates/rutex-app/src/app/git.rs:28
+msgid ""
+"Git authentication failed. Check username, token and repository permissions."
+msgstr ""
+
+#: crates/rutex-app/src/app/git.rs:31
+msgid "Git found merge conflicts. Resolve them before pulling or pushing."
+msgstr ""
+
+#: crates/rutex-app/src/app/git.rs:156
 msgid "Cancelling Git operation…"
 msgstr ""
 
-#: crates/rutex-app/src/app/git.rs:151
+#: crates/rutex-app/src/app/git.rs:174
 msgid "Current file has unsaved changes and was not reloaded after"
 msgstr ""
 
-#: crates/rutex-app/src/app/git.rs:173 crates/rutex-app/src/app/git.rs:232
+#: crates/rutex-app/src/app/git.rs:196 crates/rutex-app/src/app/git.rs:256
 msgid "Open a project folder first."
 msgstr ""
 
-#: crates/rutex-app/src/app/git.rs:179
+#: crates/rutex-app/src/app/git.rs:202
 msgid "Repository URL is required."
 msgstr ""
 
-#: crates/rutex-app/src/app/git.rs:199
+#: crates/rutex-app/src/app/git.rs:222
 msgid "Connecting to repository…"
 msgstr ""
 
-#: crates/rutex-app/src/app/git.rs:242
+#: crates/rutex-app/src/app/git.rs:270
 msgid "Could not save the current file before pushing."
 msgstr ""
 

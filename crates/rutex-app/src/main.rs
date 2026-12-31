@@ -7,6 +7,7 @@ mod i18n;
 mod menu;
 mod open_queue;
 mod pdf_preview;
+mod persist;
 mod recovery;
 mod selection_toolbar;
 mod settings;
