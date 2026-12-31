@@ -192,8 +192,7 @@ impl App {
         }
         let recent_files = existing;
         let heading = gtk::Label::new(Some(&tr("Recent Files")));
-        heading.add_css_class("dim-label");
-        heading.add_css_class("caption");
+        heading.add_css_class("rutex-menu-heading");
         heading.set_halign(gtk::Align::Start);
         heading.set_margin_start(10);
         heading.set_margin_top(4);

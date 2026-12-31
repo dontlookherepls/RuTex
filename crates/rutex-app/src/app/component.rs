@@ -129,6 +129,7 @@ impl Component for App {
                         set_valign: gtk::Align::Fill,
                         set_margin_top: SIDEBAR_EDGE_MARGIN,
                         set_margin_bottom: SIDEBAR_EDGE_MARGIN,
+                        set_margin_start: SIDEBAR_EDGE_MARGIN,
                     },
 
                     add_overlay = &model.source_control_revealer.clone() {

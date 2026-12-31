@@ -46,6 +46,7 @@ pub fn build_primary_menu(sender: ComponentSender<App>) -> (gtk::Popover, gtk::B
     content.append(&menu_item_row(&tr("About RuTex"), None, "win.about"));
 
     let popover = gtk::Popover::new();
+    popover.add_css_class("rutex-menu-popover");
     popover.set_has_arrow(false);
     popover.set_position(gtk::PositionType::Bottom);
     popover.set_child(Some(&content));
@@ -92,6 +93,8 @@ fn menu_item_button(label: &str) -> gtk::Button {
     let text = gtk::Label::new(Some(label));
     text.set_xalign(0.0);
     text.set_hexpand(true);
+    text.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    text.set_max_width_chars(34);
     row.append(&text);
     button.set_child(Some(&row));
     button

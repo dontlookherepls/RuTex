@@ -49,18 +49,35 @@ headerbar {
     margin: 0 1px;
 }
 
+popover.rutex-menu-popover > contents {
+    background-color: @popover_bg_color;
+    color: @popover_fg_color;
+    border-radius: 14px;
+    border: 1px solid alpha(@borders, 0.95);
+}
+
 .rutex-menu-content {
     padding: 6px;
 }
 
 .rutex-menu-item {
-    min-height: 30px;
-    padding: 4px 10px;
-    border-radius: 6px;
+    min-height: 32px;
+    padding: 5px 10px;
+    border-radius: 8px;
+    color: @popover_fg_color;
+    transition: background-color 140ms ease;
+}
+
+.rutex-menu-item:hover {
+    background-color: alpha(@popover_fg_color, 0.08);
+}
+
+.rutex-menu-item:active {
+    background-color: alpha(@popover_fg_color, 0.14);
 }
 
 .rutex-menu-accel {
-    color: alpha(@window_fg_color, 0.65);
+    color: alpha(@popover_fg_color, 0.62);
     font-size: 0.9em;
 }
 
@@ -68,6 +85,13 @@ headerbar {
     margin: 4px 6px;
     min-height: 1px;
     background-color: alpha(@borders, 0.75);
+}
+
+.rutex-menu-heading {
+    font-size: 0.78em;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: alpha(@popover_fg_color, 0.62);
 }
 
 .log-droplet {
