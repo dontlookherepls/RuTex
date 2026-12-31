@@ -1,6 +1,6 @@
 msgid ""
 msgstr ""
-"Project-Id-Version: RuTex 0.1.9-alpha\n"
+"Project-Id-Version: RuTex 0.2.0-alpha\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2026-12-31 22:09+0000\n"
 "PO-Revision-Date: 2026-12-31 00:00+0000\n"

@@ -59,7 +59,7 @@
 
         rutex = pkgs.rustPlatform.buildRustPackage {
           pname = "rutex";
-          version = "0.1.9-alpha";
+          version = "0.2.0-alpha";
           src = self;
 
           cargoLock.lockFile = ./Cargo.lock;
