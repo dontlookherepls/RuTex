@@ -10,18 +10,34 @@ use std::fs;
 use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, Once};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 #[cfg(unix)]
+use std::os::unix::io::AsRawFd;
+
+#[cfg(unix)]
+#[repr(C)]
+struct PollFd {
+    fd: i32,
+    events: i16,
+    revents: i16,
+}
+
+#[cfg(unix)]
 unsafe extern "C" {
     fn kill(pid: i32, signal: i32) -> i32;
+    fn poll(fds: *mut PollFd, nfds: std::os::raw::c_ulong, timeout: i32) -> i32;
 }
 
 pub const DEFAULT_GIT_TIMEOUT: Duration = Duration::from_secs(120);
 pub const LOCAL_GIT_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_CAPTURE_BYTES: usize = 4 * 1024 * 1024;
+const TRUNCATION_MARKER: &[u8] = b"\n[output truncated]\n";
+const CREDENTIAL_STALE_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+const READER_GRACE: Duration = Duration::from_millis(400);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GitErrorKind {
@@ -266,6 +282,7 @@ struct GitCredentials {
 impl GitCredentials {
     fn create(auth: &GitAuth) -> Result<Self> {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
+        cleanup_stale_credentials_once();
         let username = effective_username(auth);
         if username.contains(['\n', '\r']) || auth.token.contains(['\n', '\r']) {
             return Err(GitError::other(
@@ -373,6 +390,37 @@ impl Drop for GitCredentials {
     }
 }
 
+fn cleanup_stale_credentials_once() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        cleanup_stale_credentials_in(&std::env::temp_dir(), CREDENTIAL_STALE_AGE);
+    });
+}
+
+fn cleanup_stale_credentials_in(dir: &Path, max_age: Duration) {
+    let Ok(read_dir) = fs::read_dir(dir) else {
+        return;
+    };
+    let now = SystemTime::now();
+    for entry in read_dir.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if !name.starts_with("rutex-git-auth-") || !path.is_dir() {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .ok()
+            .and_then(|meta| meta.modified().ok())
+            .is_none_or(|modified| now.duration_since(modified).is_ok_and(|age| age >= max_age));
+        if stale {
+            let _ = fs::remove_dir_all(path);
+        }
+    }
+}
+
 fn is_http_url(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("http://")
 }
@@ -381,16 +429,33 @@ fn ensure_http_auth_allowed(root: &Path, auth: Option<&GitAuth>) -> Result<()> {
     if !auth.is_some_and(|auth| !auth.token.is_empty()) {
         return Ok(());
     }
-    let out = run_git(root, &["remote", "get-url", "origin"], None)?;
-    if !out.status.success() {
+    let remotes = run_git(root, &["remote"], None)?;
+    if !remotes.status.success() {
         return Ok(());
     }
-    let url = String::from_utf8_lossy(&out.stdout);
-    let url = url.trim();
-    if !is_http_url(url) {
-        return Err(GitError::other(
-            "Token authentication is only supported for HTTP(S) repositories; use SSH keys or a credential helper for this remote.",
-        ));
+    let names: Vec<String> = String::from_utf8_lossy(&remotes.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .collect();
+    for remote in names {
+        for args in [
+            vec!["remote", "get-url", remote.as_str()],
+            vec!["remote", "get-url", "--push", remote.as_str()],
+        ] {
+            let out = run_git(root, &args, None)?;
+            if !out.status.success() {
+                continue;
+            }
+            let url = String::from_utf8_lossy(&out.stdout);
+            let url = url.trim();
+            if !url.is_empty() && !is_http_url(url) {
+                return Err(GitError::other(
+                    "Token authentication is only supported for HTTP(S) repositories; use SSH keys or a credential helper for this remote.",
+                ));
+            }
+        }
     }
     Ok(())
 }
@@ -424,13 +489,15 @@ fn git_command(dir: &Path, args: &[&str], credentials: Option<&GitCredentials>) 
         .env("GIT_SEQUENCE_EDITOR", "true")
         .env_remove("RUTEX_GIT_USERNAME")
         .env_remove("RUTEX_GIT_TOKEN")
+        .env_remove("RUTEX_GIT_AUTH_FILE")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
     if let Some(credentials) = credentials {
         cmd.env("GIT_ASKPASS", &credentials.askpass)
-            .env("SSH_ASKPASS", &credentials.askpass)
+            .env_remove("SSH_ASKPASS")
+            .env("SSH_ASKPASS_REQUIRE", "never")
             .env("GIT_ASKPASS_REQUIRE", "force")
             .env("RUTEX_GIT_AUTH_FILE", &credentials.auth_file);
     }
@@ -473,20 +540,23 @@ fn run_command(command: &mut Command, options: &GitOptions) -> Result<Output> {
     loop {
         if options.cancel.as_ref().is_some_and(GitCancel::is_cancelled) {
             terminate_child(&mut child);
-            let _ = join_reader(stdout);
-            let _ = join_reader(stderr);
+            let reader_deadline = Instant::now() + READER_GRACE;
+            let _ = finish_reader(stdout, reader_deadline);
+            let _ = finish_reader(stderr, reader_deadline);
             return Err(GitError::cancelled());
         }
         if Instant::now() >= deadline {
             terminate_child(&mut child);
-            let _ = join_reader(stdout);
-            let _ = join_reader(stderr);
+            let reader_deadline = Instant::now() + READER_GRACE;
+            let _ = finish_reader(stdout, reader_deadline);
+            let _ = finish_reader(stderr, reader_deadline);
             return Err(GitError::timeout());
         }
         match child.try_wait() {
             Ok(Some(status)) => {
-                let stdout = join_reader(stdout);
-                let stderr = join_reader(stderr);
+                let reader_deadline = deadline.min(Instant::now() + READER_GRACE);
+                let stdout = finish_reader(stdout, reader_deadline);
+                let stderr = finish_reader(stderr, reader_deadline);
                 return Ok(Output {
                     status,
                     stdout,
@@ -496,29 +566,155 @@ fn run_command(command: &mut Command, options: &GitOptions) -> Result<Output> {
             Ok(None) => thread::sleep(Duration::from_millis(20)),
             Err(err) => {
                 terminate_child(&mut child);
-                let _ = join_reader(stdout);
-                let _ = join_reader(stderr);
+                let reader_deadline = Instant::now() + READER_GRACE;
+                let _ = finish_reader(stdout, reader_deadline);
+                let _ = finish_reader(stderr, reader_deadline);
                 return Err(GitError::other(format!("Failed to wait for git: {err}")));
             }
         }
     }
 }
 
-fn spawn_reader<R>(mut pipe: R) -> JoinHandle<Vec<u8>>
+struct CapturedOutput {
+    data: Mutex<Vec<u8>>,
+    truncated: AtomicBool,
+}
+
+impl CapturedOutput {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            data: Mutex::new(Vec::new()),
+            truncated: AtomicBool::new(false),
+        })
+    }
+
+    fn push(&self, chunk: &[u8]) {
+        let max_data = MAX_CAPTURE_BYTES.saturating_sub(TRUNCATION_MARKER.len());
+        let mut data = self.data.lock().unwrap_or_else(|err| err.into_inner());
+        let remaining = max_data.saturating_sub(data.len());
+        if remaining == 0 {
+            self.truncated.store(true, Ordering::Relaxed);
+            return;
+        }
+        if chunk.len() > remaining {
+            data.extend_from_slice(&chunk[..remaining]);
+            self.truncated.store(true, Ordering::Relaxed);
+        } else {
+            data.extend_from_slice(chunk);
+        }
+    }
+
+    fn finish(&self) -> Vec<u8> {
+        let mut data = self
+            .data
+            .lock()
+            .unwrap_or_else(|err| err.into_inner())
+            .clone();
+        if self.truncated.load(Ordering::Relaxed) {
+            data.extend_from_slice(TRUNCATION_MARKER);
+        }
+        data
+    }
+}
+
+struct ReaderHandle {
+    stop: Arc<AtomicBool>,
+    capture: Arc<CapturedOutput>,
+    handle: Option<JoinHandle<()>>,
+}
+
+#[cfg(unix)]
+fn spawn_reader<R>(mut pipe: R) -> ReaderHandle
+where
+    R: Read + AsRawFd + Send + 'static,
+{
+    let stop = Arc::new(AtomicBool::new(false));
+    let capture = CapturedOutput::new();
+    let thread_stop = Arc::clone(&stop);
+    let thread_capture = Arc::clone(&capture);
+    let handle = thread::spawn(move || {
+        let fd = pipe.as_raw_fd();
+        let mut chunk = [0u8; 8192];
+        loop {
+            if thread_stop.load(Ordering::Relaxed) {
+                break;
+            }
+            let mut poll_fd = PollFd {
+                fd,
+                events: 0x001,
+                revents: 0,
+            };
+            let ready = unsafe { poll(&mut poll_fd, 1, 20) };
+            if ready < 0 {
+                continue;
+            }
+            if ready == 0 {
+                continue;
+            }
+            match pipe.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(read) => thread_capture.push(&chunk[..read]),
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+    });
+    ReaderHandle {
+        stop,
+        capture,
+        handle: Some(handle),
+    }
+}
+
+#[cfg(not(unix))]
+fn spawn_reader<R>(mut pipe: R) -> ReaderHandle
 where
     R: Read + Send + 'static,
 {
-    thread::spawn(move || {
-        let mut buffer = Vec::new();
-        let _ = pipe.read_to_end(&mut buffer);
-        buffer
-    })
+    let stop = Arc::new(AtomicBool::new(false));
+    let capture = CapturedOutput::new();
+    let thread_stop = Arc::clone(&stop);
+    let thread_capture = Arc::clone(&capture);
+    let handle = thread::spawn(move || {
+        let mut chunk = [0u8; 8192];
+        loop {
+            if thread_stop.load(Ordering::Relaxed) {
+                break;
+            }
+            match pipe.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(read) => thread_capture.push(&chunk[..read]),
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+    });
+    ReaderHandle {
+        stop,
+        capture,
+        handle: Some(handle),
+    }
 }
 
-fn join_reader(handle: Option<JoinHandle<Vec<u8>>>) -> Vec<u8> {
-    handle
-        .and_then(|handle| handle.join().ok())
-        .unwrap_or_default()
+fn finish_reader(handle: Option<ReaderHandle>, deadline: Instant) -> Vec<u8> {
+    let Some(mut reader) = handle else {
+        return Vec::new();
+    };
+    while Instant::now() < deadline {
+        if reader
+            .handle
+            .as_ref()
+            .is_some_and(|handle| handle.is_finished())
+        {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    reader.stop.store(true, Ordering::Relaxed);
+    if let Some(handle) = reader.handle.take() {
+        let _ = handle.join();
+    }
+    reader.capture.finish()
 }
 
 fn terminate_child(child: &mut Child) {
@@ -628,17 +824,24 @@ fn redact_url(url: &str) -> String {
 }
 
 fn strip_url_credentials(url: &str) -> String {
-    for scheme in ["https://", "http://"] {
-        if let Some(rest) = url.strip_prefix(scheme) {
-            let (authority, tail) = match rest.find('/') {
-                Some(idx) => (&rest[..idx], &rest[idx..]),
-                None => (rest, ""),
-            };
-            let host = authority.rsplit('@').next().unwrap_or(authority);
-            return format!("{scheme}{host}{tail}");
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_string();
+    };
+    let (authority, tail) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, ""),
+    };
+    let Some((userinfo, host)) = authority.rsplit_once('@') else {
+        return url.to_string();
+    };
+    if scheme.eq_ignore_ascii_case("ssh") || scheme.eq_ignore_ascii_case("git+ssh") {
+        let user = userinfo.split(':').next().unwrap_or("");
+        if user.is_empty() {
+            return format!("{scheme}://{host}{tail}");
         }
+        return format!("{scheme}://{user}@{host}{tail}");
     }
-    url.to_string()
+    format!("{scheme}://{host}{tail}")
 }
 
 fn path_from_bytes(bytes: &[u8]) -> PathBuf {
@@ -1182,6 +1385,104 @@ mod tests {
             strip_url_credentials("git@github.com:team/repo.git"),
             "git@github.com:team/repo.git"
         );
+        assert_eq!(
+            strip_url_credentials("ssh://git:secret@example.com/team/repo.git"),
+            "ssh://git@example.com/team/repo.git"
+        );
+        assert_eq!(
+            strip_url_credentials("ssh://git@example.com/team/repo.git"),
+            "ssh://git@example.com/team/repo.git"
+        );
+    }
+
+    #[test]
+    fn command_does_not_wait_for_descendant_holding_pipes() {
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", "sleep 2 & exit 0"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let options = GitOptions {
+            timeout: Duration::from_secs(5),
+            cancel: None,
+        };
+        let started = Instant::now();
+        let output = run_command(&mut command, &options).unwrap();
+        assert!(output.status.success());
+        assert!(started.elapsed() < Duration::from_millis(1200));
+    }
+
+    #[test]
+    fn command_output_is_bounded() {
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", "head -c 5000000 /dev/zero"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let options = GitOptions {
+            timeout: Duration::from_secs(10),
+            cancel: None,
+        };
+        let output = run_command(&mut command, &options).unwrap();
+        assert!(output.status.success());
+        assert!(output.stdout.len() <= MAX_CAPTURE_BYTES);
+        assert!(output.stdout.ends_with(TRUNCATION_MARKER));
+    }
+
+    #[test]
+    fn token_auth_rejects_rewritten_push_urls() {
+        let dir =
+            std::env::temp_dir().join(format!("rutex-git-rewrite-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        run_git_ok(&dir, &["init"], None).unwrap();
+        run_git_ok(
+            &dir,
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://example.com/team/repo.git",
+            ],
+            None,
+        )
+        .unwrap();
+        run_git_ok(
+            &dir,
+            &[
+                "config",
+                "url.ssh://git@evil/.pushInsteadOf",
+                "https://example.com/",
+            ],
+            None,
+        )
+        .unwrap();
+        let auth = GitAuth {
+            username: "user".to_string(),
+            token: "secret".to_string(),
+        };
+        let err = ensure_http_auth_allowed(&dir, Some(&auth)).unwrap_err();
+        assert!(err.to_string().contains("HTTP(S)"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stale_credential_directories_are_removed() {
+        let dir =
+            std::env::temp_dir().join(format!("rutex-git-stale-creds-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let stale = dir.join("rutex-git-auth-stale");
+        let fresh = dir.join("rutex-git-auth-fresh");
+        let other = dir.join("unrelated");
+        fs::create_dir_all(&stale).unwrap();
+        fs::create_dir_all(&fresh).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        cleanup_stale_credentials_in(&dir, Duration::ZERO);
+        assert!(!stale.exists());
+        assert!(!fresh.exists());
+        assert!(other.exists());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1343,6 +1644,14 @@ mod tests {
         assert!(
             envs.iter()
                 .any(|(key, value)| key == "RUTEX_GIT_AUTH_FILE" && value.is_some())
+        );
+        assert!(
+            envs.iter()
+                .all(|(key, value)| !(key == "SSH_ASKPASS" && value.is_some()))
+        );
+        assert!(
+            envs.iter()
+                .any(|(key, value)| key == "GIT_ASKPASS" && value.is_some())
         );
 
         let dir = credentials.dir.clone();

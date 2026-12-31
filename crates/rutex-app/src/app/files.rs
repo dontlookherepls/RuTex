@@ -79,6 +79,7 @@ impl App {
     pub(super) fn finish_file_open(&mut self, path: &Path, sender: &ComponentSender<Self>) {
         self.pending_open = None;
         self.file_loader = None;
+        self.cancel_synctex();
         self.finish_file_load();
         if let Some(cancel) = self.compile_cancel.take() {
             cancel.cancel();
@@ -460,9 +461,11 @@ impl App {
         original_path: Option<PathBuf>,
         sender: &ComponentSender<Self>,
     ) {
+        let content_path_for_message = content_path.clone();
         sender.spawn_oneshot_command(move || {
             let result = fs::read_to_string(&content_path).map_err(|err| err.to_string());
             AppCmdMsg::RecoveryLoaded {
+                content_path: content_path_for_message,
                 original_path,
                 result,
             }

@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::time::SystemTime;
 
 use crate::persist;
@@ -7,7 +8,6 @@ use crate::persist;
 const RECOVERY_DIR: &str = "recovery";
 const LEGACY_CONTENT_FILE: &str = "document.tex";
 const LEGACY_META_FILE: &str = "meta.txt";
-const UNTITLED_KEY: &str = "untitled";
 
 #[derive(Clone, Debug)]
 pub struct PendingRecovery {
@@ -48,13 +48,24 @@ fn fnv1a(bytes: &[u8]) -> u64 {
     hash
 }
 
+fn untitled_key() -> &'static str {
+    static KEY: OnceLock<String> = OnceLock::new();
+    KEY.get_or_init(|| {
+        let nonce = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or_default();
+        format!("untitled-{}-{nonce}", std::process::id())
+    })
+}
+
 fn document_key(original_path: Option<&Path>) -> String {
     match normalized_original(original_path) {
         Some(path) => {
             let hash = fnv1a(path.to_string_lossy().as_bytes());
             format!("doc-{hash:016x}")
         }
-        None => UNTITLED_KEY.to_string(),
+        None => untitled_key().to_string(),
     }
 }
 
@@ -194,9 +205,44 @@ fn pending_in_dir(dir: &Path) -> Vec<PendingRecovery> {
     pending
 }
 
+#[cfg(test)]
 pub fn pending() -> Option<PendingRecovery> {
-    let dir = recovery_dir()?;
-    pending_in_dir(&dir).into_iter().next()
+    pending_all().into_iter().next()
+}
+
+pub fn pending_all() -> Vec<PendingRecovery> {
+    let Some(dir) = recovery_dir() else {
+        return Vec::new();
+    };
+    pending_in_dir(&dir)
+}
+
+pub fn adopt_untitled_snapshot(content_path: &Path) -> bool {
+    let Some(dir) = recovery_dir() else {
+        return false;
+    };
+    adopt_untitled_snapshot_in_dir(&dir, content_path)
+}
+
+fn adopt_untitled_snapshot_in_dir(dir: &Path, content_path: &Path) -> bool {
+    let (new_content, new_meta) = snapshot_paths_for_dir(dir, None);
+    if content_path == new_content {
+        return true;
+    }
+    let old_meta = content_path.with_extension("meta");
+    if !content_path.is_file() || !old_meta.is_file() {
+        return false;
+    }
+    let _ = fs::remove_file(&new_content);
+    let _ = fs::remove_file(&new_meta);
+    if fs::rename(&old_meta, &new_meta).is_err() {
+        return false;
+    }
+    if fs::rename(content_path, &new_content).is_err() {
+        let _ = fs::rename(&new_meta, &old_meta);
+        return false;
+    }
+    true
 }
 
 fn original_is_newer(original: SystemTime, recovery: SystemTime) -> bool {
@@ -243,6 +289,25 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn untitled_snapshots_use_session_key_and_can_be_adopted() {
+        assert!(document_key(None).starts_with("untitled-"));
+        assert_eq!(document_key(None), document_key(None));
+        let dir = temp_dir("adopt");
+        let old_content = dir.join("untitled.tex");
+        let old_meta = dir.join("untitled.meta");
+        fs::write(&old_content, "old untitled").unwrap();
+        fs::write(&old_meta, "").unwrap();
+        assert!(adopt_untitled_snapshot_in_dir(&dir, &old_content));
+        let (new_content, new_meta) = snapshot_paths_for_dir(&dir, None);
+        assert!(new_content.is_file());
+        assert!(new_meta.is_file());
+        assert!(!old_content.exists());
+        assert!(!old_meta.exists());
+        assert_eq!(fs::read_to_string(&new_content).unwrap(), "old untitled");
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

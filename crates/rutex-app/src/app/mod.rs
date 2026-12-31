@@ -22,9 +22,10 @@ use crate::file_load::PendingFileLoad;
 use crate::file_tree::FileTree;
 use crate::modal::ModalHost;
 use crate::pdf_preview::{PdfPreview, PdfPreviewOutput};
+use crate::recovery;
 use crate::settings::SettingsStore;
 use crate::source_control::{GitConnectRequest, SourceControl};
-use crate::synctex::{SyncTexEdit, SyncTexView};
+use crate::synctex::{SyncTexCancel, SyncTexEdit, SyncTexView};
 use rutex_compiler::CompileCancel;
 use rutex_git::{GitAuth, GitCancel, GitError, GitStatus};
 use writer::{WriteOutcome, WriteWorker};
@@ -160,6 +161,9 @@ pub(crate) struct App {
     git_refresh_pending: bool,
     git_need_fetch: bool,
     git_preserved_error: Option<String>,
+    synctex_generation: u64,
+    synctex_cancel: Option<SyncTexCancel>,
+    pending_recovery: std::collections::VecDeque<recovery::PendingRecovery>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -206,13 +210,16 @@ pub(crate) enum AppCmdMsg {
         result: Result<GitStatus, GitError>,
     },
     SyncTexForwardFinished {
+        generation: u64,
         pdf_path: PathBuf,
         result: Result<SyncTexView, String>,
     },
     SyncTexInverseFinished {
+        generation: u64,
         result: Result<SyncTexEdit, String>,
     },
     RecoveryLoaded {
+        content_path: PathBuf,
         original_path: Option<PathBuf>,
         result: Result<String, String>,
     },

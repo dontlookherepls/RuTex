@@ -37,7 +37,7 @@ msgid "Compiling with latexmk…"
 msgstr "Compilazione con latexmk…"
 
 #: crates/rutex-app/src/app/compile.rs:108
-#: crates/rutex-app/src/app/component.rs:1498
+#: crates/rutex-app/src/app/component.rs:1510
 msgid "Compilation cancelled"
 msgstr "Compilazione annullata"
 
@@ -54,7 +54,7 @@ msgid "latexmk failed (exit code)"
 msgstr "latexmk fallito (codice di uscita)"
 
 #: crates/rutex-app/src/app/component.rs:61
-#: crates/rutex-app/src/app/component.rs:801 crates/rutex-app/src/menu.rs:30
+#: crates/rutex-app/src/app/component.rs:804 crates/rutex-app/src/menu.rs:30
 msgid "Main Menu"
 msgstr "Menu principale"
 
@@ -63,7 +63,7 @@ msgid "Terminal"
 msgstr "Terminale"
 
 #: crates/rutex-app/src/app/component.rs:192
-#: crates/rutex-app/src/app/component.rs:805
+#: crates/rutex-app/src/app/component.rs:808
 msgid "Close Terminal"
 msgstr "Chiudi terminale"
 
@@ -88,7 +88,7 @@ msgid "Col"
 msgstr "Col"
 
 #: crates/rutex-app/src/app/component.rs:323
-#: crates/rutex-app/src/app/component.rs:809
+#: crates/rutex-app/src/app/component.rs:812
 msgid "Toggle Terminal"
 msgstr "Mostra/nascondi terminale"
 
@@ -113,95 +113,95 @@ msgstr "compila"
 msgid "Ready"
 msgstr "Pronto"
 
-#: crates/rutex-app/src/app/component.rs:1120
+#: crates/rutex-app/src/app/component.rs:1132
 msgid "File not found"
 msgstr "File non trovato"
 
-#: crates/rutex-app/src/app/component.rs:1152
+#: crates/rutex-app/src/app/component.rs:1164
 msgid "Open Project Folder"
 msgstr "Apri cartella progetto"
 
-#: crates/rutex-app/src/app/component.rs:1285
+#: crates/rutex-app/src/app/component.rs:1297
 msgid "Opening file…"
 msgstr "Apertura file…"
 
-#: crates/rutex-app/src/app/component.rs:1328
+#: crates/rutex-app/src/app/component.rs:1340
 msgid "Save LaTeX Document"
 msgstr "Salva documento LaTeX"
 
-#: crates/rutex-app/src/app/component.rs:1371
+#: crates/rutex-app/src/app/component.rs:1383
 msgid "Save file before compiling…"
 msgstr "Salva il file prima di compilare…"
 
-#: crates/rutex-app/src/app/component.rs:1379
+#: crates/rutex-app/src/app/component.rs:1391
 msgid "Cancelling compilation…"
 msgstr "Annullamento compilazione…"
 
-#: crates/rutex-app/src/app/component.rs:1415
+#: crates/rutex-app/src/app/component.rs:1427
 msgid "Disconnecting…"
 msgstr "Disconnessione…"
 
-#: crates/rutex-app/src/app/component.rs:1424
+#: crates/rutex-app/src/app/component.rs:1436
 msgid "Pulling changes…"
 msgstr "Scaricamento modifiche…"
 
-#: crates/rutex-app/src/app/component.rs:1434
 #: crates/rutex-app/src/app/component.rs:1446
-#: crates/rutex-app/src/app/files.rs:389
+#: crates/rutex-app/src/app/component.rs:1458
+#: crates/rutex-app/src/app/files.rs:390
 msgid "Pushing changes…"
 msgstr "Invio modifiche…"
 
-#: crates/rutex-app/src/app/component.rs:1502
+#: crates/rutex-app/src/app/component.rs:1514
 msgid "Compilation failed"
 msgstr "Compilazione fallita"
 
-#: crates/rutex-app/src/app/component.rs:1521
+#: crates/rutex-app/src/app/component.rs:1533
 msgid "Compilation Succeeded"
 msgstr "Compilazione riuscita"
 
-#: crates/rutex-app/src/app/component.rs:1523
+#: crates/rutex-app/src/app/component.rs:1535
 msgid "Compilation Failed"
 msgstr "Compilazione fallita"
 
-#: crates/rutex-app/src/app/component.rs:1554
-#: crates/rutex-app/src/app/component.rs:1570
+#: crates/rutex-app/src/app/component.rs:1582
+#: crates/rutex-app/src/app/component.rs:1604
 msgid "SyncTeX error"
 msgstr "Errore SyncTeX"
 
-#: crates/rutex-app/src/app/component.rs:1580
+#: crates/rutex-app/src/app/component.rs:1622
 msgid "Failed to recover document"
 msgstr "Recupero documento fallito"
 
-#: crates/rutex-app/src/app/component.rs:1648
+#: crates/rutex-app/src/app/component.rs:1692
 msgid "Connected to Git repository"
 msgstr "Connesso al repository Git"
 
-#: crates/rutex-app/src/app/component.rs:1652
+#: crates/rutex-app/src/app/component.rs:1696
 msgid "Disconnected from Git remote"
 msgstr "Disconnesso dal remote Git"
 
-#: crates/rutex-app/src/app/component.rs:1655
+#: crates/rutex-app/src/app/component.rs:1699
 msgid "Pulled changes from origin"
 msgstr "Modifiche scaricate da origin"
 
-#: crates/rutex-app/src/app/component.rs:1658
+#: crates/rutex-app/src/app/component.rs:1702
 msgid "Pushed changes to origin"
 msgstr "Modifiche inviate a origin"
 
-#: crates/rutex-app/src/app/component.rs:1674
+#: crates/rutex-app/src/app/component.rs:1718
 msgid "Git operation cancelled"
 msgstr "Operazione Git annullata"
 
-#: crates/rutex-app/src/app/component.rs:1683
-#: crates/rutex-app/src/app/component.rs:1689
+#: crates/rutex-app/src/app/component.rs:1727
+#: crates/rutex-app/src/app/component.rs:1733
 msgid "Git operation timed out"
 msgstr "Operazione Git scaduta"
 
-#: crates/rutex-app/src/app/component.rs:1691
+#: crates/rutex-app/src/app/component.rs:1735
 msgid "Git"
 msgstr "Git"
 
-#: crates/rutex-app/src/app/component.rs:1691
+#: crates/rutex-app/src/app/component.rs:1735
 msgid "failed"
 msgstr "fallito"
 
@@ -303,7 +303,7 @@ msgid "Unsaved changes in "
 msgstr "Modifiche non salvate in "
 
 #: crates/rutex-app/src/app/dialogs.rs:291
-#: crates/rutex-app/src/app/dialogs.rs:327
+#: crates/rutex-app/src/app/dialogs.rs:339
 msgid "Discard"
 msgstr "Scarta"
 
@@ -311,73 +311,73 @@ msgstr "Scarta"
 msgid "Save"
 msgstr "Salva"
 
-#: crates/rutex-app/src/app/dialogs.rs:317
+#: crates/rutex-app/src/app/dialogs.rs:329
 #: crates/rutex-app/src/app/helpers.rs:62
 msgid "Untitled.tex"
 msgstr "Senza titolo.tex"
 
-#: crates/rutex-app/src/app/dialogs.rs:319
+#: crates/rutex-app/src/app/dialogs.rs:331
 msgid "Recover unsaved document?"
 msgstr "Recuperare il documento non salvato?"
 
-#: crates/rutex-app/src/app/dialogs.rs:322
+#: crates/rutex-app/src/app/dialogs.rs:334
 msgid "An unsaved recovery snapshot was found for"
 msgstr "È stato trovato uno snapshot di recupero non salvato per"
 
-#: crates/rutex-app/src/app/dialogs.rs:328
+#: crates/rutex-app/src/app/dialogs.rs:340
 msgid "Recover"
 msgstr "Recupera"
 
-#: crates/rutex-app/src/app/files.rs:93
+#: crates/rutex-app/src/app/files.rs:94
 msgid "Opened file"
 msgstr "File aperto"
 
-#: crates/rutex-app/src/app/files.rs:125
+#: crates/rutex-app/src/app/files.rs:126
 msgid "Cannot open binary file as text"
 msgstr "Impossibile aprire un file binario come testo"
 
-#: crates/rutex-app/src/app/files.rs:127
+#: crates/rutex-app/src/app/files.rs:128
 msgid "Failed to open file"
 msgstr "Apertura file fallita"
 
-#: crates/rutex-app/src/app/files.rs:194
+#: crates/rutex-app/src/app/files.rs:195
 msgid "Recent Files"
 msgstr "File recenti"
 
-#: crates/rutex-app/src/app/files.rs:274
+#: crates/rutex-app/src/app/files.rs:275
 msgid "File changed on disk; recovery snapshot saved"
 msgstr "File modificato su disco; snapshot di recupero salvata"
 
-#: crates/rutex-app/src/app/files.rs:290 crates/rutex-app/src/app/files.rs:326
-#: crates/rutex-app/src/app/files.rs:399
+#: crates/rutex-app/src/app/files.rs:291 crates/rutex-app/src/app/files.rs:327
+#: crates/rutex-app/src/app/files.rs:400
 msgid "Failed to save file"
 msgstr "Salvataggio file fallito"
 
-#: crates/rutex-app/src/app/files.rs:339
+#: crates/rutex-app/src/app/files.rs:340
 msgid "Saving…"
 msgstr "Salvataggio…"
 
-#: crates/rutex-app/src/app/files.rs:366
+#: crates/rutex-app/src/app/files.rs:367
 msgid "Saved"
 msgstr "Salvato"
 
-#: crates/rutex-app/src/app/files.rs:425
+#: crates/rutex-app/src/app/files.rs:426
 msgid "Auto-saved"
 msgstr "Salvato automaticamente"
 
-#: crates/rutex-app/src/app/files.rs:431
+#: crates/rutex-app/src/app/files.rs:432
 msgid "Auto-save failed; recovery snapshot saved"
 msgstr "Salvataggio automatico fallito; snapshot di recupero salvata"
 
-#: crates/rutex-app/src/app/files.rs:448
+#: crates/rutex-app/src/app/files.rs:449
 msgid "Recovery snapshot saved"
 msgstr "Snapshot di recupero salvato"
 
-#: crates/rutex-app/src/app/files.rs:494
+#: crates/rutex-app/src/app/files.rs:497
 msgid "Recovered unsaved document"
 msgstr "Documento non salvato recuperato"
 
-#: crates/rutex-app/src/app/files.rs:550
+#: crates/rutex-app/src/app/files.rs:553
 msgid "Diagnostic file not found"
 msgstr "File della diagnostica non trovato"
 
@@ -465,19 +465,19 @@ msgstr "Tutti i file"
 msgid "git"
 msgstr "git"
 
-#: crates/rutex-app/src/app/synctex_actions.rs:13
+#: crates/rutex-app/src/app/synctex_actions.rs:30
 msgid "Save the document before using SyncTeX"
 msgstr "Salva il documento prima di usare SyncTeX"
 
-#: crates/rutex-app/src/app/synctex_actions.rs:18
+#: crates/rutex-app/src/app/synctex_actions.rs:35
 msgid "Compile the document before using SyncTeX"
 msgstr "Compila il documento prima di usare SyncTeX"
 
-#: crates/rutex-app/src/app/synctex_actions.rs:24
+#: crates/rutex-app/src/app/synctex_actions.rs:41
 msgid "No SyncTeX data for this document; recompile it"
 msgstr "Nessun dato SyncTeX per questo documento; ricompilalo"
 
-#: crates/rutex-app/src/app/synctex_actions.rs:33
+#: crates/rutex-app/src/app/synctex_actions.rs:50
 msgid "The PDF is older than the source; recompile before using SyncTeX"
 msgstr "Il PDF è più vecchio del sorgente; ricompila prima di usare SyncTeX"
 
@@ -712,42 +712,42 @@ msgstr ""
 "PDF reattivo, diagnostica cliccabile, traduzioni italiane e test "
 "automatizzati."
 
-#: crates/rutex-app/src/pdf_preview.rs:868
+#: crates/rutex-app/src/pdf_preview.rs:897
 msgid "Unable to Render PDF"
 msgstr "Impossibile mostrare il PDF"
 
-#: crates/rutex-app/src/pdf_preview.rs:870
+#: crates/rutex-app/src/pdf_preview.rs:899
 msgid "PDF Preview"
 msgstr "Anteprima PDF"
 
-#: crates/rutex-app/src/pdf_preview.rs:878
+#: crates/rutex-app/src/pdf_preview.rs:907
 msgid "Compile your LaTeX document to preview the generated PDF here."
 msgstr "Compila il documento LaTeX per visualizzarne qui l’anteprima."
 
-#: crates/rutex-app/src/pdf_preview.rs:893
+#: crates/rutex-app/src/pdf_preview.rs:922
 msgid "Ctrl+Click to jump to source (SyncTeX)"
 msgstr "Ctrl+clic per risalire al sorgente (SyncTeX)"
 
-#: crates/rutex-app/src/pdf_preview.rs:912
-#: crates/rutex-app/src/pdf_preview.rs:1184
+#: crates/rutex-app/src/pdf_preview.rs:941
+#: crates/rutex-app/src/pdf_preview.rs:1233
 msgid "Zoom Out"
 msgstr "Riduci"
 
-#: crates/rutex-app/src/pdf_preview.rs:923
-#: crates/rutex-app/src/pdf_preview.rs:1188
+#: crates/rutex-app/src/pdf_preview.rs:952
+#: crates/rutex-app/src/pdf_preview.rs:1237
 msgid "Fit PDF to Width"
 msgstr "Adatta il PDF alla larghezza"
 
-#: crates/rutex-app/src/pdf_preview.rs:931
-#: crates/rutex-app/src/pdf_preview.rs:1192
+#: crates/rutex-app/src/pdf_preview.rs:960
+#: crates/rutex-app/src/pdf_preview.rs:1241
 msgid "Zoom In"
 msgstr "Ingrandisci"
 
-#: crates/rutex-app/src/pdf_preview.rs:1378
+#: crates/rutex-app/src/pdf_preview.rs:1427
 msgid "Failed to start PDF renderer"
 msgstr "Impossibile avviare il renderer PDF"
 
-#: crates/rutex-app/src/pdf_preview.rs:1457
+#: crates/rutex-app/src/pdf_preview.rs:1506
 msgid "Failed to load PDF"
 msgstr "Caricamento PDF fallito"
 
@@ -996,25 +996,33 @@ msgid_plural "{count} commits to origin"
 msgstr[0] "{count} commit a origin"
 msgstr[1] "{count} commit a origin"
 
-#: crates/rutex-app/src/synctex.rs:42 crates/rutex-app/src/synctex.rs:76
-msgid "synctex is not installed or not available on PATH."
-msgstr "synctex non è installato o non è disponibile nel PATH."
-
-#: crates/rutex-app/src/synctex.rs:44 crates/rutex-app/src/synctex.rs:78
-msgid "Failed to run synctex"
-msgstr "Esecuzione di synctex fallita"
-
-#: crates/rutex-app/src/synctex.rs:56 crates/rutex-app/src/synctex.rs:58
+#: crates/rutex-app/src/synctex.rs:85 crates/rutex-app/src/synctex.rs:87
 msgid "synctex view failed"
 msgstr "Ricerca SyncTeX view fallita"
 
-#: crates/rutex-app/src/synctex.rs:61 crates/rutex-app/src/synctex.rs:95
+#: crates/rutex-app/src/synctex.rs:90 crates/rutex-app/src/synctex.rs:124
 msgid "No SyncTeX result for this position"
 msgstr "Nessun risultato SyncTeX per questa posizione"
 
-#: crates/rutex-app/src/synctex.rs:90 crates/rutex-app/src/synctex.rs:92
+#: crates/rutex-app/src/synctex.rs:119 crates/rutex-app/src/synctex.rs:121
 msgid "synctex edit failed"
 msgstr "Ricerca SyncTeX edit fallita"
+
+#: crates/rutex-app/src/synctex.rs:133 crates/rutex-app/src/synctex.rs:159
+msgid "SyncTeX cancelled"
+msgstr "SyncTeX annullato"
+
+#: crates/rutex-app/src/synctex.rs:146
+msgid "synctex is not installed or not available on PATH."
+msgstr "synctex non è installato o non è disponibile nel PATH."
+
+#: crates/rutex-app/src/synctex.rs:148 crates/rutex-app/src/synctex.rs:180
+msgid "Failed to run synctex"
+msgstr "Esecuzione di synctex fallita"
+
+#: crates/rutex-app/src/synctex.rs:164
+msgid "SyncTeX timed out"
+msgstr "SyncTeX scaduto"
 
 #~ msgid ""
 #~ "<p>Added desktop and command-line file opening, durable atomic saves and "

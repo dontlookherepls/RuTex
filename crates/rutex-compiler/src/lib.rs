@@ -1,9 +1,10 @@
+use std::ffi::OsStr;
 use std::fs;
-use std::io;
+use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Once};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::Notify;
@@ -15,6 +16,8 @@ unsafe extern "C" {
 
 pub const DEFAULT_COMPILE_TIMEOUT: Duration = Duration::from_secs(300);
 const MAX_RETAINED_LOG_BYTES: usize = 128 * 1024;
+const STALE_BUILD_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+static COPY_COUNTER: AtomicU64 = AtomicU64::new(0);
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
@@ -93,6 +96,7 @@ struct TempBuildDir {
 
 impl TempBuildDir {
     fn create() -> io::Result<Self> {
+        cleanup_stale_build_dirs_once();
         let base_nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|duration| duration.as_nanos())
@@ -130,6 +134,45 @@ impl Drop for TempBuildDir {
     }
 }
 
+fn cleanup_stale_build_dirs_once() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        cleanup_stale_build_dirs_in(&std::env::temp_dir(), STALE_BUILD_AGE);
+    });
+}
+
+fn cleanup_stale_build_dirs_in(dir: &Path, max_age: Duration) {
+    let Ok(read_dir) = fs::read_dir(dir) else {
+        return;
+    };
+    let now = SystemTime::now();
+    for entry in read_dir.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if !name.starts_with("rutex-build-") || !path.is_dir() {
+            continue;
+        }
+        let stale = entry
+            .metadata()
+            .ok()
+            .and_then(|meta| meta.modified().ok())
+            .is_none_or(|modified| now.duration_since(modified).is_ok_and(|age| age >= max_age));
+        if stale {
+            let _ = fs::remove_dir_all(path);
+        }
+    }
+}
+
+fn input_argument(file_name: &OsStr) -> PathBuf {
+    if file_name.as_encoded_bytes().first() == Some(&b'-') {
+        Path::new(".").join(file_name)
+    } else {
+        PathBuf::from(file_name)
+    }
+}
+
 fn copy_file_atomic(source: &Path, destination: &Path) -> io::Result<()> {
     let parent = destination
         .parent()
@@ -142,13 +185,57 @@ fn copy_file_atomic(source: &Path, destination: &Path) -> io::Result<()> {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "output".to_string());
-    let temp = parent.join(format!(".{file_name}.{}.tmp", std::process::id()));
-    fs::copy(source, &temp)?;
-    if let Err(err) = fs::rename(&temp, destination) {
-        let _ = fs::remove_file(&temp);
-        return Err(err);
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default();
+    let mut temp_file = None;
+    for _ in 0..16 {
+        let id = COPY_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let temp = parent.join(format!(
+            ".{file_name}.{}.{nonce}.{id}.tmp",
+            std::process::id()
+        ));
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+        {
+            Ok(file) => {
+                temp_file = Some((temp, file));
+                break;
+            }
+            Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err),
+        }
     }
-    Ok(())
+    let Some((temp, mut destination_file)) = temp_file else {
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "could not create temporary output file",
+        ));
+    };
+
+    let result = (|| -> io::Result<()> {
+        let mut source_file = fs::File::open(source)?;
+        io::copy(&mut source_file, &mut destination_file)?;
+        destination_file.flush()?;
+        destination_file.sync_all()?;
+        if let Ok(metadata) = fs::metadata(source) {
+            let _ = fs::set_permissions(&temp, metadata.permissions());
+        }
+        drop(destination_file);
+        fs::rename(&temp, destination)?;
+        #[cfg(unix)]
+        if let Ok(directory) = fs::File::open(parent) {
+            let _ = directory.sync_all();
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
 }
 
 /// Runs `latexmk` asynchronously on the given `.tex` file and streams output lines to `on_line`.
@@ -215,7 +302,7 @@ where
         })
         .arg(format!("-outdir={}", build_dir.display()));
 
-    cmd.arg(file_name)
+    cmd.arg(input_argument(file_name))
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
@@ -554,6 +641,68 @@ mod tests {
         fs::write(&destination, b"old").unwrap();
         copy_file_atomic(&source, &destination).unwrap();
         assert_eq!(fs::read(&destination).unwrap(), b"new");
+    }
+
+    #[test]
+    fn concurrent_atomic_copies_do_not_collide() {
+        let _lock = TEMP_BUILD_TEST_LOCK.blocking_lock();
+        let guard = TempBuildDir::create().unwrap();
+        let dir = guard.path().to_path_buf();
+        let first = dir.join("first.pdf");
+        let second = dir.join("second.pdf");
+        let destination = dir.join("dest.pdf");
+        fs::write(&first, b"first").unwrap();
+        fs::write(&second, b"second").unwrap();
+        let dir_first = dir.clone();
+        let dir_second = dir.clone();
+        let dest_first = destination.clone();
+        let dest_second = destination.clone();
+        let t1 =
+            std::thread::spawn(move || copy_file_atomic(&dir_first.join("first.pdf"), &dest_first));
+        let t2 = std::thread::spawn(move || {
+            copy_file_atomic(&dir_second.join("second.pdf"), &dest_second)
+        });
+        t1.join().unwrap().unwrap();
+        t2.join().unwrap().unwrap();
+        let contents = fs::read(&destination).unwrap();
+        assert!(contents == b"first" || contents == b"second");
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty());
+    }
+
+    #[test]
+    fn leading_dash_input_is_prefixed() {
+        assert_eq!(
+            input_argument(OsStr::new("-main.tex")),
+            PathBuf::from("./-main.tex")
+        );
+        assert_eq!(
+            input_argument(OsStr::new("main.tex")),
+            PathBuf::from("main.tex")
+        );
+    }
+
+    #[test]
+    fn stale_build_dirs_are_cleaned_but_other_dirs_kept() {
+        let base =
+            std::env::temp_dir().join(format!("rutex-build-cleanup-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let stale = base.join("rutex-build-stale");
+        let fresh = base.join("rutex-build-fresh");
+        let other = base.join("other-dir");
+        fs::create_dir_all(&stale).unwrap();
+        fs::create_dir_all(&fresh).unwrap();
+        fs::create_dir_all(&other).unwrap();
+        cleanup_stale_build_dirs_in(&base, Duration::ZERO);
+        assert!(!stale.exists());
+        assert!(!fresh.exists());
+        assert!(other.exists());
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[tokio::test]

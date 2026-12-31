@@ -27,6 +27,7 @@ const MAX_RENDER_PIXELS: f64 = 2_000_000.0;
 const FIT_WIDTH_SCROLLBAR_GUARD: f64 = 1.0;
 const WORKER_POLL_INTERVAL_MS: u64 = 4;
 const MAX_IN_FLIGHT_RENDERS: usize = 2;
+const MAX_PAGE_RENDER_ATTEMPTS: u8 = 3;
 
 fn fit_width_zoom(viewport_width: f64, max_page_width: f64) -> Option<f64> {
     if !viewport_width.is_finite()
@@ -66,6 +67,16 @@ fn synctex_action(
     }
 }
 
+fn record_page_failure(failed_pages: &mut HashMap<usize, u8>, idx: usize, visible: bool) -> bool {
+    let attempts = failed_pages.entry(idx).or_insert(0);
+    *attempts = attempts.saturating_add(1);
+    visible && *attempts < MAX_PAGE_RENDER_ATTEMPTS
+}
+
+fn page_retry_exhausted(failed_pages: &HashMap<usize, u8>, idx: usize) -> bool {
+    failed_pages.get(&idx).copied().unwrap_or(0) >= MAX_PAGE_RENDER_ATTEMPTS
+}
+
 fn render_scale_for(page_width: f64, page_height: f64, zoom: f64, scale_factor: i32) -> f64 {
     let scale_factor = scale_factor.max(1);
     let mut render_scale = zoom * f64::from(scale_factor);
@@ -99,6 +110,7 @@ struct ThemePalette {
     page_bg: Rgb,
     page_fg: Rgb,
     border: RGBA,
+    error: RGBA,
     is_dark: bool,
 }
 
@@ -175,12 +187,16 @@ impl ThemePalette {
             .unwrap_or(fallback_fg);
 
         let border = style.lookup_color("borders").unwrap_or(fallback_border);
+        let error = style
+            .lookup_color("error_color")
+            .unwrap_or_else(|| RGBA::new(0.75, 0.16, 0.16, 1.0));
 
         Self {
             backdrop,
             page_bg,
             page_fg,
             border,
+            error,
             is_dark,
         }
     }
@@ -311,6 +327,7 @@ struct RenderState {
     sync_generation: u64,
     desired_key: Option<CacheKey>,
     page_cache: HashMap<usize, CachedPage>,
+    failed_pages: HashMap<usize, u8>,
     pending_pages: VecDeque<usize>,
     in_flight: Vec<(usize, CacheKey)>,
     visible_pages: Vec<usize>,
@@ -370,6 +387,7 @@ impl RenderState {
             sync_generation: 0,
             desired_key: None,
             page_cache: HashMap::new(),
+            failed_pages: HashMap::new(),
             pending_pages: VecDeque::new(),
             in_flight: Vec::new(),
             visible_pages: Vec::new(),
@@ -390,6 +408,7 @@ impl RenderState {
     fn invalidate_cache(&mut self) {
         self.desired_key = None;
         self.page_cache.clear();
+        self.failed_pages.clear();
         self.pending_pages.clear();
         self.in_flight.clear();
         self.visible_pages.clear();
@@ -402,6 +421,7 @@ impl RenderState {
     fn bump_doc_version(&mut self) {
         self.doc_version = self.doc_version.wrapping_add(1);
         self.desired_key = None;
+        self.failed_pages.clear();
         self.pending_pages.clear();
         self.in_flight.clear();
         self.visible_pages.clear();
@@ -596,12 +616,21 @@ fn ensure_worker_poll(state_rc: &Rc<RefCell<RenderState>>) {
                                 pixels,
                             } => {
                                 state.in_flight.retain(|(i, k)| !(*i == idx && *k == key));
-                                if version == state.doc_version
-                                    && state.desired_key == Some(key)
-                                    && let Some((width, height, data)) = pixels
+                                if version != state.doc_version || state.desired_key != Some(key) {
+                                    continue;
+                                }
+                                let is_visible = state.visible_pages.binary_search(&idx).is_ok();
+                                if let Some((width, height, data)) = pixels
                                     && let Some(surface) = surface_from_pixels(width, height, data)
                                 {
                                     state.page_cache.insert(idx, CachedPage { key, surface });
+                                    state.failed_pages.remove(&idx);
+                                    accepted_page = true;
+                                } else if is_visible {
+                                    if record_page_failure(&mut state.failed_pages, idx, is_visible)
+                                    {
+                                        state.pending_pages.push_back(idx);
+                                    }
                                     accepted_page = true;
                                 }
                             }
@@ -1045,6 +1074,7 @@ impl SimpleComponent for PdfPreview {
             };
             if state.desired_key != Some(key) {
                 state.desired_key = Some(key);
+                state.failed_pages.clear();
                 state.pending_pages.clear();
                 state.in_flight.clear();
                 state.dispatch_scheduled = false;
@@ -1078,6 +1108,7 @@ impl SimpleComponent for PdfPreview {
                         && state.zoom_settled
                         && !state.pending_pages.contains(&idx)
                         && !state.in_flight.iter().any(|(i, k)| *i == idx && *k == key)
+                        && !page_retry_exhausted(&state.failed_pages, idx)
                     {
                         state.pending_pages.push_back(idx);
                     }
@@ -1102,6 +1133,20 @@ impl SimpleComponent for PdfPreview {
                         cr.set_source_rgb(r, g, b);
                         cr.rectangle(x, y, draw_w, draw_h);
                         let _ = cr.fill();
+                        if page_retry_exhausted(&state.failed_pages, idx) {
+                            cr.set_source_rgba(
+                                palette.error.red() as f64,
+                                palette.error.green() as f64,
+                                palette.error.blue() as f64,
+                                0.75,
+                            );
+                            cr.set_line_width(1.5);
+                            cr.move_to(x + draw_w * 0.25, y + draw_h * 0.25);
+                            cr.line_to(x + draw_w * 0.75, y + draw_h * 0.75);
+                            cr.move_to(x + draw_w * 0.75, y + draw_h * 0.25);
+                            cr.line_to(x + draw_w * 0.25, y + draw_h * 0.75);
+                            let _ = cr.stroke();
+                        }
                     }
 
                     // Thin border around page
@@ -1142,8 +1187,12 @@ impl SimpleComponent for PdfPreview {
                 state
                     .page_cache
                     .retain(|idx, _| *idx >= keep_start && *idx <= keep_end);
+                state
+                    .failed_pages
+                    .retain(|idx, _| *idx >= keep_start && *idx <= keep_end);
             } else {
                 state.page_cache.clear();
+                state.failed_pages.clear();
             }
             state
                 .pending_pages
@@ -1680,6 +1729,18 @@ mod tests {
             synctex_action(Some(a), None, b, false),
             SyncTexAction::Ignore
         );
+    }
+
+    #[test]
+    fn failed_page_retries_are_bounded() {
+        let mut failed = HashMap::new();
+        assert!(record_page_failure(&mut failed, 2, true));
+        assert_eq!(failed.get(&2), Some(&1));
+        assert!(record_page_failure(&mut failed, 2, true));
+        assert!(!record_page_failure(&mut failed, 2, true));
+        assert!(page_retry_exhausted(&failed, 2));
+        assert!(!record_page_failure(&mut failed, 3, false));
+        assert!(!page_retry_exhausted(&failed, 3));
     }
 
     #[test]

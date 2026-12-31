@@ -794,6 +794,9 @@ impl Component for App {
             git_refresh_pending: false,
             git_need_fetch: false,
             git_preserved_error: None,
+            synctex_generation: 0,
+            synctex_cancel: None,
+            pending_recovery: std::collections::VecDeque::new(),
         };
 
         let git_button = make_git_button();
@@ -1093,10 +1096,14 @@ impl Component for App {
                 }
             }
             AppMsg::StartupRestore => {
-                if let Some(pending) = recovery::pending() {
-                    self.show_recovery_dialog(pending, &sender, root);
-                } else if self.pending_open.is_none() && self.current_file.is_none() {
-                    self.restore_session_file(&sender);
+                let pending = recovery::pending_all();
+                if pending.is_empty() {
+                    if self.pending_open.is_none() && self.current_file.is_none() {
+                        self.restore_session_file(&sender);
+                    }
+                } else {
+                    self.pending_recovery = pending.into();
+                    self.show_next_recovery_dialog(&sender, root);
                 }
             }
             AppMsg::RecoveryResponse {
@@ -1108,7 +1115,12 @@ impl Component for App {
                     self.recover_document(content_path, original_path, &sender);
                 } else {
                     recovery::clear_document(original_path.as_deref());
-                    self.restore_session_file(&sender);
+                    if !self.show_next_recovery_dialog(&sender, root)
+                        && self.pending_open.is_none()
+                        && self.current_file.is_none()
+                    {
+                        self.restore_session_file(&sender);
+                    }
                 }
             }
             AppMsg::OpenRecent(path) => {
@@ -1541,45 +1553,77 @@ impl Component for App {
                     sender.input(AppMsg::ScheduleAutoSave);
                 }
             }
-            AppCmdMsg::SyncTexForwardFinished { pdf_path, result } => match result {
-                Ok(view) => {
-                    self.pdf_preview.emit(PdfPreviewMsg::SyncTexForward {
-                        path: pdf_path,
-                        page: view.page,
-                        x: view.x,
-                        y: view.y,
-                    });
+            AppCmdMsg::SyncTexForwardFinished {
+                generation,
+                pdf_path,
+                result,
+            } => {
+                if generation != self.synctex_generation {
+                    return;
                 }
-                Err(err) => {
-                    self.status_text = format!("{}: {err}", tr("SyncTeX error"));
+                self.synctex_cancel = None;
+                let current_pdf = self
+                    .current_file
+                    .as_ref()
+                    .map(|path| path.with_extension("pdf"));
+                if current_pdf.as_deref() != Some(pdf_path.as_path()) {
+                    return;
                 }
-            },
-            AppCmdMsg::SyncTexInverseFinished { result } => match result {
-                Ok(edit) => {
-                    self.open_diagnostic(
-                        Diagnostic {
-                            path: edit.input,
-                            line: edit.line,
-                            column: Some(edit.column),
-                        },
-                        &sender,
-                        root,
-                    );
+                match result {
+                    Ok(view) => {
+                        self.pdf_preview.emit(PdfPreviewMsg::SyncTexForward {
+                            path: pdf_path,
+                            page: view.page,
+                            x: view.x,
+                            y: view.y,
+                        });
+                    }
+                    Err(err) => {
+                        self.status_text = format!("{}: {err}", tr("SyncTeX error"));
+                    }
                 }
-                Err(err) => {
-                    self.status_text = format!("{}: {err}", tr("SyncTeX error"));
+            }
+            AppCmdMsg::SyncTexInverseFinished { generation, result } => {
+                if generation != self.synctex_generation {
+                    return;
                 }
-            },
+                self.synctex_cancel = None;
+                match result {
+                    Ok(edit) => {
+                        self.open_diagnostic(
+                            Diagnostic {
+                                path: edit.input,
+                                line: edit.line,
+                                column: Some(edit.column),
+                            },
+                            &sender,
+                            root,
+                        );
+                    }
+                    Err(err) => {
+                        self.status_text = format!("{}: {err}", tr("SyncTeX error"));
+                    }
+                }
+            }
             AppCmdMsg::RecoveryLoaded {
+                content_path,
                 original_path,
                 result,
-            } => match result {
-                Ok(contents) => self.apply_recovered_document(contents, original_path),
-                Err(err) => {
-                    recovery::clear_document(original_path.as_deref());
-                    self.status_text = format!("{}: {err}", tr("Failed to recover document"));
+            } => {
+                match result {
+                    Ok(contents) => {
+                        if original_path.is_none() {
+                            let _ = recovery::adopt_untitled_snapshot(&content_path);
+                        }
+                        self.apply_recovered_document(contents, original_path);
+                    }
+                    Err(err) => {
+                        recovery::clear_document(original_path.as_deref());
+                        self.status_text = format!("{}: {err}", tr("Failed to recover document"));
+                    }
                 }
-            },
+                self.show_next_recovery_dialog(&sender, root);
+            }
             AppCmdMsg::GitRefreshFinished {
                 generation,
                 fetched,

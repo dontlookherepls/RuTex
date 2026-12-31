@@ -303,6 +303,18 @@ impl App {
         dialog.present(Some(root));
     }
 
+    pub(super) fn show_next_recovery_dialog(
+        &mut self,
+        sender: &ComponentSender<Self>,
+        root: &adw::ApplicationWindow,
+    ) -> bool {
+        let Some(pending) = self.pending_recovery.pop_front() else {
+            return false;
+        };
+        self.show_recovery_dialog(pending, sender, root);
+        true
+    }
+
     pub(super) fn show_recovery_dialog(
         &self,
         pending: recovery::PendingRecovery,
