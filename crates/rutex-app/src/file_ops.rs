@@ -1,10 +1,25 @@
 use std::fs;
 use std::io::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use sourceview5::prelude::*;
 
 const SAVE_CHUNK_CHARS: i32 = 64 * 1024;
+
+fn temporary_sibling(parent: &Path, file_name: &str) -> PathBuf {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default();
+    let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+    parent.join(format!(
+        ".{file_name}.{}.{nonce}.{id}.tmp",
+        std::process::id()
+    ))
+}
 
 #[cfg(test)]
 pub fn write_file_atomically(
@@ -27,17 +42,33 @@ fn write_file_atomically_with_mode(
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| "untitled".to_string());
-    let temp_path = parent.join(format!(".{file_name}.{}.tmp", std::process::id()));
-
-    let result = (|| -> std::io::Result<()> {
+    let mut temp_file = None;
+    for _ in 0..16 {
+        let temp_path = temporary_sibling(parent, &file_name);
         let mut options = fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
+        options.write(true).create_new(true);
         #[cfg(unix)]
         if let Some(mode) = mode {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(mode);
         }
-        let mut file = options.open(&temp_path)?;
+        match options.open(&temp_path) {
+            Ok(file) => {
+                temp_file = Some((temp_path, file));
+                break;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(err) => return Err(err),
+        }
+    }
+    let Some((temp_path, mut file)) = temp_file else {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "could not create temporary file",
+        ));
+    };
+
+    let result = (|| -> std::io::Result<()> {
         write(&mut file)?;
         file.flush()?;
         drop(file);
@@ -54,7 +85,6 @@ fn write_file_atomically_with_mode(
         }
         fs::rename(&temp_path, path)
     })();
-
     if result.is_err() {
         let _ = fs::remove_file(&temp_path);
     }

@@ -4,6 +4,7 @@ mod file_ops;
 mod file_tree;
 mod i18n;
 mod menu;
+mod open_queue;
 mod pdf_preview;
 mod recovery;
 mod selection_toolbar;
@@ -18,7 +19,7 @@ use std::cell::Cell;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use diagnostics::{Diagnostic, parse_latex_diagnostic_with_fallback};
 use file_load::{FileLoadStep, PendingFileLoad};
@@ -26,6 +27,7 @@ use file_ops::{write_buffer_to_file, write_buffer_to_recovery_file};
 use file_tree::FileTree;
 use i18n::tr;
 use menu::{build_primary_menu, menu_file_row, menu_separator};
+use open_queue::{drain_open_files, enqueue_open_file};
 use pdf_preview::{PdfPreview, PdfPreviewMsg, PdfPreviewOutput};
 use relm4::adw::prelude::*;
 use relm4::gtk::{gdk, gio, glib};
@@ -44,7 +46,7 @@ use sourceview5::prelude::*;
 use style::load_app_css;
 use synctex::{SyncTexEdit, SyncTexView};
 
-const APP_VERSION: &str = "alpha 0.1.7";
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const PANEL_ANIMATION_MS: u32 = 220;
 const OPEN_LOADING_DELAY_MS: u64 = 300;
 const LOG_FLUSH_INTERVAL_MS: u64 = 40;
@@ -136,6 +138,7 @@ struct App {
     file_tree: FileTree,
     pdf_preview: Controller<PdfPreview>,
     current_file: Option<PathBuf>,
+    file_mtime: Option<SystemTime>,
     is_dirty: bool,
     close_dirty: Rc<Cell<bool>>,
     allow_close: Rc<Cell<bool>>,
@@ -227,6 +230,7 @@ enum AppCmdMsg {
         result: Result<GitStatus, String>,
     },
     SyncTexForwardFinished {
+        pdf_path: PathBuf,
         result: Result<SyncTexView, String>,
     },
     SyncTexInverseFinished {
@@ -264,6 +268,7 @@ enum AppMsg {
     ShowLoading(u64, PathBuf),
     Save,
     SaveAsDialog,
+    SaveAsCancelled,
     FileSaved(PathBuf),
     ModifiedChanged(bool),
     CloseRequested,
@@ -287,6 +292,7 @@ enum AppMsg {
     GitDisconnectConfirmed,
     GitPullRequested,
     GitPushRequested,
+    GitPushConfirmed(String),
     GitRefreshRequested,
     GitFileClicked(PathBuf),
     GitDebouncedRefresh(u64),
@@ -332,7 +338,7 @@ fn window_title(current_file: &Option<PathBuf>, is_dirty: bool) -> String {
         .as_ref()
         .and_then(|p| p.file_name())
         .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "Untitled.tex".to_string());
+        .unwrap_or_else(|| tr("Untitled.tex"));
 
     if is_dirty {
         format!("• {name}")
@@ -355,6 +361,20 @@ fn cursor_synctex_position(buffer: &sourceview5::Buffer) -> (usize, usize) {
 
 fn synctex_column_from_prefix(prefix: &str) -> usize {
     prefix.len() + 1
+}
+
+fn char_steps_for_byte_column(line: &str, column: usize) -> usize {
+    let target = column.saturating_sub(1);
+    let mut bytes = 0;
+    let mut steps = 0;
+    for ch in line.chars() {
+        if bytes >= target {
+            break;
+        }
+        bytes += ch.len_utf8();
+        steps += 1;
+    }
+    steps
 }
 
 fn cursor_line_col(buffer: &sourceview5::Buffer) -> (usize, usize) {
@@ -562,7 +582,7 @@ fn make_git_button() -> gtk::ToggleButton {
         }
     });
 
-    let label = gtk::Label::new(Some("git"));
+    let label = gtk::Label::new(Some(&tr("git")));
     label.add_css_class("panel-pill-label");
 
     content.append(&glyph);
@@ -839,7 +859,13 @@ impl Component for App {
 
                     gtk::Label {
                         #[watch]
-                        set_label: &format!("Ln {}, Col {}", model.cursor_line, model.cursor_col),
+                        set_label: &format!(
+                            "{} {}, {} {}",
+                            tr("Ln"),
+                            model.cursor_line,
+                            tr("Col"),
+                            model.cursor_col
+                        ),
                         add_css_class: "dim-label",
                         add_css_class: "caption",
                         add_css_class: "numeric",
@@ -886,7 +912,11 @@ impl Component for App {
 
                             gtk::Label {
                                 #[watch]
-                                set_label: if model.is_compiling { "cancel" } else { "compile" },
+                                set_label: &if model.is_compiling {
+                                    tr("cancel")
+                                } else {
+                                    tr("compile")
+                                },
                                 add_css_class: "panel-pill-label",
                             },
                         },
@@ -1240,6 +1270,7 @@ impl Component for App {
             file_tree,
             pdf_preview,
             current_file: None,
+            file_mtime: None,
             is_dirty: false,
             close_dirty,
             allow_close,
@@ -1470,6 +1501,12 @@ impl Component for App {
                 maximize_root.maximize();
             });
         }
+        let open_sender = sender.clone();
+        relm4::main_adw_application().connect_open(move |_, _files, _| {
+            for path in drain_open_files() {
+                open_sender.input(AppMsg::FileOpened(path));
+            }
+        });
         let startup_sender = sender.clone();
         glib::idle_add_local_once(move || {
             startup_sender.input(AppMsg::StartupRestore);
@@ -1582,7 +1619,7 @@ impl Component for App {
             AppMsg::StartupRestore => {
                 if let Some(pending) = recovery::pending() {
                     self.show_recovery_dialog(pending, &sender, root);
-                } else {
+                } else if self.pending_open.is_none() && self.current_file.is_none() {
                     self.restore_session_file(&sender);
                 }
             }
@@ -1823,12 +1860,18 @@ impl Component for App {
 
                 let save_sender = sender.clone();
                 dialog.save(Some(root), gio::Cancellable::NONE, move |res| {
-                    if let Ok(file) = res
-                        && let Some(path) = file.path()
-                    {
+                    let path = res.ok().and_then(|file| file.path());
+                    if let Some(path) = path {
                         save_sender.input(AppMsg::FileSaved(path));
+                    } else {
+                        save_sender.input(AppMsg::SaveAsCancelled);
                     }
                 });
+            }
+            AppMsg::SaveAsCancelled => {
+                self.pending_action = None;
+                self.pending_jump = None;
+                self.compile_after_save = false;
             }
             AppMsg::FileSaved(path) => {
                 let saved = self.save_to_path(path.clone());
@@ -1886,13 +1929,30 @@ impl Component for App {
                 self.confirm_disconnect(&sender, root);
             }
             AppMsg::GitDisconnectConfirmed => {
-                self.start_git_op(GitTaskKind::Disconnect, &sender, "Disconnecting…");
+                self.start_git_op(
+                    GitTaskKind::Disconnect,
+                    &sender,
+                    &tr("Disconnecting…"),
+                    None,
+                );
             }
             AppMsg::GitPullRequested => {
-                self.start_git_op(GitTaskKind::Pull, &sender, "Pulling changes…");
+                self.start_git_op(GitTaskKind::Pull, &sender, &tr("Pulling changes…"), None);
             }
             AppMsg::GitPushRequested => {
-                self.start_git_op(GitTaskKind::Push, &sender, "Pushing changes…");
+                if self.git_status.changes.is_empty() {
+                    self.start_git_op(GitTaskKind::Push, &sender, &tr("Pushing changes…"), None);
+                } else {
+                    self.confirm_push(&sender, root);
+                }
+            }
+            AppMsg::GitPushConfirmed(message) => {
+                self.start_git_op(
+                    GitTaskKind::Push,
+                    &sender,
+                    &tr("Pushing changes…"),
+                    Some(message),
+                );
             }
             AppMsg::GitRefreshRequested => {
                 self.git_need_fetch = true;
@@ -1961,11 +2021,11 @@ impl Component for App {
                 // Notify via GNOME / Notification portal when the window is unfocused.
                 if !root.is_active() && !cancelled {
                     let title = if success {
-                        "Compilation Succeeded"
+                        tr("Compilation Succeeded")
                     } else {
-                        "Compilation Failed"
+                        tr("Compilation Failed")
                     };
-                    let notification = gio::Notification::new(title);
+                    let notification = gio::Notification::new(&title);
                     notification.set_body(Some(&self.status_text));
                     let icon = gio::ThemedIcon::new(if success {
                         "emblem-ok-symbolic"
@@ -1984,9 +2044,10 @@ impl Component for App {
                     sender.input(AppMsg::ScheduleAutoSave);
                 }
             }
-            AppCmdMsg::SyncTexForwardFinished { result } => match result {
+            AppCmdMsg::SyncTexForwardFinished { pdf_path, result } => match result {
                 Ok(view) => {
                     self.pdf_preview.emit(PdfPreviewMsg::SyncTexForward {
+                        path: pdf_path,
                         page: view.page,
                         x: view.x,
                         y: view.y,
@@ -2072,17 +2133,17 @@ impl Component for App {
                         self.source_control.set_busy(false, "");
                         match kind {
                             GitTaskKind::Connect => {
-                                self.status_text = "Connected to Git repository".to_string();
+                                self.status_text = tr("Connected to Git repository");
                             }
                             GitTaskKind::Disconnect => {
                                 self.git_auth = None;
-                                self.status_text = "Disconnected from Git remote".to_string();
+                                self.status_text = tr("Disconnected from Git remote");
                             }
                             GitTaskKind::Pull => {
-                                self.status_text = "Pulled changes from origin".to_string();
+                                self.status_text = tr("Pulled changes from origin");
                             }
                             GitTaskKind::Push => {
-                                self.status_text = "Pushed changes to origin".to_string();
+                                self.status_text = tr("Pushed changes to origin");
                             }
                         }
                         if matches!(kind, GitTaskKind::Connect | GitTaskKind::Pull) {
@@ -2098,7 +2159,8 @@ impl Component for App {
                             .set_status(&self.git_status, project.as_deref(), None);
                         self.source_control.set_busy(false, "");
                         self.source_control.set_error(&err);
-                        self.status_text = format!("Git {} failed", kind.label());
+                        self.status_text =
+                            format!("{} {} {}", tr("Git"), kind.label(), tr("failed"));
                         self.append_log(&format!("\nGit {} failed:\n{err}\n", kind.label()));
                         if project.is_some() {
                             // A failed push/pull/connect may still have changed
@@ -2243,6 +2305,7 @@ impl App {
         self.is_compiling = false;
         self.buffer.set_modified(false);
         self.current_file = Some(path.to_path_buf());
+        self.file_mtime = read_file_mtime(path);
         self.is_dirty = false;
         self.close_dirty.set(false);
         self.status_text = tr("Opened file");
@@ -2277,9 +2340,9 @@ impl App {
 
     fn report_file_open_error(&mut self, _path: &Path, err: std::io::Error) {
         self.status_text = if err.kind() == std::io::ErrorKind::InvalidData {
-            "Cannot open binary file as text".to_string()
+            tr("Cannot open binary file as text")
         } else {
-            format!("Failed to open file: {err}")
+            format!("{}: {err}", tr("Failed to open file"))
         };
     }
 
@@ -2404,14 +2467,14 @@ impl App {
                     generation,
                     success: false,
                     cancelled: false,
-                    message: format!("latexmk failed (exit code {:?})", res.exit_code),
+                    message: format!("{} {:?}", tr("latexmk failed (exit code)"), res.exit_code),
                     pdf_path: None,
                 },
                 Err(err) => AppCmdMsg::CompileFinished {
                     generation,
                     success: false,
                     cancelled: false,
-                    message: format!("Compile error: {err}"),
+                    message: format!("{}: {err}", tr("Compile error")),
                     pdf_path: None,
                 },
             };
@@ -2554,8 +2617,10 @@ impl App {
             return;
         }
         if self.is_dirty {
-            let message =
-                format!("Current file has unsaved changes and was not reloaded after {operation}.");
+            let message = format!(
+                "{} {operation}.",
+                tr("Current file has unsaved changes and was not reloaded after")
+            );
             self.status_text = message.clone();
             self.append_log(&format!("\n{message}\n"));
             return;
@@ -2572,12 +2637,13 @@ impl App {
             self.source_control
                 .set_status(&self.git_status, project.as_deref(), None);
             self.source_control
-                .set_error("Open a project folder first.");
+                .set_error(&tr("Open a project folder first."));
             return;
         };
         let url = request.url.trim().to_string();
         if url.is_empty() {
-            self.source_control.set_error("Repository URL is required.");
+            self.source_control
+                .set_error(&tr("Repository URL is required."));
             return;
         }
         let branch = request.branch.trim().to_string();
@@ -2592,7 +2658,7 @@ impl App {
         self.git_need_fetch = false;
         self.git_refresh_gen = self.git_refresh_gen.wrapping_add(1);
         self.source_control
-            .set_busy(true, "Connecting to repository…");
+            .set_busy(true, &tr("Connecting to repository…"));
 
         self.git_op_gen = self.git_op_gen.wrapping_add(1);
         let generation = self.git_op_gen;
@@ -2608,7 +2674,13 @@ impl App {
         });
     }
 
-    fn start_git_op(&mut self, kind: GitTaskKind, sender: &ComponentSender<Self>, label: &str) {
+    fn start_git_op(
+        &mut self,
+        kind: GitTaskKind,
+        sender: &ComponentSender<Self>,
+        label: &str,
+        commit_message: Option<String>,
+    ) {
         if self.git_busy {
             return;
         }
@@ -2617,7 +2689,7 @@ impl App {
             self.source_control
                 .set_status(&self.git_status, project.as_deref(), None);
             self.source_control
-                .set_error("Open a project folder first.");
+                .set_error(&tr("Open a project folder first."));
             return;
         };
         if kind == GitTaskKind::Push
@@ -2626,7 +2698,7 @@ impl App {
             && !self.save_to_path(path)
         {
             self.source_control
-                .set_error("Could not save the current file before pushing.");
+                .set_error(&tr("Could not save the current file before pushing."));
             return;
         }
 
@@ -2642,7 +2714,11 @@ impl App {
             let result = match kind {
                 GitTaskKind::Disconnect => rutex_git::disconnect(&dir),
                 GitTaskKind::Pull => rutex_git::pull(&dir, auth.as_ref()),
-                GitTaskKind::Push => rutex_git::push(&dir, auth.as_ref()),
+                GitTaskKind::Push => rutex_git::push_with_message(
+                    &dir,
+                    auth.as_ref(),
+                    commit_message.as_deref().unwrap_or("Update from RuTex"),
+                ),
                 GitTaskKind::Connect => unreachable!(),
             }
             .map_err(|err| err.to_string());
@@ -2652,6 +2728,52 @@ impl App {
                 result,
             }
         });
+    }
+
+    fn confirm_push(&self, sender: &ComponentSender<Self>, root: &adw::ApplicationWindow) {
+        let changed = self.git_status.changes.len();
+        let files = self
+            .git_status
+            .changes
+            .iter()
+            .take(5)
+            .map(|change| change.path.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("\n");
+        let body = if changed > 5 {
+            format!(
+                "{}\n{files}\n…",
+                tr("The following changes will be committed and pushed:")
+            )
+        } else {
+            format!(
+                "{}\n{files}",
+                tr("The following changes will be committed and pushed:")
+            )
+        };
+        let message_entry = gtk::Entry::builder()
+            .text("Update from RuTex")
+            .hexpand(true)
+            .build();
+        let form = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        form.append(&entry_field(&tr("Commit message"), &message_entry));
+        let dialog = adw::AlertDialog::builder()
+            .heading(tr("Commit and Push?"))
+            .body(body)
+            .extra_child(&form)
+            .close_response("cancel")
+            .default_response("push")
+            .build();
+        dialog.add_response("cancel", &tr("Cancel"));
+        dialog.add_response("push", &tr("Commit and Push"));
+        dialog.set_response_appearance("push", adw::ResponseAppearance::Suggested);
+        let response_sender = sender.clone();
+        dialog.connect_response(None, move |_dialog, response| {
+            if response == "push" {
+                response_sender.input(AppMsg::GitPushConfirmed(message_entry.text().to_string()));
+            }
+        });
+        dialog.present(Some(root));
     }
 
     fn show_connect_dialog(&self, sender: &ComponentSender<Self>, root: &adw::ApplicationWindow) {
@@ -2671,19 +2793,19 @@ impl App {
             .text(&default_branch)
             .build();
         let user_entry = gtk::Entry::builder()
-            .placeholder_text("Username (optional)")
+            .placeholder_text(tr("Username (optional)"))
             .build();
         let token_entry = gtk::Entry::builder()
-            .placeholder_text("Personal access token / password (optional)")
+            .placeholder_text(tr("Personal access token / password (optional)"))
             .visibility(false)
             .input_purpose(gtk::InputPurpose::Password)
             .build();
 
         let form = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        form.append(&entry_field("Repository URL", &url_entry));
-        form.append(&entry_field("Branch", &branch_entry));
-        form.append(&entry_field("Username (optional)", &user_entry));
-        form.append(&entry_field("Access token (optional)", &token_entry));
+        form.append(&entry_field(&tr("Repository URL"), &url_entry));
+        form.append(&entry_field(&tr("Branch"), &branch_entry));
+        form.append(&entry_field(&tr("Username (optional)"), &user_entry));
+        form.append(&entry_field(&tr("Access token (optional)"), &token_entry));
 
         let dialog = adw::AlertDialog::builder()
             .heading(tr("Connect Git Repository"))
@@ -2788,7 +2910,7 @@ impl App {
         let title = adw::WindowTitle::builder().title(tr("Settings")).build();
         header.set_title_widget(Some(&title));
         let close_button = gtk::Button::from_icon_name("window-close-symbolic");
-        close_button.set_tooltip_text(Some("Close"));
+        close_button.set_tooltip_text(Some(&tr("Close")));
         close_button.add_css_class("flat");
         header.pack_end(&close_button);
 
@@ -2839,12 +2961,12 @@ impl App {
         let dialog = adw::AboutDialog::builder()
             .application_name("RuTex")
             .application_icon("org.rutex.RuTex")
-            .developer_name("RuTex Contributors")
+            .developer_name(tr("RuTex Contributors"))
             .version(APP_VERSION)
-            .comments("A GNOME-native LaTeX editor written in Rust.")
+            .comments(tr("A GNOME-native LaTeX editor written in Rust."))
             .website("https://github.com/dontlookherepls/RuTex")
             .issue_url("https://github.com/dontlookherepls/RuTex/issues")
-            .copyright("© 2026 RuTex Contributors")
+            .copyright(tr("© 2026 RuTex Contributors"))
             .license_type(gtk::License::Gpl30)
             .release_notes_version(APP_VERSION)
             .release_notes("<p>Added persistent settings and session restore, cancellable builds with temporary build directories, crash recovery snapshots, anchored PDF scrolling, SyncTeX forward and inverse search, clickable diagnostics, Italian translations, and additional automated regression tests.</p>")
@@ -3027,8 +3149,25 @@ impl App {
             self.status_text = tr("Compile the document before using SyncTeX");
             return;
         }
+        let synctex_gz = tex_file.with_extension("synctex.gz");
+        let synctex_plain = tex_file.with_extension("synctex");
+        if !synctex_gz.is_file() && !synctex_plain.is_file() {
+            self.status_text = tr("No SyncTeX data for this document; recompile it");
+            return;
+        }
+        if let (Ok(pdf_time), Ok(tex_time)) = (
+            fs::metadata(&pdf_path).and_then(|meta| meta.modified()),
+            fs::metadata(&tex_file).and_then(|meta| meta.modified()),
+        ) && pdf_time < tex_time
+        {
+            self.status_text =
+                tr("The PDF is older than the source; recompile before using SyncTeX");
+            return;
+        }
         let (line, column) = cursor_synctex_position(&self.buffer);
+        let result_pdf = pdf_path.clone();
         sender.spawn_oneshot_command(move || AppCmdMsg::SyncTexForwardFinished {
+            pdf_path: result_pdf,
             result: synctex::forward_search(&pdf_path, &tex_file, line, column),
         });
     }
@@ -3047,10 +3186,18 @@ impl App {
     }
 
     fn auto_save_to_path(&mut self, path: PathBuf) {
+        if let (Some(known), Some(current)) = (self.file_mtime, read_file_mtime(&path))
+            && file_mtime_is_newer(current, known)
+        {
+            let _ = self.write_recovery_snapshot(Some(&path));
+            self.status_text = tr("File changed on disk; recovery snapshot saved");
+            return;
+        }
         if write_buffer_to_file(&self.buffer, &path).is_ok() {
             self.buffer.set_modified(false);
             self.is_dirty = false;
             self.close_dirty.set(false);
+            self.file_mtime = read_file_mtime(&path);
             self.status_text = tr("Auto-saved");
             recovery::clear();
         } else {
@@ -3120,6 +3267,7 @@ impl App {
         self.is_dirty = true;
         self.close_dirty.set(true);
         self.current_file = original_path.clone();
+        self.file_mtime = original_path.as_deref().and_then(read_file_mtime);
         if let Some(path) = original_path {
             if self.file_tree.current_root().is_none()
                 && let Some(parent) = path.parent()
@@ -3134,6 +3282,10 @@ impl App {
     }
 
     fn restore_session_file(&mut self, sender: &ComponentSender<Self>) {
+        if let Some(path) = drain_open_files().into_iter().find(|path| path.is_file()) {
+            sender.input(AppMsg::FileOpened(path));
+            return;
+        }
         let settings = self.settings.get();
         let mut candidates = Vec::new();
         if !settings.last_file.is_empty() {
@@ -3206,7 +3358,10 @@ impl App {
             return;
         };
         iter.set_line_offset(0);
-        for _ in 0..column.saturating_sub(1) {
+        let mut line_end = iter;
+        line_end.forward_to_line_end();
+        let line_text = self.buffer.text(&iter, &line_end, true);
+        for _ in 0..char_steps_for_byte_column(&line_text, column) {
             if !iter.forward_char() {
                 break;
             }
@@ -3224,6 +3379,7 @@ impl App {
                 let file_changed = self.current_file.as_ref() != Some(&path);
                 self.buffer.set_modified(false);
                 self.current_file = Some(path.clone());
+                self.file_mtime = read_file_mtime(&path);
                 self.is_dirty = false;
                 self.close_dirty.set(false);
                 self.status_text = tr("Saved");
@@ -3244,6 +3400,14 @@ impl App {
             }
         }
     }
+}
+
+fn read_file_mtime(path: &Path) -> Option<SystemTime> {
+    fs::metadata(path).and_then(|meta| meta.modified()).ok()
+}
+
+fn file_mtime_is_newer(current: SystemTime, known: SystemTime) -> bool {
+    current > known
 }
 
 fn add_settings_switch(
@@ -3303,10 +3467,22 @@ fn apply_editor_style_scheme(buffer: &sourceview5::Buffer, dark_editor: bool) {
 fn main() {
     if std::env::args().any(|arg| arg == "--check-i18n") {
         i18n::init();
-        println!("{}", tr("Settings"));
+        for message in ["Settings", "Open Folder", "Source Control"] {
+            println!("{}", tr(message));
+        }
         return;
     }
     let app = RelmApp::new("org.rutex.RuTex");
+    let gapp = relm4::main_adw_application();
+    gapp.set_flags(gio::ApplicationFlags::HANDLES_OPEN);
+    gapp.connect_open(|app, files, _| {
+        for file in files {
+            if let Some(path) = file.path() {
+                enqueue_open_file(path);
+            }
+        }
+        app.activate();
+    });
     relm4::main_adw_application().connect_startup(|_| {
         i18n::init();
         if let Some(settings) = gtk::Settings::default() {
@@ -3327,5 +3503,16 @@ mod tests {
     fn synctex_column_uses_utf8_bytes_and_handles_tabs() {
         assert_eq!(synctex_column_from_prefix(""), 1);
         assert_eq!(synctex_column_from_prefix("\té"), 4);
+        assert_eq!(char_steps_for_byte_column("abc", 1), 0);
+        assert_eq!(char_steps_for_byte_column("abc", 3), 2);
+        assert_eq!(char_steps_for_byte_column("\té", 4), 2);
+    }
+
+    #[test]
+    fn detects_external_file_changes() {
+        let known = SystemTime::UNIX_EPOCH + Duration::from_secs(100);
+        assert!(!file_mtime_is_newer(known, known));
+        assert!(file_mtime_is_newer(known + Duration::from_secs(1), known));
+        assert!(!file_mtime_is_newer(known - Duration::from_secs(1), known));
     }
 }

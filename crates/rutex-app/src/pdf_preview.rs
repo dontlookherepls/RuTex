@@ -23,7 +23,7 @@ const MAX_ZOOM: f64 = MAX_PDF_ZOOM;
 const ZOOM_STEP: f64 = 0.15;
 const DEFAULT_ZOOM: f64 = crate::settings::DEFAULT_PDF_ZOOM;
 const ZOOM_RENDER_DELAY_MS: u64 = 140;
-const MAX_RENDER_PIXELS: f64 = 2_500_000.0;
+const MAX_RENDER_PIXELS: f64 = 2_000_000.0;
 const FIT_WIDTH_SCROLLBAR_GUARD: f64 = 1.0;
 const WORKER_POLL_INTERVAL_MS: u64 = 4;
 const MAX_IN_FLIGHT_RENDERS: usize = 2;
@@ -453,9 +453,10 @@ fn load_worker_document(path: &PathBuf) -> Result<(poppler::Document, Vec<(f64, 
     let n = doc.n_pages().max(0) as usize;
     let mut page_sizes = Vec::with_capacity(n);
     for i in 0..n {
-        if let Some(page) = doc.page(i as i32) {
-            page_sizes.push(page.size());
-        }
+        let page = doc
+            .page(i as i32)
+            .ok_or_else(|| format!("Failed to read PDF page {}", i + 1))?;
+        page_sizes.push(page.size());
     }
     Ok((doc, page_sizes))
 }
@@ -770,6 +771,7 @@ pub struct PdfPreview {
     zoom: f64,
     error_message: Option<String>,
     pending_load: Option<PendingLoad>,
+    pending_synctex: Option<(PathBuf, usize, f64, f64)>,
     settings: SettingsStore,
 }
 
@@ -794,6 +796,7 @@ pub enum PdfPreviewMsg {
         result: Result<Vec<(f64, f64)>, String>,
     },
     SyncTexForward {
+        path: PathBuf,
         page: usize,
         x: f64,
         y: f64,
@@ -801,6 +804,7 @@ pub enum PdfPreviewMsg {
     ZoomIn,
     ZoomOut,
     ZoomFitWidth,
+    ViewportResized,
     SetThemeMatch(bool),
     OpenExternal,
     ShowInFolder,
@@ -825,17 +829,19 @@ impl SimpleComponent for PdfPreview {
                 add_named[Some("empty")] = &adw::StatusPage {
                     set_icon_name: Some("application-pdf-symbolic"),
                     #[watch]
-                    set_title: if model.error_message.is_some() {
-                        "Unable to Render PDF"
+                    set_title: &if model.error_message.is_some() {
+                        tr("Unable to Render PDF")
                     } else {
-                        "PDF Preview"
+                        tr("PDF Preview")
                     },
                     #[watch]
                     set_description: Some(
                         model
                             .error_message
                             .as_deref()
-                            .unwrap_or("Compile your LaTeX document to preview the generated PDF here.")
+                            .unwrap_or(&tr(
+                                "Compile your LaTeX document to preview the generated PDF here.",
+                            ))
                     ),
                 },
 
@@ -1132,6 +1138,7 @@ impl SimpleComponent for PdfPreview {
             zoom: initial_zoom,
             error_message: None,
             pending_load: None,
+            pending_synctex: None,
             settings,
         };
 
@@ -1140,6 +1147,18 @@ impl SimpleComponent for PdfPreview {
         model.scroll = stack
             .child_by_name("pdf")
             .and_then(|child| child.downcast::<gtk::ScrolledWindow>().ok());
+        if let Some(scrolled) = &model.scroll {
+            let resize_sender = sender.clone();
+            scrolled
+                .hadjustment()
+                .connect_notify_local(Some("page-size"), move |_, _| {
+                    resize_sender.input(PdfPreviewMsg::ViewportResized);
+                });
+            let resize_sender = sender.clone();
+            scrolled.connect_notify_local(Some("width"), move |_, _| {
+                resize_sender.input(PdfPreviewMsg::ViewportResized);
+            });
+        }
         stack.set_visible_child_name("empty");
 
         ComponentParts { model, widgets }
@@ -1170,8 +1189,19 @@ impl SimpleComponent for PdfPreview {
             PdfPreviewMsg::DocumentLoaded { version, result } => {
                 self.finish_load(version, result, &sender);
             }
-            PdfPreviewMsg::SyncTexForward { page, x, y } => {
-                self.scroll_to_synctex(page, x, y);
+            PdfPreviewMsg::SyncTexForward { path, page, x, y } => {
+                if self.current_path.as_ref() == Some(&path) && self.pending_load.is_none() {
+                    self.scroll_to_synctex(page, x, y);
+                } else if path.is_file() {
+                    let already_loading = self
+                        .pending_load
+                        .as_ref()
+                        .is_some_and(|pending| pending.path == path);
+                    self.pending_synctex = Some((path.clone(), page, x, y));
+                    if !already_loading {
+                        self.start_load(path);
+                    }
+                }
             }
             PdfPreviewMsg::ZoomIn => {
                 self.settings
@@ -1188,6 +1218,14 @@ impl SimpleComponent for PdfPreview {
                     self.settings
                         .update(|settings| settings.pdf_fit_width = true);
                     self.set_zoom(zoom);
+                }
+            }
+            PdfPreviewMsg::ViewportResized => {
+                if self.settings.get().pdf_fit_width
+                    && let Some(zoom) = self.fit_to_width_zoom()
+                    && (self.zoom - zoom).abs() > 0.0005
+                {
+                    self.set_zoom_internal(zoom, false);
                 }
             }
             PdfPreviewMsg::SetThemeMatch(active) => {
@@ -1272,7 +1310,7 @@ impl PdfPreview {
         if !sent {
             self.pending_load = None;
             self.page_count = 0;
-            self.error_message = Some("Failed to start PDF renderer".to_string());
+            self.error_message = Some(tr("Failed to start PDF renderer"));
             self.stack.set_visible_child_name("empty");
             self.drawing_area.queue_draw();
             return;
@@ -1322,6 +1360,7 @@ impl PdfPreview {
                     });
                     (dims.0, dims.1, target_scroll)
                 };
+                let loaded_path = pending.path.clone();
                 self.current_path = Some(pending.path);
                 self.page_count = n;
                 self.error_message = None;
@@ -1332,6 +1371,12 @@ impl PdfPreview {
                 if let Some(value) = target_scroll {
                     self.restore_scroll(value);
                 }
+                if let Some((path, page, x, y)) = self.pending_synctex.clone()
+                    && path == loaded_path
+                {
+                    self.pending_synctex = None;
+                    self.scroll_to_synctex(page, x, y);
+                }
                 let _ = sender.output(PdfPreviewOutput::PageCount(n));
             }
             Err(err) => {
@@ -1341,9 +1386,10 @@ impl PdfPreview {
                     state.pdf_path = Some(pending.path.clone());
                     state.invalidate_cache();
                 }
+                self.pending_synctex = None;
                 self.current_path = Some(pending.path);
                 self.page_count = 0;
-                self.error_message = Some(format!("Failed to load PDF: {err}"));
+                self.error_message = Some(format!("{}: {err}", tr("Failed to load PDF")));
                 self.stack.set_visible_child_name("empty");
                 self.drawing_area.queue_draw();
                 let _ = sender.output(PdfPreviewOutput::PageCount(0));
@@ -1446,6 +1492,10 @@ impl PdfPreview {
     }
 
     fn set_zoom(&mut self, zoom: f64) {
+        self.set_zoom_internal(zoom, true);
+    }
+
+    fn set_zoom_internal(&mut self, zoom: f64, save_now: bool) {
         self.zoom = zoom;
         let mut state = self.state.borrow_mut();
         state.zoom = zoom;
@@ -1465,7 +1515,11 @@ impl PdfPreview {
         self.update_content_size(w, h);
         self.drawing_area.queue_draw();
         self.settings.update(|settings| settings.pdf_zoom = zoom);
-        self.settings.save_now();
+        if save_now {
+            self.settings.save_now();
+        } else {
+            self.settings.schedule_save();
+        }
 
         let render_state = Rc::clone(&self.state);
         let render_area = self.drawing_area.clone();
@@ -1535,6 +1589,15 @@ mod tests {
         assert_eq!(hit.0, 1);
         assert!((hit.1 - 0.0).abs() < f64::EPSILON);
         assert!((hit.2 - 75.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn surface_from_pixels_validates_dimensions_and_length() {
+        assert!(surface_from_pixels(0, 1, Vec::new()).is_none());
+        assert!(surface_from_pixels(2, 2, vec![0; 15]).is_none());
+        let surface = surface_from_pixels(2, 2, vec![0; 16]).expect("valid RGBA buffer");
+        assert_eq!(surface.width(), 2);
+        assert_eq!(surface.height(), 2);
     }
 
     #[test]

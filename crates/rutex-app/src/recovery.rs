@@ -53,7 +53,7 @@ pub fn write_meta(original_path: Option<&Path>) -> std::io::Result<()> {
     let text = original_path
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_default();
-    let temp = meta_path.with_extension("txt.tmp");
+    let temp = meta_path.with_file_name(format!("meta.{}.tmp", std::process::id()));
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -134,5 +134,18 @@ mod tests {
         assert!(!original_is_newer(recovery, recovery));
         assert!(original_is_newer(newer, recovery));
         assert!(!original_is_newer(older, recovery));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restrict_file_permissions_sets_owner_only_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let path =
+            std::env::temp_dir().join(format!("rutex-recovery-perm-{}.txt", std::process::id()));
+        fs::write(&path, "secret").unwrap();
+        restrict_file_permissions(&path);
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let _ = fs::remove_file(path);
     }
 }

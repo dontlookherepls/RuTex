@@ -9,7 +9,8 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Error returned by a Git operation. The string is safe to show in the UI.
 #[derive(Debug, Clone, thiserror::Error)]
@@ -119,23 +120,60 @@ const LATEX_GITIGNORE: &str = "\
 *.vrb
 ";
 
-fn askpass_script() -> Option<&'static PathBuf> {
-    static SCRIPT: OnceLock<Option<PathBuf>> = OnceLock::new();
-    SCRIPT
-        .get_or_init(|| {
-            let path =
-                std::env::temp_dir().join(format!("rutex-git-askpass-{}.sh", std::process::id()));
-            fs::write(&path, ASKPASS_SCRIPT).ok()?;
+struct AskpassScript {
+    path: PathBuf,
+}
+
+impl AskpassScript {
+    fn create() -> std::io::Result<Self> {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or_default();
+        for attempt in 0..64u64 {
+            let id = COUNTER.fetch_add(1, Ordering::Relaxed) + attempt;
+            let path = std::env::temp_dir().join(format!(
+                "rutex-git-askpass-{}-{nonce}-{id}.sh",
+                std::process::id()
+            ));
+            let mut options = fs::OpenOptions::new();
+            options.write(true).create_new(true);
             #[cfg(unix)]
             {
-                use std::os::unix::fs::PermissionsExt;
-                let mut perms = fs::metadata(&path).ok()?.permissions();
-                perms.set_mode(0o700);
-                fs::set_permissions(&path, perms).ok()?;
+                use std::os::unix::fs::OpenOptionsExt;
+                options.mode(0o700);
             }
-            Some(path)
-        })
-        .as_ref()
+            match options.open(&path) {
+                Ok(mut file) => {
+                    file.write_all(ASKPASS_SCRIPT.as_bytes())?;
+                    file.flush()?;
+                    #[cfg(unix)]
+                    {
+                        use std::os::unix::fs::PermissionsExt;
+                        fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+                    }
+                    return Ok(Self { path });
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(err) => return Err(err),
+            }
+        }
+        Err(std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            "could not create private askpass script",
+        ))
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for AskpassScript {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
 }
 
 fn effective_username(auth: &GitAuth) -> String {
@@ -147,7 +185,12 @@ fn effective_username(auth: &GitAuth) -> String {
     }
 }
 
-fn git_command(dir: &Path, args: &[&str], auth: Option<&GitAuth>) -> Command {
+fn git_command(
+    dir: &Path,
+    args: &[&str],
+    auth: Option<&GitAuth>,
+    askpass: Option<&Path>,
+) -> Command {
     let mut cmd = Command::new("git");
     cmd.current_dir(dir)
         .args(args)
@@ -162,7 +205,7 @@ fn git_command(dir: &Path, args: &[&str], auth: Option<&GitAuth>) -> Command {
 
     if let Some(auth) = auth
         && !auth.token.is_empty()
-        && let Some(script) = askpass_script()
+        && let Some(script) = askpass
     {
         cmd.env("GIT_ASKPASS", script)
             .env("SSH_ASKPASS", script)
@@ -175,7 +218,17 @@ fn git_command(dir: &Path, args: &[&str], auth: Option<&GitAuth>) -> Command {
 }
 
 fn run_git(dir: &Path, args: &[&str], auth: Option<&GitAuth>) -> Result<Output> {
-    git_command(dir, args, auth).output().map_err(|err| {
+    let askpass = if auth.is_some_and(|auth| !auth.token.is_empty()) {
+        Some(
+            AskpassScript::create()
+                .map_err(|err| GitError(format!("Failed to prepare Git credentials: {err}")))?,
+        )
+    } else {
+        None
+    };
+    let output = git_command(dir, args, auth, askpass.as_ref().map(AskpassScript::path)).output();
+    drop(askpass);
+    output.map_err(|err| {
         if err.kind() == std::io::ErrorKind::NotFound {
             GitError("Git is not installed or not available on PATH.".to_string())
         } else {
@@ -255,6 +308,30 @@ fn local_branch_exists(root: &Path, branch: &str) -> bool {
 }
 
 fn redact_url(url: &str) -> String {
+    for scheme in ["https://", "http://", "ssh://"] {
+        if let Some(rest) = url.strip_prefix(scheme) {
+            let (authority, tail) = match rest.find('/') {
+                Some(idx) => (&rest[..idx], &rest[idx..]),
+                None => (rest, ""),
+            };
+            if let Some((userinfo, host)) = authority.rsplit_once('@') {
+                if scheme == "ssh://" {
+                    if let Some((user, _secret)) = userinfo.split_once(':')
+                        && !user.is_empty()
+                    {
+                        return format!("{scheme}{user}@{host}{tail}");
+                    }
+                    return format!("{scheme}{authority}{tail}");
+                }
+                return format!("{scheme}{host}{tail}");
+            }
+            return format!("{scheme}{authority}{tail}");
+        }
+    }
+    url.to_string()
+}
+
+fn strip_url_credentials(url: &str) -> String {
     for scheme in ["https://", "http://"] {
         if let Some(rest) = url.strip_prefix(scheme) {
             let (authority, tail) = match rest.find('/') {
@@ -268,85 +345,43 @@ fn redact_url(url: &str) -> String {
     url.to_string()
 }
 
-fn split_http_url(url: &str) -> Option<(&str, &str)> {
-    let (protocol, rest) = if let Some(rest) = url.strip_prefix("https://") {
-        ("https", rest)
-    } else {
-        let rest = url.strip_prefix("http://")?;
-        ("http", rest)
-    };
-    let authority = rest.split('/').next()?;
-    let host = authority.rsplit('@').next()?;
-    (!host.is_empty()).then_some((protocol, host))
-}
-
-fn store_credentials(url: &str, username: &str, token: &str) {
-    let Some((protocol, host)) = split_http_url(url) else {
-        return;
-    };
-    let Ok(mut child) = Command::new("git")
-        .args(["credential", "approve"])
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-    else {
-        return;
-    };
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = write!(
-            stdin,
-            "protocol={protocol}\nhost={host}\nusername={username}\npassword={token}\n\n"
-        );
+fn path_from_bytes(bytes: &[u8]) -> PathBuf {
+    #[cfg(unix)]
+    {
+        use std::ffi::OsString;
+        use std::os::unix::ffi::OsStringExt;
+        PathBuf::from(OsString::from_vec(bytes.to_vec()))
     }
-    let _ = child.wait();
+    #[cfg(not(unix))]
+    {
+        PathBuf::from(String::from_utf8_lossy(bytes).into_owned())
+    }
 }
 
-fn parse_v2_ordinary(rest: &str) -> Option<(&str, PathBuf)> {
-    // XY sub mH mI mW hH hI path
-    let mut parts = rest.splitn(8, ' ');
+fn parse_status_entry(rest: &[u8], fields_before_path: usize) -> Option<(&[u8], PathBuf)> {
+    let mut parts = rest.splitn(fields_before_path + 1, |byte| *byte == b' ');
     let xy = parts.next()?;
-    for _ in 0..6 {
+    for _ in 1..fields_before_path {
         parts.next()?;
     }
     let path = parts.next()?;
-    Some((xy, PathBuf::from(path)))
+    (!path.is_empty()).then(|| (xy, path_from_bytes(path)))
 }
 
-fn parse_v2_renamed(rest: &str) -> Option<(&str, PathBuf)> {
-    // XY sub mH mI mW hH hI Xscore path
-    let mut parts = rest.splitn(9, ' ');
-    let xy = parts.next()?;
-    for _ in 0..7 {
-        parts.next()?;
-    }
-    let path = parts.next()?;
-    Some((xy, PathBuf::from(path)))
+fn strip_bytes<'a>(entry: &'a [u8], prefix: &[u8]) -> Option<&'a [u8]> {
+    entry.strip_prefix(prefix)
 }
 
-fn parse_v2_unmerged(rest: &str) -> Option<(&str, PathBuf)> {
-    // XY sub m1 m2 m3 mW h1 h2 h3 path
-    let mut parts = rest.splitn(10, ' ');
-    let xy = parts.next()?;
-    for _ in 0..8 {
-        parts.next()?;
-    }
-    let path = parts.next()?;
-    Some((xy, PathBuf::from(path)))
-}
-
-fn classify_xy(xy: &str) -> ChangeKind {
-    let mut chars = xy.chars();
-    let x = chars.next().unwrap_or('.');
-    let y = chars.next().unwrap_or('.');
-    if x == 'U' || y == 'U' || (x == 'A' && y == 'A') || (x == 'D' && y == 'D') {
+fn classify_xy(xy: &[u8]) -> ChangeKind {
+    let x = xy.first().copied().unwrap_or(b'.');
+    let y = xy.get(1).copied().unwrap_or(b'.');
+    if x == b'U' || y == b'U' || (x == b'A' && y == b'A') || (x == b'D' && y == b'D') {
         ChangeKind::Conflicted
-    } else if x == 'R' || y == 'R' || x == 'C' || y == 'C' {
+    } else if x == b'R' || y == b'R' || x == b'C' || y == b'C' {
         ChangeKind::Renamed
-    } else if x == 'D' || y == 'D' {
+    } else if x == b'D' || y == b'D' {
         ChangeKind::Deleted
-    } else if x == 'A' {
+    } else if x == b'A' {
         ChangeKind::Added
     } else {
         ChangeKind::Modified
@@ -377,8 +412,7 @@ pub fn status(dir: &Path) -> Result<GitStatus> {
         ..Default::default()
     };
 
-    let raw = String::from_utf8_lossy(&out.stdout);
-    let entries: Vec<&str> = raw.split('\0').collect();
+    let entries: Vec<&[u8]> = out.stdout.split(|byte| *byte == 0).collect();
     let mut i = 0;
     while i < entries.len() {
         let entry = entries[i];
@@ -386,37 +420,43 @@ pub fn status(dir: &Path) -> Result<GitStatus> {
         if entry.is_empty() {
             continue;
         }
-        if let Some(rest) = entry.strip_prefix("# branch.head ") {
-            let name = rest.trim();
+        if let Some(rest) = strip_bytes(entry, b"# branch.head ") {
+            let name = String::from_utf8_lossy(rest);
+            let name = name.trim();
             if !name.is_empty() && name != "(detached)" {
                 status.branch = Some(name.to_string());
             } else if name == "(detached)" {
                 status.branch = Some("detached HEAD".to_string());
             }
-        } else if let Some(rest) = entry.strip_prefix("# branch.oid ") {
-            status.has_commits = !rest.trim().starts_with("(initial)");
-        } else if let Some(rest) = entry.strip_prefix("# branch.upstream ") {
-            let name = rest.trim();
+        } else if let Some(rest) = strip_bytes(entry, b"# branch.oid ") {
+            status.has_commits = !String::from_utf8_lossy(rest)
+                .trim()
+                .starts_with("(initial)");
+        } else if let Some(rest) = strip_bytes(entry, b"# branch.upstream ") {
+            let name = String::from_utf8_lossy(rest);
+            let name = name.trim();
             if !name.is_empty() {
                 status.upstream = Some(name.to_string());
             }
-        } else if let Some(rest) = entry.strip_prefix("# branch.ab ") {
-            for token in rest.split_whitespace() {
+        } else if let Some(rest) = strip_bytes(entry, b"# branch.ab ") {
+            for token in String::from_utf8_lossy(rest).split_whitespace() {
                 if let Some(n) = token.strip_prefix('+') {
                     status.ahead = n.parse().unwrap_or(0);
                 } else if let Some(n) = token.strip_prefix('-') {
                     status.behind = n.parse().unwrap_or(0);
                 }
             }
-        } else if let Some(rest) = entry.strip_prefix("1 ") {
-            if let Some((xy, path)) = parse_v2_ordinary(rest) {
+        } else if let Some(rest) = strip_bytes(entry, b"1 ") {
+            // XY sub mH mI mW hH hI path
+            if let Some((xy, path)) = parse_status_entry(rest, 7) {
                 status.changes.push(ChangedFile {
                     path,
                     kind: classify_xy(xy),
                 });
             }
-        } else if let Some(rest) = entry.strip_prefix("2 ") {
-            if let Some((xy, path)) = parse_v2_renamed(rest) {
+        } else if let Some(rest) = strip_bytes(entry, b"2 ") {
+            // XY sub mH mI mW hH hI Xscore path
+            if let Some((xy, path)) = parse_status_entry(rest, 8) {
                 status.changes.push(ChangedFile {
                     path,
                     kind: classify_xy(xy),
@@ -426,23 +466,22 @@ pub fn status(dir: &Path) -> Result<GitStatus> {
             if i < entries.len() {
                 i += 1;
             }
-        } else if let Some(rest) = entry.strip_prefix("u ") {
-            if let Some((_xy, path)) = parse_v2_unmerged(rest) {
+        } else if let Some(rest) = strip_bytes(entry, b"u ") {
+            // XY sub m1 m2 m3 mW h1 h2 h3 path
+            if let Some((_xy, path)) = parse_status_entry(rest, 9) {
                 status.changes.push(ChangedFile {
                     path,
                     kind: ChangeKind::Conflicted,
                 });
             }
-        } else if let Some(rest) = entry.strip_prefix("? ") {
+        } else if let Some(rest) = strip_bytes(entry, b"? ") {
             status.changes.push(ChangedFile {
-                path: PathBuf::from(rest),
+                path: path_from_bytes(rest),
                 kind: ChangeKind::Untracked,
             });
         }
     }
-    status
-        .changes
-        .sort_by(|a, b| a.path.to_string_lossy().cmp(&b.path.to_string_lossy()));
+    status.changes.sort_by(|a, b| a.path.cmp(&b.path));
 
     let out = run_git(&root, &["remote", "get-url", "origin"], None)?;
     if out.status.success() {
@@ -486,7 +525,7 @@ pub fn fetch(dir: &Path, auth: Option<&GitAuth>) -> Result<()> {
 /// `.gitignore`), `origin` is added and fetched. The local branch is checked
 /// out and configured to track `origin/<branch>` when it exists remotely.
 pub fn connect(dir: &Path, url: &str, branch: &str, auth: Option<&GitAuth>) -> Result<GitStatus> {
-    let url = url.trim();
+    let url = strip_url_credentials(url.trim());
     if url.is_empty() {
         return Err(GitError("Repository URL is required.".to_string()));
     }
@@ -518,9 +557,9 @@ pub fn connect(dir: &Path, url: &str, branch: &str, auth: Option<&GitAuth>) -> R
         .filter(|existing| !existing.is_empty());
 
     if previous_origin.is_some() {
-        run_git_ok(&repo_dir, &["remote", "set-url", "origin", url], None)?;
+        run_git_ok(&repo_dir, &["remote", "set-url", "origin", &url], None)?;
     } else {
-        run_git_ok(&repo_dir, &["remote", "add", "origin", url], None)?;
+        run_git_ok(&repo_dir, &["remote", "add", "origin", &url], None)?;
     }
 
     if let Err(err) = run_git_ok(&repo_dir, &["fetch", "--prune", "origin"], auth) {
@@ -534,12 +573,6 @@ pub fn connect(dir: &Path, url: &str, branch: &str, auth: Option<&GitAuth>) -> R
             }
         }
         return Err(err);
-    }
-
-    if let Some(auth) = auth
-        && !auth.token.is_empty()
-    {
-        store_credentials(url, &effective_username(auth), &auth.token);
     }
 
     let has_commits = run_git(&repo_dir, &["rev-parse", "--verify", "HEAD"], None)
@@ -724,6 +757,11 @@ pub fn pull(dir: &Path, auth: Option<&GitAuth>) -> Result<GitStatus> {
 /// When the current branch has no upstream yet, the first push publishes it
 /// with `git push -u origin HEAD`.
 pub fn push(dir: &Path, auth: Option<&GitAuth>) -> Result<GitStatus> {
+    push_with_message(dir, auth, "Update from RuTex")
+}
+
+/// Like [`push`], using an explicit commit message for pending changes.
+pub fn push_with_message(dir: &Path, auth: Option<&GitAuth>, message: &str) -> Result<GitStatus> {
     if !is_inside_work_tree(dir)? {
         return Err(GitError("Not a Git repository.".to_string()));
     }
@@ -747,7 +785,13 @@ pub fn push(dir: &Path, auth: Option<&GitAuth>) -> Result<GitStatus> {
     match staged.status.code() {
         Some(0) => {}
         Some(1) => {
-            run_git_ok(&root, &["commit", "-m", "Update from RuTex"], None)?;
+            let message = message.trim();
+            let message = if message.is_empty() {
+                "Update from RuTex"
+            } else {
+                message
+            };
+            run_git_ok(&root, &["commit", "-m", message], None)?;
         }
         _ => return Err(GitError(describe_failure(&staged))),
     }
@@ -767,4 +811,50 @@ pub fn push(dir: &Path, auth: Option<&GitAuth>) -> Result<GitStatus> {
     }
 
     status(&root)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strips_http_credentials_before_storing_remote() {
+        assert_eq!(
+            strip_url_credentials("https://user:token@example.com/team/repo.git"),
+            "https://example.com/team/repo.git"
+        );
+        assert_eq!(
+            strip_url_credentials("git@github.com:team/repo.git"),
+            "git@github.com:team/repo.git"
+        );
+    }
+
+    #[test]
+    fn redacts_credentials_from_display_urls() {
+        assert_eq!(
+            redact_url("https://user:token@example.com/team/repo.git"),
+            "https://example.com/team/repo.git"
+        );
+        assert_eq!(
+            redact_url("ssh://git:secret@example.com/team/repo.git"),
+            "ssh://git@example.com/team/repo.git"
+        );
+        assert_eq!(
+            redact_url("ssh://git@example.com/team/repo.git"),
+            "ssh://git@example.com/team/repo.git"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn parses_non_utf8_status_paths_without_loss() {
+        use std::os::unix::ffi::OsStringExt;
+        let raw = b"? bad-\xff-name.tex";
+        let entry = strip_bytes(raw, b"? ").unwrap();
+        let path = path_from_bytes(entry);
+        assert_eq!(
+            path.into_os_string().into_vec(),
+            b"bad-\xff-name.tex".to_vec()
+        );
+    }
 }

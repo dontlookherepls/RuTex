@@ -18,8 +18,10 @@ output="$(
   LC_ALL=it_IT.UTF-8 LANG=it_IT.UTF-8 LANGUAGE=it_IT:it \
     RUTEX_LOCALEDIR="$tmp_dir" "$BIN" --check-i18n
 )"
-if [[ "$output" != "Impostazioni" ]]; then
-  echo "Translation check failed: expected 'Impostazioni', got '$output'" >&2
+expected="$(printf '%s\n' 'Impostazioni' 'Apri cartella' 'Controllo del codice sorgente')"
+if [[ "$output" != "$expected" ]]; then
+  echo "Translation check failed: expected '$expected', got '$output'" >&2
   exit 1
 fi
-echo "i18n check OK: $output"
+echo "i18n check OK"
+printf '%s\n' "$output"

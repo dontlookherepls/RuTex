@@ -21,6 +21,16 @@
     <display_length compare="ge">360</display_length>
   </requires>
   <releases>
+    <release version="0.1.9-alpha" date="2026-12-31" type="development">
+      <description>
+        <p>Added file-manager and command-line opening, safer Git credentials and commit confirmation, non-UTF-8 build log handling, deterministic diagnostics, SyncTeX PDF matching, responsive fit-width PDF zoom, search debounce, external-change detection for auto-save, and expanded i18n/test coverage.</p>
+      </description>
+    </release>
+    <release version="0.1.8-alpha" date="2026-12-31" type="development">
+      <description>
+        <p>Hardened recovery snapshots and permissions, temporary build cleanup, diagnostic parsing, PDF fit-width persistence, and Italian translation coverage.</p>
+      </description>
+    </release>
     <release version="0.1.7-alpha" date="2026-12-31" type="development">
       <description>
         <p>Added persistent settings and session restore, cancellable builds with isolated build directories, crash recovery snapshots, page-anchored PDF scrolling, real SyncTeX forward and inverse search, clickable LaTeX diagnostics, Italian gettext translations, recent files, and idle-CPU regression checks.</p>

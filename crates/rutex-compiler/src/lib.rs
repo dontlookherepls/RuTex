@@ -14,7 +14,7 @@ unsafe extern "C" {
 }
 
 const MAX_RETAINED_LOG_BYTES: usize = 128 * 1024;
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
 #[derive(Debug, Clone)]
@@ -75,8 +75,10 @@ pub struct CompileResult {
 pub enum CompileError {
     #[error("input file does not exist: {0}")]
     MissingInput(PathBuf),
-    #[error("failed to spawn latexmk: {0}")]
-    Spawn(#[from] std::io::Error),
+    #[error("failed to run latexmk: {0}")]
+    Spawn(std::io::Error),
+    #[error("failed to read latexmk output: {0}")]
+    Read(#[from] std::io::Error),
     #[error("failed to finalize build output: {0}")]
     Finalize(String),
 }
@@ -204,19 +206,21 @@ where
     #[cfg(unix)]
     cmd.process_group(0);
 
-    let mut child = cmd.spawn()?;
+    let mut child = cmd.spawn().map_err(CompileError::Spawn)?;
 
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
 
-    let mut stdout_lines = stdout.map(|stream| BufReader::new(stream).lines());
-    let mut stderr_lines = stderr.map(|stream| BufReader::new(stream).lines());
-    let mut stdout_open = stdout_lines.is_some();
-    let mut stderr_open = stderr_lines.is_some();
+    let mut stdout_reader = stdout.map(BufReader::new);
+    let mut stderr_reader = stderr.map(BufReader::new);
+    let mut stdout_buf = Vec::new();
+    let mut stderr_buf = Vec::new();
+    let mut stdout_open = stdout_reader.is_some();
+    let mut stderr_open = stderr_reader.is_some();
     let mut log = String::new();
 
     // Stream both pipes line-by-line into one bounded buffer. This keeps the
-    // callback ordering deterministic and avoids collecting unbounded stderr.
+    // callback ordering deterministic and tolerates non-UTF-8 TeX output.
     let mut cancelled = false;
     while stdout_open || stderr_open {
         let next = tokio::select! {
@@ -225,8 +229,8 @@ where
                 break;
             }
             line = async {
-                match stdout_lines.as_mut() {
-                    Some(lines) => lines.next_line().await,
+                match stdout_reader.as_mut() {
+                    Some(reader) => next_lossy_line(reader, &mut stdout_buf).await,
                     None => Ok(None),
                 }
             }, if stdout_open => {
@@ -239,8 +243,8 @@ where
                 }
             }
             line = async {
-                match stderr_lines.as_mut() {
-                    Some(lines) => lines.next_line().await,
+                match stderr_reader.as_mut() {
+                    Some(reader) => next_lossy_line(reader, &mut stderr_buf).await,
                     None => Ok(None),
                 }
             }, if stderr_open => {
@@ -285,6 +289,7 @@ where
             return Err(CompileError::Spawn(err));
         }
     };
+
     let success = status.success();
 
     let mut final_pdf_path = None;
@@ -348,6 +353,24 @@ where
     })
 }
 
+async fn next_lossy_line<R>(reader: &mut R, buf: &mut Vec<u8>) -> io::Result<Option<String>>
+where
+    R: AsyncBufRead + Unpin,
+{
+    buf.clear();
+    let read = reader.read_until(b'\n', buf).await?;
+    if read == 0 {
+        return Ok(None);
+    }
+    if buf.last() == Some(&b'\n') {
+        buf.pop();
+        if buf.last() == Some(&b'\r') {
+            buf.pop();
+        }
+    }
+    Ok(Some(String::from_utf8_lossy(buf).into_owned()))
+}
+
 fn append_retained_line(log: &mut String, line: &str) {
     if log.len() >= MAX_RETAINED_LOG_BYTES {
         return;
@@ -395,6 +418,27 @@ mod tests {
         let cancel = CompileCancel::new();
         cancel.cancel();
         cancel.wait().await;
+    }
+
+    #[tokio::test]
+    async fn lossy_log_reader_preserves_non_utf8_output() {
+        let mut reader = BufReader::new(&b"caf\xe9\r\nnext\n"[..]);
+        let mut buf = Vec::new();
+        assert_eq!(
+            next_lossy_line(&mut reader, &mut buf)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("caf\u{fffd}")
+        );
+        assert_eq!(
+            next_lossy_line(&mut reader, &mut buf)
+                .await
+                .unwrap()
+                .as_deref(),
+            Some("next")
+        );
+        assert_eq!(next_lossy_line(&mut reader, &mut buf).await.unwrap(), None);
     }
 
     #[test]

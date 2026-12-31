@@ -3,12 +3,17 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::Duration;
 
 use relm4::gtk;
+use relm4::gtk::glib;
 use relm4::gtk::prelude::*;
+
+use crate::i18n::tr;
 
 const TREE_ANIMATION_MS: u32 = 220;
 const FOLDER_ICON_ANIMATION_MS: u32 = 170;
+const SEARCH_DEBOUNCE_MS: u64 = 160;
 const GUIDE_CELL_WIDTH: i32 = 18;
 const TREE_ROW_HEIGHT: i32 = 28;
 const TREE_ICON_SIZE: i32 = 18;
@@ -23,6 +28,7 @@ pub struct FileTree {
     pdf_toggle_btn: gtk::ToggleButton,
     open_folder_btn: gtk::Button,
     refresh_btn: gtk::Button,
+    search_source: Rc<RefCell<Option<glib::SourceId>>>,
     root_dir: Rc<RefCell<Option<PathBuf>>>,
     active_file: Rc<RefCell<Option<PathBuf>>>,
     expanded_dirs: Rc<RefCell<HashSet<PathBuf>>>,
@@ -57,7 +63,7 @@ impl FileTree {
         let folder_icon = gtk::Image::from_icon_name("folder-open-symbolic");
         folder_icon.add_css_class("dim-label");
 
-        let path_label = gtk::Label::new(Some("No folder selected"));
+        let path_label = gtk::Label::new(Some(&tr("No folder selected")));
         path_label.add_css_class("file-tree-path");
         path_label.set_hexpand(true);
         path_label.set_halign(gtk::Align::Fill);
@@ -66,21 +72,21 @@ impl FileTree {
         path_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
 
         let refresh_btn = gtk::Button::from_icon_name("view-refresh-symbolic");
-        refresh_btn.set_tooltip_text(Some("Refresh Folder"));
+        refresh_btn.set_tooltip_text(Some(&tr("Refresh Folder")));
         refresh_btn.add_css_class("flat");
         refresh_btn.add_css_class("circular");
         refresh_btn.set_valign(gtk::Align::Center);
 
         let pdf_toggle_btn = gtk::ToggleButton::new();
         pdf_toggle_btn.set_icon_name("application-pdf-symbolic");
-        pdf_toggle_btn.set_tooltip_text(Some("Hide PDF Files"));
+        pdf_toggle_btn.set_tooltip_text(Some(&tr("Hide PDF Files")));
         pdf_toggle_btn.add_css_class("flat");
         pdf_toggle_btn.add_css_class("circular");
         pdf_toggle_btn.set_valign(gtk::Align::Center);
         pdf_toggle_btn.set_active(true);
 
         let open_folder_btn = gtk::Button::from_icon_name("folder-open-symbolic");
-        open_folder_btn.set_tooltip_text(Some("Open Folder"));
+        open_folder_btn.set_tooltip_text(Some(&tr("Open Folder")));
         open_folder_btn.add_css_class("flat");
         open_folder_btn.add_css_class("circular");
         open_folder_btn.set_valign(gtk::Align::Center);
@@ -96,7 +102,7 @@ impl FileTree {
         header.append(&open_folder_btn);
 
         let search_entry = gtk::SearchEntry::new();
-        search_entry.set_placeholder_text(Some("Filter files…"));
+        search_entry.set_placeholder_text(Some(&tr("Filter files…")));
         search_entry.add_css_class("file-tree-search");
 
         let list_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -114,7 +120,7 @@ impl FileTree {
         let footer = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         footer.add_css_class("file-tree-footer");
 
-        let footer_label = gtk::Label::new(Some("Ready"));
+        let footer_label = gtk::Label::new(Some(&tr("Ready")));
         footer_label.add_css_class("dim-label");
         footer_label.add_css_class("caption");
         footer_label.set_halign(gtk::Align::Start);
@@ -126,6 +132,7 @@ impl FileTree {
         root_widget.append(&footer);
 
         let show_pdf_files = Rc::new(Cell::new(true));
+        let search_source = Rc::new(RefCell::new(None));
         let tree = Self {
             root_widget,
             list_box,
@@ -135,6 +142,7 @@ impl FileTree {
             pdf_toggle_btn: pdf_toggle_btn.clone(),
             open_folder_btn,
             refresh_btn: refresh_btn.clone(),
+            search_source: Rc::clone(&search_source),
             root_dir,
             active_file,
             expanded_dirs,
@@ -153,17 +161,29 @@ impl FileTree {
         pdf_toggle_btn.connect_toggled(move |btn| {
             let show = btn.is_active();
             toggle_tree.show_pdf_files.set(show);
-            btn.set_tooltip_text(Some(if show {
-                "Hide PDF Files"
+            btn.set_tooltip_text(Some(&if show {
+                tr("Hide PDF Files")
             } else {
-                "Show PDF Files"
+                tr("Show PDF Files")
             }));
             toggle_tree.refresh();
         });
 
         let filter_tree = tree.clone();
         search_entry.connect_search_changed(move |_| {
-            filter_tree.refresh();
+            if let Some(previous) = search_source.borrow_mut().take() {
+                previous.remove();
+            }
+            let refresh_tree = filter_tree.clone();
+            let callback_slot = Rc::clone(&search_source);
+            let source = glib::timeout_add_local_once(
+                Duration::from_millis(SEARCH_DEBOUNCE_MS),
+                move || {
+                    callback_slot.borrow_mut().take();
+                    refresh_tree.refresh();
+                },
+            );
+            *search_source.borrow_mut() = Some(source);
         });
 
         tree.refresh();
@@ -184,6 +204,9 @@ impl FileTree {
         }
         *self.root_dir.borrow_mut() = Some(dir);
         self.expanded_dirs.borrow_mut().clear();
+        if let Some(previous) = self.search_source.borrow_mut().take() {
+            previous.remove();
+        }
         self.search_entry.set_text("");
         self.refresh();
     }
@@ -210,9 +233,9 @@ impl FileTree {
         self.expanded_dirs.borrow_mut().retain(|p| p.is_dir());
         let dir = self.root_dir.borrow().clone();
         let Some(dir) = dir else {
-            self.path_label.set_label("No folder selected");
+            self.path_label.set_label(&tr("No folder selected"));
             self.path_label.set_tooltip_text(None);
-            self.footer_label.set_label("No folder open");
+            self.footer_label.set_label(&tr("No folder open"));
             self.search_entry.set_visible(false);
             self.pdf_toggle_btn.set_visible(false);
             self.open_folder_btn.set_visible(false);
@@ -243,21 +266,21 @@ impl FileTree {
             collect_matching_files(&dir, &query, show_pdf, &mut matches, 200);
             matches.sort_by_key(|path| file_sort_key(path));
             if matches.is_empty() {
-                let empty = gtk::Label::new(Some("No matching files"));
+                let empty = gtk::Label::new(Some(&tr("No matching files")));
                 empty.add_css_class("dim-label");
                 empty.add_css_class("caption");
                 empty.set_margin_top(20);
                 self.list_box.append(&empty);
-                self.footer_label.set_label("0 matches");
+                self.footer_label.set_label(&tr("0 matches"));
             } else {
                 let count = matches.len();
                 for path in matches {
                     self.append_file_row(&self.list_box, path, 0);
                 }
                 self.footer_label.set_label(&if count == 1 {
-                    "1 match".to_string()
+                    tr("1 match")
                 } else {
-                    format!("{count} matches")
+                    format!("{count} {}", tr("matches"))
                 });
             }
         }
@@ -283,16 +306,16 @@ impl FileTree {
         icon.set_pixel_size(40);
         icon.add_css_class("dim-label");
 
-        let heading = gtk::Label::new(Some("No Folder Open"));
+        let heading = gtk::Label::new(Some(&tr("No Folder Open")));
         heading.add_css_class("title-4");
 
-        let desc = gtk::Label::new(Some("Open a folder to browse its files."));
+        let desc = gtk::Label::new(Some(&tr("Open a folder to browse its files.")));
         desc.add_css_class("dim-label");
         desc.add_css_class("caption");
         desc.set_justify(gtk::Justification::Center);
         desc.set_wrap(true);
 
-        let btn = gtk::Button::with_label("Open Folder…");
+        let btn = gtk::Button::with_label(&tr("Open Folder…"));
         btn.add_css_class("pill");
         btn.add_css_class("suggested-action");
         btn.set_margin_top(4);
@@ -350,7 +373,7 @@ impl FileTree {
         files.sort_by_key(|path| file_sort_key(path));
 
         if dirs.is_empty() && files.is_empty() {
-            let empty = gtk::Label::new(Some("Empty folder"));
+            let empty = gtk::Label::new(Some(&tr("Empty folder")));
             empty.add_css_class("dim-label");
             empty.add_css_class("caption");
             empty.set_halign(gtk::Align::Start);
@@ -547,7 +570,20 @@ fn collect_matching_files(
     let Ok(read_dir) = fs::read_dir(dir) else {
         return;
     };
-    for entry in read_dir.flatten() {
+    let mut entries: Vec<_> = read_dir.flatten().collect();
+    entries.sort_by_key(|entry| {
+        let path = entry.path();
+        let is_dir = entry
+            .file_type()
+            .map(|file_type| file_type.is_dir())
+            .unwrap_or_else(|_| path.is_dir());
+        (
+            u8::from(!is_dir),
+            file_sort_key(&path),
+            entry.file_name().to_string_lossy().to_lowercase(),
+        )
+    });
+    for entry in entries {
         if out.len() >= limit {
             return;
         }
@@ -638,7 +674,6 @@ fn is_generated_artifact(path: &Path) -> bool {
         ".mlf",
         ".mlt",
         ".pyg",
-        ".hg",
         ".acn",
         ".acr",
         ".alg",
@@ -662,19 +697,19 @@ fn display_path(path: &Path) -> String {
 fn format_counts(dirs: usize, files: usize) -> String {
     let dir_part = match dirs {
         0 => None,
-        1 => Some("1 folder".to_string()),
-        n => Some(format!("{n} folders")),
+        1 => Some(tr("1 folder")),
+        n => Some(format!("{n} {}", tr("folders"))),
     };
     let file_part = match files {
         0 => None,
-        1 => Some("1 file".to_string()),
-        n => Some(format!("{n} files")),
+        1 => Some(tr("1 file")),
+        n => Some(format!("{n} {}", tr("files"))),
     };
     match (file_part, dir_part) {
         (Some(f), Some(d)) => format!("{f} · {d}"),
         (Some(f), None) => f,
         (None, Some(d)) => d,
-        (None, None) => "Empty".to_string(),
+        (None, None) => tr("Empty"),
     }
 }
 

@@ -56,7 +56,9 @@ The flake also configures the cache automatically; pass `--accept-flake-config` 
 - Cancellable `latexmk` builds in isolated temporary directories.
 - Automatic saving, atomic writes and crash-recovery snapshots.
 - Persistent settings, last session/file/folder, window size and recent files.
-- Italian translation via gettext (`po/it.po`).
+- Opens `.tex` documents from the file manager or command line, including while the app is already running.
+- Git source control with safer credential handling and an explicit commit/push confirmation.
+- Italian translation via gettext (`po/it.po`) with an up-to-date catalog check in CI.
 
 ## Development
 

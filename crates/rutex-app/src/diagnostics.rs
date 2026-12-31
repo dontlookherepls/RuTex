@@ -20,6 +20,7 @@ pub fn parse_latex_diagnostic(line: &str) -> Option<Diagnostic> {
         || path.starts_with('!')
         || path.eq_ignore_ascii_case("http")
         || path.eq_ignore_ascii_case("https")
+        || !path.contains(['/', '\\', '.'])
     {
         return None;
     }
@@ -170,5 +171,19 @@ mod tests {
         assert_eq!(parse_latex_diagnostic("https://example.com:80"), None);
         assert_eq!(parse_latex_diagnostic("file.tex:0: invalid"), None);
         assert_eq!(parse_latex_diagnostic("file.tex:abc"), None);
+        assert_eq!(parse_latex_diagnostic("12:34:56"), None);
+        assert_eq!(parse_latex_diagnostic("warning:42: ignored"), None);
+    }
+
+    #[test]
+    fn parses_overfull_warning_line_range() {
+        let fallback = PathBuf::from("/tmp/main.tex");
+        let diagnostic = parse_latex_diagnostic_with_fallback(
+            "Overfull \\hbox (12.0pt too wide) in paragraph at lines 10--12",
+            Some(&fallback),
+        )
+        .unwrap();
+        assert_eq!(diagnostic.path, fallback);
+        assert_eq!(diagnostic.line, 10);
     }
 }

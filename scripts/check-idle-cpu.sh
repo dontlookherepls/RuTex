@@ -14,18 +14,20 @@ if [[ ! -x "$BIN" ]]; then
   exit 1
 fi
 
-"$BIN" >/tmp/rutex-idle-cpu.log 2>&1 &
+log_file="$(mktemp)"
+"$BIN" >"$log_file" 2>&1 &
 pid=$!
 cleanup() {
   kill "$pid" 2>/dev/null || true
   wait "$pid" 2>/dev/null || true
+  rm -f "$log_file"
 }
 trap cleanup EXIT
 
 sleep 4
 if ! kill -0 "$pid" 2>/dev/null; then
   echo "Application exited before measurement." >&2
-  cat /tmp/rutex-idle-cpu.log >&2 || true
+  cat "$log_file" >&2 || true
   exit 1
 fi
 u1=$(awk '{print $14}' "/proc/$pid/stat")

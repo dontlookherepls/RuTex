@@ -6,6 +6,8 @@ use relm4::gtk;
 use relm4::gtk::prelude::*;
 use rutex_git::{ChangeKind, ChangedFile, GitStatus};
 
+use crate::i18n::tr;
+
 type ChangesCache = (Option<PathBuf>, Vec<ChangedFile>);
 
 const STATUS_CLASSES: &[&str] = &[
@@ -108,12 +110,12 @@ impl SourceControl {
         title_col.set_hexpand(true);
         title_col.set_valign(gtk::Align::Center);
 
-        let title_label = gtk::Label::new(Some("Source Control"));
+        let title_label = gtk::Label::new(Some(&tr("Source Control")));
         title_label.add_css_class("heading");
         title_label.set_halign(gtk::Align::Start);
         title_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
 
-        let subtitle_label = gtk::Label::new(Some("No folder open"));
+        let subtitle_label = gtk::Label::new(Some(&tr("No folder open")));
         subtitle_label.add_css_class("dim-label");
         subtitle_label.add_css_class("caption");
         subtitle_label.set_halign(gtk::Align::Start);
@@ -131,7 +133,7 @@ impl SourceControl {
         spinner.set_valign(gtk::Align::Center);
 
         let refresh_btn = gtk::Button::from_icon_name("view-refresh-symbolic");
-        refresh_btn.set_tooltip_text(Some("Refresh Git Status"));
+        refresh_btn.set_tooltip_text(Some(&tr("Refresh Git Status")));
         refresh_btn.add_css_class("flat");
         refresh_btn.add_css_class("circular");
         refresh_btn.set_valign(gtk::Align::Center);
@@ -149,7 +151,7 @@ impl SourceControl {
 
         // Not connected / hint
         let hint_box = gtk::Box::new(gtk::Orientation::Vertical, 10);
-        let hint_label = gtk::Label::new(Some("Open a project folder to use source control."));
+        let hint_label = gtk::Label::new(Some(&tr("Open a project folder to use source control.")));
         hint_label.add_css_class("dim-label");
         hint_label.add_css_class("git-hint-label");
         hint_label.set_halign(gtk::Align::Start);
@@ -158,7 +160,7 @@ impl SourceControl {
         hint_label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
 
         let (connect_btn, connect_btn_label) = labeled_button(
-            "Connect Repository…",
+            &tr("Connect Repository…"),
             "list-add-symbolic",
             &["suggested-action", "pill"],
         );
@@ -178,7 +180,7 @@ impl SourceControl {
         remote_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
         remote_label.add_css_class("git-remote-url");
 
-        let disconnect_btn = gtk::Button::with_label("Disconnect");
+        let disconnect_btn = gtk::Button::with_label(&tr("Disconnect"));
         disconnect_btn.add_css_class("flat");
         disconnect_btn.add_css_class("git-disconnect-btn");
         disconnect_btn.set_valign(gtk::Align::Center);
@@ -223,12 +225,12 @@ impl SourceControl {
         actions_box.set_visible(false);
 
         let (pull_btn, _) = labeled_button(
-            "Pull changes",
+            &tr("Pull changes"),
             "folder-download-symbolic",
             &["git-action-button"],
         );
         let (push_btn, push_btn_label) = labeled_button(
-            "Push changes",
+            &tr("Push changes"),
             "document-send-symbolic",
             &["git-action-button", "suggested-action"],
         );
@@ -242,7 +244,7 @@ impl SourceControl {
         changes_section.set_vexpand(true);
 
         let changes_header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-        let changes_title = gtk::Label::new(Some("CHANGES"));
+        let changes_title = gtk::Label::new(Some(&tr("CHANGES")));
         changes_title.add_css_class("git-section-title");
         changes_title.set_halign(gtk::Align::Start);
         changes_title.set_hexpand(true);
@@ -401,20 +403,20 @@ impl SourceControl {
         // Header
         if status.is_repo {
             self.changed_label.set_label(&match changes_count {
-                0 => "Clean".to_string(),
-                1 => "1 changed".to_string(),
-                n => format!("{n} changed"),
+                0 => tr("Clean"),
+                1 => tr("1 changed"),
+                n => format!("{n} {}", tr("changed")),
             });
         } else {
             self.changed_label.set_label("");
         }
 
         let subtitle = if let Some(branch) = status.branch.as_deref() {
-            format!("on {branch}")
+            format!("{}{branch}", tr("on "))
         } else if project.is_some() {
-            "Not connected".to_string()
+            tr("Not connected")
         } else {
-            "No folder open".to_string()
+            tr("No folder open")
         };
         self.subtitle_label.set_label(&subtitle);
         if let Some(project) = &project {
@@ -429,19 +431,19 @@ impl SourceControl {
         self.connect_btn
             .set_sensitive(!busy && project.is_some() && status_ready);
         let hint_text = match (&project, status.is_repo) {
-            (None, _) => "Open a project folder to use source control.",
-            (Some(_), false) => {
-                "This folder isn't a Git repository yet. Initialize it and connect a remote to track your changes."
-            }
+            (None, _) => tr("Open a project folder to use source control."),
+            (Some(_), false) => tr(
+                "This folder isn't a Git repository yet. Initialize it and connect a remote to track your changes.",
+            ),
             (Some(_), true) => {
-                "This repository has no remote connected. Connect it to push and pull changes."
+                tr("This repository has no remote connected. Connect it to push and pull changes.")
             }
         };
-        self.hint_label.set_label(hint_text);
-        self.connect_btn_label.set_label(if status.is_repo {
-            "Connect Repository…"
+        self.hint_label.set_label(&hint_text);
+        self.connect_btn_label.set_label(&if status.is_repo {
+            tr("Connect Repository…")
         } else {
-            "Initialize & Connect…"
+            tr("Initialize & Connect…")
         });
 
         // Remote row + action buttons
@@ -466,15 +468,20 @@ impl SourceControl {
             .set_sensitive(connected && !busy && push_count > 0 && conflicted == 0);
 
         let pull_tip = if status.behind > 0 {
-            format!("Pull {} commit(s) from origin", status.behind)
+            let behind = status.behind;
+            if behind == 1 {
+                tr("Pull 1 commit from origin")
+            } else {
+                format!("Pull {behind} commits from origin")
+            }
         } else {
-            "Already up to date with origin".to_string()
+            tr("Already up to date with origin")
         };
         self.pull_btn.set_tooltip_text(Some(&pull_tip));
         let push_tip = if push_count > 0 {
             push_tooltip(commit_count, changes_count)
         } else {
-            "Nothing to push".to_string()
+            tr("Nothing to push")
         };
         self.push_btn.set_tooltip_text(Some(&push_tip));
 
@@ -507,18 +514,18 @@ impl SourceControl {
                     Some(err.clone()),
                 )
             } else if conflicted > 0 {
+                let message = if conflicted == 1 {
+                    format!("{conflicted} {}", tr("conflicted file needs resolving"))
+                } else {
+                    format!("{conflicted} {}", tr("conflicted files need resolving"))
+                };
                 (
                     "dialog-warning-symbolic",
-                    format!(
-                        "{conflicted} conflicted file{} need{} resolving",
-                        if conflicted == 1 { "" } else { "s" },
-                        if conflicted == 1 { "s" } else { "" }
-                    ),
+                    message,
                     "git-status-warning",
-                    Some(
-                        "Resolve the conflicts in your editor or with git, then refresh."
-                            .to_string(),
-                    ),
+                    Some(tr(
+                        "Resolve the conflicts in your editor or with git, then refresh.",
+                    )),
                 )
             } else if !status.is_repo {
                 (
@@ -529,33 +536,36 @@ impl SourceControl {
                 )
             } else if let Some(upstream) = &status.upstream {
                 if status.ahead > 0 && status.behind > 0 {
+                    let ahead = status.ahead;
+                    let behind = status.behind;
                     (
                         "dialog-warning-symbolic",
                         format!(
-                            "Diverged from {upstream}: {} ahead, {} behind",
-                            status.ahead, status.behind
+                            "{} {upstream}: {ahead} {} {behind} {}",
+                            tr("Diverged from"),
+                            tr("ahead,"),
+                            tr("behind")
                         ),
                         "git-status-warning",
                         None,
                     )
                 } else if status.ahead > 0 {
+                    let ahead = status.ahead;
+                    let plural_s = if ahead == 1 { "" } else { "s" };
                     (
                         "go-up-symbolic",
-                        format!(
-                            "{} change{} to push to {upstream}",
-                            status.ahead,
-                            if status.ahead == 1 { "" } else { "s" }
-                        ),
+                        format!("{ahead} change{plural_s} {} {upstream}", tr("to push to")),
                         "git-status-accent",
                         None,
                     )
                 } else if status.behind > 0 {
+                    let behind = status.behind;
+                    let plural_s = if behind == 1 { "" } else { "s" };
                     (
                         "go-down-symbolic",
                         format!(
-                            "{} change{} to pull from {upstream}",
-                            status.behind,
-                            if status.behind == 1 { "" } else { "s" }
+                            "{behind} change{plural_s} {} {upstream}",
+                            tr("to pull from")
                         ),
                         "git-status-accent",
                         None,
@@ -563,26 +573,24 @@ impl SourceControl {
                 } else {
                     (
                         "object-select-symbolic",
-                        format!("Up to date with {upstream}"),
+                        format!("{} {upstream}", tr("Up to date with")),
                         "git-status-success",
                         None,
                     )
                 }
             } else if status.has_commits {
+                let ahead = status.ahead;
+                let plural_s = if ahead == 1 { "" } else { "s" };
                 (
                     "go-up-symbolic",
-                    format!(
-                        "{} commit{} ready to push",
-                        status.ahead,
-                        if status.ahead == 1 { "" } else { "s" }
-                    ),
+                    format!("{ahead} commit{plural_s} {}", tr("ready to push")),
                     "git-status-accent",
                     None,
                 )
             } else {
                 (
                     "object-select-symbolic",
-                    "Ready for the first commit".to_string(),
+                    tr("Ready for the first commit"),
                     "git-status-muted",
                     None,
                 )
@@ -623,7 +631,7 @@ impl SourceControl {
             if needs_rebuild {
                 clear_box(&self.changes_list);
                 if status.changes.is_empty() {
-                    let empty = gtk::Label::new(Some("No local changes"));
+                    let empty = gtk::Label::new(Some(&tr("No local changes")));
                     empty.add_css_class("dim-label");
                     empty.add_css_class("caption");
                     empty.set_halign(gtk::Align::Start);
@@ -674,28 +682,31 @@ impl SourceControl {
 
 fn push_button_label(commits: usize, files: usize) -> String {
     match (commits, files) {
-        (0, 0) => "Push changes".to_string(),
-        (c, 0) => format!("Push {c} commit{}", plural(c)),
-        (0, f) => format!("Push {f} file{}", plural(f)),
-        (c, f) => format!("Push {c} commit{} + {f} file{}", plural(c), plural(f)),
+        (0, 0) => tr("Push changes"),
+        (1, 0) => tr("Push 1 commit"),
+        (c, 0) => format!("{} {c} {}", tr("Push"), tr("commits")),
+        (0, 1) => tr("Push 1 file"),
+        (0, f) => format!("{} {f} {}", tr("Push"), tr("files")),
+        (1, 1) => tr("Push 1 commit + 1 file"),
+        (c, f) => format!("{} {c} {} + {f} {}", tr("Push"), tr("commits"), tr("files")),
     }
 }
 
 fn push_tooltip(commits: usize, files: usize) -> String {
     match (commits, files) {
-        (0, 0) => "Nothing to push".to_string(),
-        (c, 0) => format!("Push {c} commit{} to origin", plural(c)),
-        (0, f) => format!("Commit and push {f} file{} to origin", plural(f)),
+        (0, 0) => tr("Nothing to push"),
+        (1, 0) => tr("Push 1 commit to origin"),
+        (c, 0) => format!("{} {c} {} to origin", tr("Push"), tr("commits")),
+        (0, 1) => tr("Commit and push 1 file to origin"),
+        (0, f) => format!("{} {f} {} to origin", tr("Commit and push"), tr("files")),
+        (1, 1) => tr("Commit 1 file and push 1 commit to origin"),
         (c, f) => format!(
-            "Commit {f} file{} and push {c} commit{} to origin",
-            plural(f),
-            plural(c)
+            "{} {f} {} and push {c} {} to origin",
+            tr("Commit"),
+            tr("files"),
+            tr("commits")
         ),
     }
-}
-
-fn plural(count: usize) -> &'static str {
-    if count == 1 { "" } else { "s" }
 }
 
 fn labeled_button(label: &str, icon_name: &str, classes: &[&str]) -> (gtk::Button, gtk::Label) {

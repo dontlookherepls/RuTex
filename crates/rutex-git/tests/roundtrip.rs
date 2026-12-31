@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rutex_git::{ChangeKind, connect, disconnect, fetch, pull, push, status};
+use rutex_git::{ChangeKind, connect, disconnect, fetch, pull, push, push_with_message, status};
 
 fn temp_dir(name: &str) -> PathBuf {
     let nanos = SystemTime::now()
@@ -245,6 +245,44 @@ fn disconnect_reports_remote_removal_failure() {
     let again = disconnect(&project).unwrap();
     assert!(again.remote_url.is_none());
 
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn push_accepts_custom_commit_message() {
+    let base = temp_dir("custom-message");
+    let remote = base.join("remote.git");
+    let project = base.join("project");
+    fs::create_dir_all(&remote).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    git(&remote, &["init", "--bare"]);
+    git(&project, &["init"]);
+    set_identity(&project);
+    fs::write(project.join("main.tex"), "initial\n").unwrap();
+    let remote_url = remote.to_string_lossy().into_owned();
+    connect(&project, &remote_url, "main", None).unwrap();
+    fs::write(project.join("main.tex"), "changed\n").unwrap();
+    push_with_message(&project, None, "Editor changes").unwrap();
+    assert_eq!(
+        git_output(&project, &["log", "-1", "--pretty=%s"]),
+        "Editor changes"
+    );
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[cfg(unix)]
+#[test]
+fn status_preserves_non_utf8_filenames() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let base = temp_dir("non-utf8");
+    git(&base, &["init"]);
+    let name = OsString::from_vec(b"bad-\xff-name.tex".to_vec());
+    fs::write(base.join(&name), "content\n").unwrap();
+    let current = status(&base).unwrap();
+    assert_eq!(current.changes.len(), 1);
+    assert_eq!(current.changes[0].path.as_os_str(), name.as_os_str());
     let _ = fs::remove_dir_all(&base);
 }
 
