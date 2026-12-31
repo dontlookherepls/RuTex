@@ -260,6 +260,7 @@ struct GitCredentials {
     dir: PathBuf,
     askpass: PathBuf,
     auth_file: PathBuf,
+    hooks_dir: PathBuf,
 }
 
 impl GitCredentials {
@@ -291,6 +292,7 @@ impl GitCredentials {
                 Ok(()) => {
                     let askpass = dir.join("askpass.sh");
                     let auth_file = dir.join("auth");
+                    let hooks_dir = dir.join("hooks");
                     let setup = (|| -> std::io::Result<()> {
                         let mut options = fs::OpenOptions::new();
                         options.write(true).create_new(true);
@@ -322,6 +324,12 @@ impl GitCredentials {
                             use std::os::unix::fs::PermissionsExt;
                             fs::set_permissions(&auth_file, fs::Permissions::from_mode(0o600))?;
                         }
+                        fs::create_dir(&hooks_dir)?;
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::PermissionsExt;
+                            fs::set_permissions(&hooks_dir, fs::Permissions::from_mode(0o700))?;
+                        }
                         Ok(())
                     })();
                     match setup {
@@ -330,6 +338,7 @@ impl GitCredentials {
                                 dir,
                                 askpass,
                                 auth_file,
+                                hooks_dir,
                             });
                         }
                         Err(err) => {
@@ -360,6 +369,28 @@ impl Drop for GitCredentials {
     }
 }
 
+fn is_http_url(url: &str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://")
+}
+
+fn ensure_http_auth_allowed(root: &Path, auth: Option<&GitAuth>) -> Result<()> {
+    if !auth.is_some_and(|auth| !auth.token.is_empty()) {
+        return Ok(());
+    }
+    let out = run_git(root, &["remote", "get-url", "origin"], None)?;
+    if !out.status.success() {
+        return Ok(());
+    }
+    let url = String::from_utf8_lossy(&out.stdout);
+    let url = url.trim();
+    if !is_http_url(url) {
+        return Err(GitError::other(
+            "Token authentication is only supported for HTTP(S) repositories; use SSH keys or a credential helper for this remote.",
+        ));
+    }
+    Ok(())
+}
+
 fn effective_username(auth: &GitAuth) -> String {
     let username = auth.username.trim();
     if username.is_empty() {
@@ -371,6 +402,15 @@ fn effective_username(auth: &GitAuth) -> String {
 
 fn git_command(dir: &Path, args: &[&str], credentials: Option<&GitCredentials>) -> Command {
     let mut cmd = Command::new("git");
+    if let Some(credentials) = credentials {
+        cmd.arg("-c")
+            .arg(format!(
+                "core.hooksPath={}",
+                credentials.hooks_dir.display()
+            ))
+            .arg("-c")
+            .arg("credential.helper=");
+    }
     cmd.current_dir(dir)
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
@@ -768,6 +808,7 @@ pub fn fetch(dir: &Path, auth: Option<&GitAuth>) -> Result<()> {
         return Err(GitError::other("Not a Git repository.".to_string()));
     }
     let root = repo_root(dir)?;
+    ensure_http_auth_allowed(&root, auth)?;
     run_git_ok(&root, &["fetch", "--prune", "origin"], auth).map(|_| ())
 }
 
@@ -780,6 +821,11 @@ pub fn connect(dir: &Path, url: &str, branch: &str, auth: Option<&GitAuth>) -> R
     let url = strip_url_credentials(url.trim());
     if url.is_empty() {
         return Err(GitError::other("Repository URL is required.".to_string()));
+    }
+    if auth.is_some_and(|auth| !auth.token.is_empty()) && !is_http_url(&url) {
+        return Err(GitError::other(
+            "Token authentication is only supported for HTTP(S) repositories; use SSH keys or a credential helper for this remote.",
+        ));
     }
     if !dir.exists() {
         return Err(GitError::other(format!(
@@ -970,6 +1016,7 @@ pub fn pull(dir: &Path, auth: Option<&GitAuth>) -> Result<GitStatus> {
         return Err(GitError::other("Not a Git repository.".to_string()));
     }
     let root = repo_root(dir)?;
+    ensure_http_auth_allowed(&root, auth)?;
     let before = status(&root)?;
     if before.remote_url.is_none() {
         return Err(GitError::other(
@@ -1031,6 +1078,7 @@ pub fn push_with_message(dir: &Path, auth: Option<&GitAuth>, message: &str) -> R
         return Err(GitError::other("Not a Git repository.".to_string()));
     }
     let root = repo_root(dir)?;
+    ensure_http_auth_allowed(&root, auth)?;
     let before = status(&root)?;
     if before.remote_url.is_none() {
         return Err(GitError::other(
@@ -1201,7 +1249,24 @@ mod tests {
             "secret-token"
         );
 
+        assert_eq!(
+            fs::metadata(&credentials.hooks_dir)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o700
+        );
         let command = git_command(Path::new("."), &["status"], Some(&credentials));
+        let args: Vec<_> = command
+            .get_args()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect();
+        assert!(args.contains(&format!(
+            "core.hooksPath={}",
+            credentials.hooks_dir.display()
+        )));
+        assert!(args.iter().any(|arg| arg == "credential.helper="));
         let envs: Vec<_> = command
             .get_envs()
             .map(|(key, value)| {
@@ -1223,6 +1288,96 @@ mod tests {
         let dir = credentials.dir.clone();
         drop(credentials);
         assert!(!dir.exists());
+    }
+
+    #[test]
+    fn token_auth_requires_http_remote() {
+        let dir = std::env::temp_dir().join(format!("rutex-git-token-http-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let auth = GitAuth {
+            username: "user".to_string(),
+            token: "secret".to_string(),
+        };
+        let err = connect(&dir, "git@github.com:owner/repo.git", "main", Some(&auth)).unwrap_err();
+        assert!(err.to_string().contains("HTTP(S)"));
+        assert!(!dir.join(".git").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn credentialed_command_disables_repository_hooks() {
+        use std::os::unix::fs::PermissionsExt;
+
+        fn git(dir: &Path, args: &[&str]) -> Output {
+            Command::new("git")
+                .current_dir(dir)
+                .args(args)
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .output()
+                .unwrap()
+        }
+        fn git_ok(dir: &Path, args: &[&str]) {
+            let out = git(dir, args);
+            assert!(
+                out.status.success(),
+                "git {args:?} failed: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
+
+        let base = std::env::temp_dir().join(format!("rutex-git-hook-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let remote = base.join("remote.git");
+        let project = base.join("project");
+        fs::create_dir_all(&remote).unwrap();
+        fs::create_dir_all(&project).unwrap();
+        git_ok(&remote, &["init", "--bare"]);
+        git_ok(&project, &["init"]);
+        git_ok(&project, &["config", "user.name", "RuTex Test"]);
+        git_ok(&project, &["config", "user.email", "rutex@example.invalid"]);
+        fs::write(project.join("main.tex"), "initial\n").unwrap();
+        git_ok(&project, &["add", "-A"]);
+        git_ok(&project, &["commit", "-m", "initial"]);
+        let remote_url = remote.to_string_lossy().into_owned();
+        git_ok(&project, &["remote", "add", "origin", &remote_url]);
+
+        let marker = base.join("hook-ran");
+        let hook = project.join(".git").join("hooks").join("pre-push");
+        fs::write(&hook, format!("#!/bin/sh\ntouch '{}'\n", marker.display())).unwrap();
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let credentials = GitCredentials::create(&GitAuth {
+            username: "user".to_string(),
+            token: "secret-token".to_string(),
+        })
+        .unwrap();
+        let mut command = git_command(
+            &project,
+            &["push", "origin", "HEAD:main"],
+            Some(&credentials),
+        );
+        let out = command.output().unwrap();
+        assert!(
+            out.status.success(),
+            "git push failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(!marker.exists());
+
+        fs::write(project.join("main.tex"), "changed\n").unwrap();
+        git_ok(&project, &["add", "-A"]);
+        git_ok(&project, &["commit", "-m", "changed"]);
+        let mut command = git_command(&project, &["push", "origin", "HEAD:main"], None);
+        let out = command.output().unwrap();
+        assert!(
+            out.status.success(),
+            "git push failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(marker.exists());
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[cfg(unix)]
