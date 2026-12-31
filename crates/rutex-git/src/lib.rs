@@ -5,17 +5,148 @@
 //! user's `git` binary so that merge/rebase semantics, credential helpers, SSH
 //! keys and `.gitignore` handling match ordinary Git.
 
+use std::cell::RefCell;
 use std::fs;
-use std::io::Write as _;
+use std::io::{Read, Write as _};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::process::{Child, Command, Output, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// Error returned by a Git operation. The string is safe to show in the UI.
+#[cfg(unix)]
+unsafe extern "C" {
+    fn kill(pid: i32, signal: i32) -> i32;
+}
+
+pub const DEFAULT_GIT_TIMEOUT: Duration = Duration::from_secs(120);
+pub const LOCAL_GIT_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GitErrorKind {
+    Cancelled,
+    Timeout,
+    Other,
+}
+
+/// Error returned by a Git operation. The message is safe to show in the UI.
 #[derive(Debug, Clone, thiserror::Error)]
-#[error("{0}")]
-pub struct GitError(pub String);
+#[error("{message}")]
+pub struct GitError {
+    kind: GitErrorKind,
+    message: String,
+}
+
+impl GitError {
+    pub fn other(message: impl Into<String>) -> Self {
+        Self {
+            kind: GitErrorKind::Other,
+            message: message.into(),
+        }
+    }
+
+    pub fn cancelled() -> Self {
+        Self {
+            kind: GitErrorKind::Cancelled,
+            message: "Git operation cancelled.".to_string(),
+        }
+    }
+
+    pub fn timeout() -> Self {
+        Self {
+            kind: GitErrorKind::Timeout,
+            message: "Git operation timed out.".to_string(),
+        }
+    }
+
+    pub fn kind(&self) -> GitErrorKind {
+        self.kind
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.kind == GitErrorKind::Cancelled
+    }
+
+    pub fn is_timeout(&self) -> bool {
+        self.kind == GitErrorKind::Timeout
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct GitCancel {
+    cancelled: Arc<AtomicBool>,
+}
+
+impl GitCancel {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct GitOptions {
+    pub timeout: Duration,
+    pub cancel: Option<GitCancel>,
+}
+
+impl Default for GitOptions {
+    fn default() -> Self {
+        Self {
+            timeout: DEFAULT_GIT_TIMEOUT,
+            cancel: None,
+        }
+    }
+}
+
+impl GitOptions {
+    pub fn network(cancel: Option<GitCancel>) -> Self {
+        Self {
+            timeout: DEFAULT_GIT_TIMEOUT,
+            cancel,
+        }
+    }
+
+    pub fn local(cancel: Option<GitCancel>) -> Self {
+        Self {
+            timeout: LOCAL_GIT_TIMEOUT,
+            cancel,
+        }
+    }
+}
+
+thread_local! {
+    static GIT_OPTIONS: RefCell<Vec<GitOptions>> = const { RefCell::new(Vec::new()) };
+}
+
+struct OptionsGuard;
+
+impl Drop for OptionsGuard {
+    fn drop(&mut self) {
+        GIT_OPTIONS.with(|stack| {
+            stack.borrow_mut().pop();
+        });
+    }
+}
+
+/// Runs `action` with the supplied timeout and cancellation settings.
+pub fn with_options<T>(options: GitOptions, action: impl FnOnce() -> T) -> T {
+    GIT_OPTIONS.with(|stack| stack.borrow_mut().push(options));
+    let _guard = OptionsGuard;
+    action()
+}
+
+fn current_options() -> GitOptions {
+    GIT_OPTIONS.with(|stack| stack.borrow().last().cloned().unwrap_or_default())
+}
 
 pub type Result<T> = std::result::Result<T, GitError>;
 
@@ -95,9 +226,14 @@ pub struct GitStatus {
 }
 
 const ASKPASS_SCRIPT: &str = r#"#!/bin/sh
+auth_file="${RUTEX_GIT_AUTH_FILE:-}"
+if [ -z "$auth_file" ] || [ ! -r "$auth_file" ]; then
+  exit 1
+fi
+{ IFS= read -r user; IFS= read -r token; } < "$auth_file"
 case "$1" in
-  *[Uu]sername*) printf '%s\n' "${RUTEX_GIT_USERNAME:-x-access-token}" ;;
-  *) printf '%s\n' "${RUTEX_GIT_TOKEN:-}" ;;
+  *[Uu]sername*) printf '%s\n' "${user:-x-access-token}" ;;
+  *) printf '%s\n' "$token" ;;
 esac
 "#;
 
@@ -120,59 +256,107 @@ const LATEX_GITIGNORE: &str = "\
 *.vrb
 ";
 
-struct AskpassScript {
-    path: PathBuf,
+struct GitCredentials {
+    dir: PathBuf,
+    askpass: PathBuf,
+    auth_file: PathBuf,
 }
 
-impl AskpassScript {
-    fn create() -> std::io::Result<Self> {
+impl GitCredentials {
+    fn create(auth: &GitAuth) -> Result<Self> {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let username = effective_username(auth);
+        if username.contains(['\n', '\r']) || auth.token.contains(['\n', '\r']) {
+            return Err(GitError::other(
+                "Git credentials contain invalid newline characters.",
+            ));
+        }
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|duration| duration.as_nanos())
             .unwrap_or_default();
         for attempt in 0..64u64 {
             let id = COUNTER.fetch_add(1, Ordering::Relaxed) + attempt;
-            let path = std::env::temp_dir().join(format!(
-                "rutex-git-askpass-{}-{nonce}-{id}.sh",
+            let dir = std::env::temp_dir().join(format!(
+                "rutex-git-auth-{}-{nonce}-{id}",
                 std::process::id()
             ));
-            let mut options = fs::OpenOptions::new();
-            options.write(true).create_new(true);
+            let mut builder = fs::DirBuilder::new();
             #[cfg(unix)]
             {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o700);
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
             }
-            match options.open(&path) {
-                Ok(mut file) => {
-                    file.write_all(ASKPASS_SCRIPT.as_bytes())?;
-                    file.flush()?;
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::PermissionsExt;
-                        fs::set_permissions(&path, fs::Permissions::from_mode(0o700))?;
+            match builder.create(&dir) {
+                Ok(()) => {
+                    let askpass = dir.join("askpass.sh");
+                    let auth_file = dir.join("auth");
+                    let setup = (|| -> std::io::Result<()> {
+                        let mut options = fs::OpenOptions::new();
+                        options.write(true).create_new(true);
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::OpenOptionsExt;
+                            options.mode(0o700);
+                        }
+                        let mut file = options.open(&askpass)?;
+                        file.write_all(ASKPASS_SCRIPT.as_bytes())?;
+                        file.flush()?;
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::PermissionsExt;
+                            fs::set_permissions(&askpass, fs::Permissions::from_mode(0o700))?;
+                        }
+                        let mut options = fs::OpenOptions::new();
+                        options.write(true).create_new(true);
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::OpenOptionsExt;
+                            options.mode(0o600);
+                        }
+                        let mut file = options.open(&auth_file)?;
+                        file.write_all(format!("{username}\n{}\n", auth.token).as_bytes())?;
+                        file.flush()?;
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::PermissionsExt;
+                            fs::set_permissions(&auth_file, fs::Permissions::from_mode(0o600))?;
+                        }
+                        Ok(())
+                    })();
+                    match setup {
+                        Ok(()) => {
+                            return Ok(Self {
+                                dir,
+                                askpass,
+                                auth_file,
+                            });
+                        }
+                        Err(err) => {
+                            let _ = fs::remove_dir_all(&dir);
+                            return Err(GitError::other(format!(
+                                "Failed to prepare Git credentials: {err}"
+                            )));
+                        }
                     }
-                    return Ok(Self { path });
                 }
                 Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,
-                Err(err) => return Err(err),
+                Err(err) => {
+                    return Err(GitError::other(format!(
+                        "Failed to prepare Git credentials: {err}"
+                    )));
+                }
             }
         }
-        Err(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            "could not create private askpass script",
+        Err(GitError::other(
+            "Failed to prepare private Git credentials directory.",
         ))
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
     }
 }
 
-impl Drop for AskpassScript {
+impl Drop for GitCredentials {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.path);
+        let _ = fs::remove_dir_all(&self.dir);
     }
 }
 
@@ -185,12 +369,7 @@ fn effective_username(auth: &GitAuth) -> String {
     }
 }
 
-fn git_command(
-    dir: &Path,
-    args: &[&str],
-    auth: Option<&GitAuth>,
-    askpass: Option<&Path>,
-) -> Command {
+fn git_command(dir: &Path, args: &[&str], credentials: Option<&GitCredentials>) -> Command {
     let mut cmd = Command::new("git");
     cmd.current_dir(dir)
         .args(args)
@@ -199,42 +378,115 @@ fn git_command(
         .env("LANGUAGE", "C")
         .env("GIT_EDITOR", "true")
         .env("GIT_SEQUENCE_EDITOR", "true")
+        .env_remove("RUTEX_GIT_USERNAME")
+        .env_remove("RUTEX_GIT_TOKEN")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
-    if let Some(auth) = auth
-        && !auth.token.is_empty()
-        && let Some(script) = askpass
-    {
-        cmd.env("GIT_ASKPASS", script)
-            .env("SSH_ASKPASS", script)
+    if let Some(credentials) = credentials {
+        cmd.env("GIT_ASKPASS", &credentials.askpass)
+            .env("SSH_ASKPASS", &credentials.askpass)
             .env("GIT_ASKPASS_REQUIRE", "force")
-            .env("RUTEX_GIT_USERNAME", effective_username(auth))
-            .env("RUTEX_GIT_TOKEN", &auth.token);
+            .env("RUTEX_GIT_AUTH_FILE", &credentials.auth_file);
     }
 
     cmd
 }
 
 fn run_git(dir: &Path, args: &[&str], auth: Option<&GitAuth>) -> Result<Output> {
-    let askpass = if auth.is_some_and(|auth| !auth.token.is_empty()) {
-        Some(
-            AskpassScript::create()
-                .map_err(|err| GitError(format!("Failed to prepare Git credentials: {err}")))?,
-        )
-    } else {
-        None
+    let options = current_options();
+    let credentials = match auth.filter(|auth| !auth.token.is_empty()) {
+        Some(auth) => Some(GitCredentials::create(auth)?),
+        None => None,
     };
-    let output = git_command(dir, args, auth, askpass.as_ref().map(AskpassScript::path)).output();
-    drop(askpass);
-    output.map_err(|err| {
+    let mut command = git_command(dir, args, credentials.as_ref());
+    let result = run_command(&mut command, &options);
+    drop(credentials);
+    result
+}
+
+fn run_command(command: &mut Command, options: &GitOptions) -> Result<Output> {
+    if options.cancel.as_ref().is_some_and(GitCancel::is_cancelled) {
+        return Err(GitError::cancelled());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    let mut child = command.spawn().map_err(|err| {
         if err.kind() == std::io::ErrorKind::NotFound {
-            GitError("Git is not installed or not available on PATH.".to_string())
+            GitError::other("Git is not installed or not available on PATH.".to_string())
         } else {
-            GitError(format!("Failed to run git: {err}"))
+            GitError::other(format!("Failed to run git: {err}"))
         }
+    })?;
+    let stdout = child.stdout.take().map(spawn_reader);
+    let stderr = child.stderr.take().map(spawn_reader);
+    let deadline = Instant::now() + options.timeout;
+
+    loop {
+        if options.cancel.as_ref().is_some_and(GitCancel::is_cancelled) {
+            terminate_child(&mut child);
+            let _ = join_reader(stdout);
+            let _ = join_reader(stderr);
+            return Err(GitError::cancelled());
+        }
+        if Instant::now() >= deadline {
+            terminate_child(&mut child);
+            let _ = join_reader(stdout);
+            let _ = join_reader(stderr);
+            return Err(GitError::timeout());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let stdout = join_reader(stdout);
+                let stderr = join_reader(stderr);
+                return Ok(Output {
+                    status,
+                    stdout,
+                    stderr,
+                });
+            }
+            Ok(None) => thread::sleep(Duration::from_millis(20)),
+            Err(err) => {
+                terminate_child(&mut child);
+                let _ = join_reader(stdout);
+                let _ = join_reader(stderr);
+                return Err(GitError::other(format!("Failed to wait for git: {err}")));
+            }
+        }
+    }
+}
+
+fn spawn_reader<R>(mut pipe: R) -> JoinHandle<Vec<u8>>
+where
+    R: Read + Send + 'static,
+{
+    thread::spawn(move || {
+        let mut buffer = Vec::new();
+        let _ = pipe.read_to_end(&mut buffer);
+        buffer
     })
+}
+
+fn join_reader(handle: Option<JoinHandle<Vec<u8>>>) -> Vec<u8> {
+    handle
+        .and_then(|handle| handle.join().ok())
+        .unwrap_or_default()
+}
+
+fn terminate_child(child: &mut Child) {
+    #[cfg(unix)]
+    {
+        let pid = child.id();
+        if pid != 0 {
+            let _ = unsafe { kill(-(pid as i32), 9) };
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 fn describe_failure(out: &Output) -> String {
@@ -262,7 +514,7 @@ fn run_git_ok(dir: &Path, args: &[&str], auth: Option<&GitAuth>) -> Result<Strin
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
-        Err(GitError(describe_failure(&out)))
+        Err(GitError::other(describe_failure(&out)))
     }
 }
 
@@ -278,7 +530,7 @@ fn repo_root(dir: &Path) -> Result<PathBuf> {
             String::from_utf8_lossy(&out.stdout).trim().to_string(),
         ))
     } else {
-        Err(GitError("Not a Git repository.".to_string()))
+        Err(GitError::other("Not a Git repository.".to_string()))
     }
 }
 
@@ -391,7 +643,7 @@ fn classify_xy(xy: &[u8]) -> ChangeKind {
 /// Reads the local repository state without contacting any remote.
 pub fn status(dir: &Path) -> Result<GitStatus> {
     if !dir.exists() {
-        return Err(GitError(format!(
+        return Err(GitError::other(format!(
             "Folder does not exist: {}",
             dir.display()
         )));
@@ -403,7 +655,7 @@ pub fn status(dir: &Path) -> Result<GitStatus> {
 
     let out = run_git(&root, &["status", "--porcelain=v2", "--branch", "-z"], None)?;
     if !out.status.success() {
-        return Err(GitError(describe_failure(&out)));
+        return Err(GitError::other(describe_failure(&out)));
     }
 
     let mut status = GitStatus {
@@ -513,7 +765,7 @@ pub fn status(dir: &Path) -> Result<GitStatus> {
 /// Fetches from `origin` so ahead/behind counts reflect the remote state.
 pub fn fetch(dir: &Path, auth: Option<&GitAuth>) -> Result<()> {
     if !is_inside_work_tree(dir)? {
-        return Err(GitError("Not a Git repository.".to_string()));
+        return Err(GitError::other("Not a Git repository.".to_string()));
     }
     let root = repo_root(dir)?;
     run_git_ok(&root, &["fetch", "--prune", "origin"], auth).map(|_| ())
@@ -527,10 +779,10 @@ pub fn fetch(dir: &Path, auth: Option<&GitAuth>) -> Result<()> {
 pub fn connect(dir: &Path, url: &str, branch: &str, auth: Option<&GitAuth>) -> Result<GitStatus> {
     let url = strip_url_credentials(url.trim());
     if url.is_empty() {
-        return Err(GitError("Repository URL is required.".to_string()));
+        return Err(GitError::other("Repository URL is required.".to_string()));
     }
     if !dir.exists() {
-        return Err(GitError(format!(
+        return Err(GitError::other(format!(
             "Folder does not exist: {}",
             dir.display()
         )));
@@ -564,14 +816,14 @@ pub fn connect(dir: &Path, url: &str, branch: &str, auth: Option<&GitAuth>) -> R
 
     if let Err(err) = run_git_ok(&repo_dir, &["fetch", "--prune", "origin"], auth) {
         // Keep the previous connection intact when the new URL is unreachable.
-        match &previous_origin {
+        with_options(GitOptions::local(None), || match &previous_origin {
             Some(previous) => {
                 let _ = run_git(&repo_dir, &["remote", "set-url", "origin", previous], None);
             }
             None => {
                 let _ = run_git(&repo_dir, &["remote", "remove", "origin"], None);
             }
-        }
+        });
         return Err(err);
     }
 
@@ -672,37 +924,41 @@ pub fn disconnect(dir: &Path) -> Result<GitStatus> {
 }
 
 fn abort_in_progress_merge_or_rebase(root: &Path) {
-    let git_dir = run_git(root, &["rev-parse", "--git-dir"], None)
-        .ok()
-        .filter(|out| out.status.success())
-        .map(|out| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim().to_string()));
-    let Some(git_dir) = git_dir else {
-        return;
-    };
-    let git_dir = if git_dir.is_absolute() {
-        git_dir
-    } else {
-        root.join(git_dir)
-    };
-    if git_dir.join("rebase-merge").exists() || git_dir.join("rebase-apply").exists() {
-        let _ = run_git(root, &["rebase", "--abort"], None);
-    }
-    if git_dir.join("MERGE_HEAD").exists() {
-        let _ = run_git(root, &["merge", "--abort"], None);
-    }
+    with_options(GitOptions::local(None), || {
+        let git_dir = run_git(root, &["rev-parse", "--git-dir"], None)
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| PathBuf::from(String::from_utf8_lossy(&out.stdout).trim().to_string()));
+        let Some(git_dir) = git_dir else {
+            return;
+        };
+        let git_dir = if git_dir.is_absolute() {
+            git_dir
+        } else {
+            root.join(git_dir)
+        };
+        if git_dir.join("rebase-merge").exists() || git_dir.join("rebase-apply").exists() {
+            let _ = run_git(root, &["rebase", "--abort"], None);
+        }
+        if git_dir.join("MERGE_HEAD").exists() {
+            let _ = run_git(root, &["merge", "--abort"], None);
+        }
+    });
 }
 
 fn unmerged_files(root: &Path) -> Vec<String> {
-    run_git(root, &["diff", "--name-only", "--diff-filter=U"], None)
-        .ok()
-        .filter(|out| out.status.success())
-        .map(|out| {
-            String::from_utf8_lossy(&out.stdout)
-                .lines()
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default()
+    with_options(GitOptions::local(None), || {
+        run_git(root, &["diff", "--name-only", "--diff-filter=U"], None)
+            .ok()
+            .filter(|out| out.status.success())
+            .map(|out| {
+                String::from_utf8_lossy(&out.stdout)
+                    .lines()
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    })
 }
 
 /// Pulls remote changes, rebasing local commits and autostashing local edits.
@@ -711,15 +967,17 @@ fn unmerged_files(root: &Path) -> Vec<String> {
 /// and the conflicting paths are included in the error message.
 pub fn pull(dir: &Path, auth: Option<&GitAuth>) -> Result<GitStatus> {
     if !is_inside_work_tree(dir)? {
-        return Err(GitError("Not a Git repository.".to_string()));
+        return Err(GitError::other("Not a Git repository.".to_string()));
     }
     let root = repo_root(dir)?;
     let before = status(&root)?;
     if before.remote_url.is_none() {
-        return Err(GitError("Connect a Git repository first.".to_string()));
+        return Err(GitError::other(
+            "Connect a Git repository first.".to_string(),
+        ));
     }
     if before.upstream.is_none() {
-        return Err(GitError(
+        return Err(GitError::other(
             "No upstream branch yet. Push once to set it, then pull.".to_string(),
         ));
     }
@@ -728,12 +986,19 @@ pub fn pull(dir: &Path, auth: Option<&GitAuth>) -> Result<GitStatus> {
         .iter()
         .any(|change| change.kind == ChangeKind::Conflicted)
     {
-        return Err(GitError(
+        return Err(GitError::other(
             "Resolve the merge conflicts before pulling.".to_string(),
         ));
     }
 
-    let out = run_git(&root, &["pull", "--rebase", "--autostash"], auth)?;
+    let out = match run_git(&root, &["pull", "--rebase", "--autostash"], auth) {
+        Ok(out) => out,
+        Err(err) => {
+            let _ = unmerged_files(&root);
+            abort_in_progress_merge_or_rebase(&root);
+            return Err(err);
+        }
+    };
     if out.status.success() {
         return status(&root);
     }
@@ -749,7 +1014,7 @@ pub fn pull(dir: &Path, auth: Option<&GitAuth>) -> Result<GitStatus> {
             message.push('\n');
         }
     }
-    Err(GitError(message.trim_end().to_string()))
+    Err(GitError::other(message.trim_end().to_string()))
 }
 
 /// Commits all pending changes (if any) and pushes to `origin`.
@@ -763,19 +1028,21 @@ pub fn push(dir: &Path, auth: Option<&GitAuth>) -> Result<GitStatus> {
 /// Like [`push`], using an explicit commit message for pending changes.
 pub fn push_with_message(dir: &Path, auth: Option<&GitAuth>, message: &str) -> Result<GitStatus> {
     if !is_inside_work_tree(dir)? {
-        return Err(GitError("Not a Git repository.".to_string()));
+        return Err(GitError::other("Not a Git repository.".to_string()));
     }
     let root = repo_root(dir)?;
     let before = status(&root)?;
     if before.remote_url.is_none() {
-        return Err(GitError("Connect a Git repository first.".to_string()));
+        return Err(GitError::other(
+            "Connect a Git repository first.".to_string(),
+        ));
     }
     if before
         .changes
         .iter()
         .any(|change| change.kind == ChangeKind::Conflicted)
     {
-        return Err(GitError(
+        return Err(GitError::other(
             "Resolve the merge conflicts before pushing.".to_string(),
         ));
     }
@@ -793,7 +1060,7 @@ pub fn push_with_message(dir: &Path, auth: Option<&GitAuth>, message: &str) -> R
             };
             run_git_ok(&root, &["commit", "-m", message], None)?;
         }
-        _ => return Err(GitError(describe_failure(&staged))),
+        _ => return Err(GitError::other(describe_failure(&staged))),
     }
 
     let has_upstream = run_git(
@@ -843,6 +1110,119 @@ mod tests {
             redact_url("ssh://git@example.com/team/repo.git"),
             "ssh://git@example.com/team/repo.git"
         );
+    }
+
+    #[test]
+    fn run_command_times_out_and_terminates_process() {
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", "sleep 10"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let options = GitOptions {
+            timeout: Duration::from_millis(120),
+            cancel: None,
+        };
+        let started = Instant::now();
+        let err = run_command(&mut command, &options).unwrap_err();
+        assert!(err.is_timeout());
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn run_command_honors_cancellation() {
+        let cancel = GitCancel::new();
+        let cancel_thread = cancel.clone();
+        let handle = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(80));
+            cancel_thread.cancel();
+        });
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", "sleep 10"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        let options = GitOptions {
+            timeout: Duration::from_secs(5),
+            cancel: Some(cancel),
+        };
+        let started = Instant::now();
+        let err = run_command(&mut command, &options).unwrap_err();
+        handle.join().unwrap();
+        assert!(err.is_cancelled());
+        assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn credentials_use_private_files_and_no_token_environment() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let credentials = GitCredentials::create(&GitAuth {
+            username: "user".to_string(),
+            token: "secret-token".to_string(),
+        })
+        .unwrap();
+        let auth_mode = fs::metadata(&credentials.auth_file)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        let askpass_mode = fs::metadata(&credentials.askpass)
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(auth_mode, 0o600);
+        assert_eq!(askpass_mode, 0o700);
+        assert_eq!(
+            fs::read_to_string(&credentials.auth_file).unwrap(),
+            "user\nsecret-token\n"
+        );
+
+        let username_output = Command::new(&credentials.askpass)
+            .arg("Username for 'https://example.com':")
+            .env("RUTEX_GIT_AUTH_FILE", &credentials.auth_file)
+            .output()
+            .unwrap();
+        assert!(username_output.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&username_output.stdout).trim(),
+            "user"
+        );
+        let password_output = Command::new(&credentials.askpass)
+            .arg("Password for 'https://user@example.com':")
+            .env("RUTEX_GIT_AUTH_FILE", &credentials.auth_file)
+            .output()
+            .unwrap();
+        assert!(password_output.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&password_output.stdout).trim(),
+            "secret-token"
+        );
+
+        let command = git_command(Path::new("."), &["status"], Some(&credentials));
+        let envs: Vec<_> = command
+            .get_envs()
+            .map(|(key, value)| {
+                (
+                    key.to_string_lossy().into_owned(),
+                    value.map(|v| v.to_os_string()),
+                )
+            })
+            .collect();
+        assert!(
+            envs.iter()
+                .all(|(key, value)| !(key == "RUTEX_GIT_TOKEN" && value.is_some()))
+        );
+        assert!(
+            envs.iter()
+                .any(|(key, value)| key == "RUTEX_GIT_AUTH_FILE" && value.is_some())
+        );
+
+        let dir = credentials.dir.clone();
+        drop(credentials);
+        assert!(!dir.exists());
     }
 
     #[cfg(unix)]

@@ -57,6 +57,7 @@ pub struct SourceControl {
     status_row: gtk::Box,
     status_icon: gtk::Image,
     status_label: gtk::Label,
+    cancel_btn: gtk::Button,
     warning_label: gtk::Label,
 
     actions_box: gtk::Box,
@@ -87,6 +88,7 @@ impl SourceControl {
         on_pull: impl Fn() + 'static,
         on_push: impl Fn() + 'static,
         on_refresh: impl Fn() + 'static,
+        on_cancel: impl Fn() + 'static,
         on_open_file: impl Fn(PathBuf) + 'static,
     ) -> Self {
         let root_widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -207,8 +209,16 @@ impl SourceControl {
         status_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
         status_label.add_css_class("git-status-label");
 
+        let cancel_btn = gtk::Button::from_icon_name("process-stop-symbolic");
+        cancel_btn.set_tooltip_text(Some(&tr("Cancel Git operation")));
+        cancel_btn.add_css_class("flat");
+        cancel_btn.add_css_class("circular");
+        cancel_btn.set_valign(gtk::Align::Center);
+        cancel_btn.set_visible(false);
+
         status_row.append(&status_icon);
         status_row.append(&status_label);
+        status_row.append(&cancel_btn);
 
         let warning_label = gtk::Label::new(None);
         warning_label.add_css_class("git-warning-label");
@@ -282,6 +292,7 @@ impl SourceControl {
         let on_pull: Rc<dyn Fn()> = Rc::new(on_pull);
         let on_push: Rc<dyn Fn()> = Rc::new(on_push);
         let on_refresh: Rc<dyn Fn()> = Rc::new(on_refresh);
+        let on_cancel: Rc<dyn Fn()> = Rc::new(on_cancel);
         let on_open_file: Rc<dyn Fn(PathBuf)> = Rc::new(on_open_file);
 
         {
@@ -304,6 +315,10 @@ impl SourceControl {
             let cb = Rc::clone(&on_refresh);
             refresh_btn.connect_clicked(move |_| cb());
         }
+        {
+            let cb = Rc::clone(&on_cancel);
+            cancel_btn.connect_clicked(move |_| cb());
+        }
 
         let panel = Self {
             root_widget,
@@ -321,6 +336,7 @@ impl SourceControl {
             status_row,
             status_icon,
             status_label,
+            cancel_btn,
             warning_label,
             actions_box,
             pull_btn,
@@ -495,6 +511,7 @@ impl SourceControl {
             self.spinner.set_visible(true);
             self.spinner.start();
             self.status_icon.set_visible(false);
+            self.cancel_btn.set_visible(true);
             let label = self.busy_label.borrow().clone();
             self.status_label.set_label(&label);
             self.status_label.set_tooltip_text(None);
@@ -504,6 +521,7 @@ impl SourceControl {
             self.spinner.stop();
             self.spinner.set_visible(false);
             self.status_icon.set_visible(true);
+            self.cancel_btn.set_visible(false);
             self.refresh_btn.set_sensitive(true);
 
             let (icon_name, text, class, tooltip) = if let Some(err) = &error {

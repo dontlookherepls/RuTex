@@ -8,6 +8,7 @@ use crate::i18n::tr;
 use crate::source_control::GitConnectRequest;
 use relm4::ComponentSender;
 use relm4::adw::prelude::*;
+use rutex_git::{GitCancel, GitOptions};
 
 impl App {
     pub(super) fn git_project_dir(&self) -> Option<PathBuf> {
@@ -63,6 +64,9 @@ impl App {
         if self.git_busy {
             return;
         }
+        if let Some(cancel) = self.git_refresh_cancel.take() {
+            cancel.cancel();
+        }
         let Some(dir) = self.git_project_dir() else {
             self.git_status = GitStatus::default();
             self.source_control.set_status_ready(true);
@@ -71,13 +75,19 @@ impl App {
         };
         self.git_refresh_gen = self.git_refresh_gen.wrapping_add(1);
         let generation = self.git_refresh_gen;
+        let cancel = GitCancel::new();
+        self.git_refresh_cancel = Some(cancel.clone());
         let auth = self.git_auth.clone();
         sender.spawn_oneshot_command(move || {
+            let status_options = GitOptions::local(Some(cancel.clone()));
+            let fetch_options = GitOptions::network(Some(cancel));
             let mut warning = None;
             if fetch {
-                match rutex_git::status(&dir) {
+                match rutex_git::with_options(status_options.clone(), || rutex_git::status(&dir)) {
                     Ok(current) if current.remote_url.is_some() => {
-                        if let Err(err) = rutex_git::fetch(&dir, auth.as_ref()) {
+                        if let Err(err) = rutex_git::with_options(fetch_options, || {
+                            rutex_git::fetch(&dir, auth.as_ref())
+                        }) {
                             warning = Some(err.to_string());
                         }
                     }
@@ -92,7 +102,7 @@ impl App {
                     }
                 }
             }
-            match rutex_git::status(&dir) {
+            match rutex_git::with_options(status_options, || rutex_git::status(&dir)) {
                 Ok(status) => AppCmdMsg::GitRefreshFinished {
                     generation,
                     fetched: fetch,
@@ -107,6 +117,21 @@ impl App {
                 },
             }
         });
+    }
+
+    pub(super) fn cancel_git_operation(&mut self) {
+        let mut cancelled = false;
+        if let Some(cancel) = &self.git_cancel {
+            cancel.cancel();
+            cancelled = true;
+        }
+        if let Some(cancel) = &self.git_refresh_cancel {
+            cancel.cancel();
+            cancelled = true;
+        }
+        if cancelled {
+            self.status_text = tr("Cancelling Git operation…");
+        }
     }
 
     pub(super) fn reload_file_after_git(
@@ -162,9 +187,14 @@ impl App {
         } else {
             Some(GitAuth { username, token })
         };
+        if let Some(cancel) = self.git_refresh_cancel.take() {
+            cancel.cancel();
+        }
         self.git_busy = true;
         self.git_need_fetch = false;
         self.git_refresh_gen = self.git_refresh_gen.wrapping_add(1);
+        let cancel = GitCancel::new();
+        self.git_cancel = Some(cancel.clone());
         self.source_control
             .set_busy(true, &tr("Connecting to repository…"));
 
@@ -172,8 +202,10 @@ impl App {
         let generation = self.git_op_gen;
         let auth = self.git_auth.clone();
         sender.spawn_oneshot_command(move || {
-            let result = rutex_git::connect(&dir, &url, &branch, auth.as_ref())
-                .map_err(|err| err.to_string());
+            let options = GitOptions::network(Some(cancel));
+            let result = rutex_git::with_options(options, || {
+                rutex_git::connect(&dir, &url, &branch, auth.as_ref())
+            });
             AppCmdMsg::GitOpFinished {
                 generation,
                 kind: GitTaskKind::Connect,
@@ -212,16 +244,25 @@ impl App {
             return;
         }
 
+        if let Some(cancel) = self.git_refresh_cancel.take() {
+            cancel.cancel();
+        }
         self.git_busy = true;
         self.git_need_fetch = false;
         self.git_refresh_gen = self.git_refresh_gen.wrapping_add(1);
+        let cancel = GitCancel::new();
+        self.git_cancel = Some(cancel.clone());
         self.source_control.set_busy(true, label);
 
         self.git_op_gen = self.git_op_gen.wrapping_add(1);
         let generation = self.git_op_gen;
         let auth = self.git_auth.clone();
         sender.spawn_oneshot_command(move || {
-            let result = match kind {
+            let options = match kind {
+                GitTaskKind::Disconnect => GitOptions::local(Some(cancel)),
+                _ => GitOptions::network(Some(cancel)),
+            };
+            let result = rutex_git::with_options(options, || match kind {
                 GitTaskKind::Disconnect => rutex_git::disconnect(&dir),
                 GitTaskKind::Pull => rutex_git::pull(&dir, auth.as_ref()),
                 GitTaskKind::Push => rutex_git::push_with_message(
@@ -230,8 +271,7 @@ impl App {
                     commit_message.as_deref().unwrap_or("Update from RuTex"),
                 ),
                 GitTaskKind::Connect => unreachable!(),
-            }
-            .map_err(|err| err.to_string());
+            });
             AppCmdMsg::GitOpFinished {
                 generation,
                 kind,

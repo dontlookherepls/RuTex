@@ -26,7 +26,7 @@ use crate::settings::SettingsStore;
 use crate::source_control::{GitConnectRequest, SourceControl};
 use crate::synctex::{SyncTexEdit, SyncTexView};
 use rutex_compiler::CompileCancel;
-use rutex_git::{GitAuth, GitStatus};
+use rutex_git::{GitAuth, GitCancel, GitError, GitStatus};
 use writer::{WriteOutcome, WriteWorker};
 
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -169,6 +169,8 @@ pub(crate) struct App {
     source_control_visible: bool,
     source_control_anim: Option<adw::TimedAnimation>,
     git_busy: bool,
+    git_cancel: Option<GitCancel>,
+    git_refresh_cancel: Option<GitCancel>,
     git_auth: Option<GitAuth>,
     git_status: GitStatus,
     git_op_gen: u64,
@@ -219,7 +221,7 @@ pub(crate) enum AppCmdMsg {
     GitOpFinished {
         generation: u64,
         kind: GitTaskKind,
-        result: Result<GitStatus, String>,
+        result: Result<GitStatus, GitError>,
     },
     SyncTexForwardFinished {
         pdf_path: PathBuf,
@@ -291,6 +293,7 @@ pub(crate) enum AppMsg {
     GitPushRequested,
     GitPushConfirmed(String),
     GitRefreshRequested,
+    GitCancelRequested,
     GitFileClicked(PathBuf),
     GitDebouncedRefresh(u64),
 }

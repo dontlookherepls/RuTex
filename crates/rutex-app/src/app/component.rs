@@ -470,6 +470,7 @@ impl Component for App {
         let sc_pull_sender = sender.clone();
         let sc_push_sender = sender.clone();
         let sc_refresh_sender = sender.clone();
+        let sc_cancel_sender = sender.clone();
         let sc_file_sender = sender.clone();
         let source_control = SourceControl::new(
             move || {
@@ -486,6 +487,9 @@ impl Component for App {
             },
             move || {
                 sc_refresh_sender.input(AppMsg::GitRefreshRequested);
+            },
+            move || {
+                sc_cancel_sender.input(AppMsg::GitCancelRequested);
             },
             move |path| {
                 sc_file_sender.input(AppMsg::GitFileClicked(path));
@@ -759,6 +763,8 @@ impl Component for App {
             source_control_visible: false,
             source_control_anim: None,
             git_busy: false,
+            git_cancel: None,
+            git_refresh_cancel: None,
             git_auth: None,
             git_status: GitStatus::default(),
             git_op_gen: 0,
@@ -1136,6 +1142,12 @@ impl Component for App {
                 self.settings.save_now();
                 self.file_tree.set_root_dir(dir);
                 // Cancel any in-flight Git work from the previously open folder.
+                if let Some(cancel) = self.git_cancel.take() {
+                    cancel.cancel();
+                }
+                if let Some(cancel) = self.git_refresh_cancel.take() {
+                    cancel.cancel();
+                }
                 self.git_busy = false;
                 self.git_auth = None;
                 self.git_preserved_error = None;
@@ -1390,6 +1402,9 @@ impl Component for App {
                 self.git_need_fetch = true;
                 self.refresh_git_status(&sender, false);
             }
+            AppMsg::GitCancelRequested => {
+                self.cancel_git_operation();
+            }
             AppMsg::GitFileClicked(path) => {
                 sender.input(AppMsg::TreeFileClicked(path));
             }
@@ -1524,6 +1539,7 @@ impl Component for App {
                 if self.git_busy || generation != self.git_refresh_gen {
                     return;
                 }
+                self.git_refresh_cancel = None;
                 let preserved_error = self.git_preserved_error.take();
                 self.source_control.set_status_ready(true);
                 match result {
@@ -1564,6 +1580,7 @@ impl Component for App {
                     return;
                 }
                 self.git_busy = false;
+                self.git_cancel = None;
                 let project = self.git_project_dir();
                 match result {
                     Ok(status) => {
@@ -1600,17 +1617,38 @@ impl Component for App {
                         self.source_control
                             .set_status(&self.git_status, project.as_deref(), None);
                         self.source_control.set_busy(false, "");
-                        self.source_control.set_error(&err);
-                        self.status_text =
-                            format!("{} {} {}", tr("Git"), kind.label(), tr("failed"));
-                        self.append_log(&format!("\nGit {} failed:\n{err}\n", kind.label()));
-                        if project.is_some() {
-                            // A failed push/pull/connect may still have changed
-                            // the repository (e.g. a local commit), so refresh
-                            // the status while keeping the operation error.
-                            self.git_preserved_error = None;
-                            self.refresh_git_status(&sender, false);
-                            self.git_preserved_error = Some(err);
+                        if err.is_cancelled() {
+                            let message = tr("Git operation cancelled");
+                            self.status_text = message.clone();
+                            self.append_log(&format!("\n{message}\n"));
+                            if project.is_some() {
+                                self.git_preserved_error = None;
+                                self.refresh_git_status(&sender, false);
+                            }
+                        } else {
+                            let reported = if err.is_timeout() {
+                                tr("Git operation timed out")
+                            } else {
+                                err.to_string()
+                            };
+                            self.source_control.set_error(&reported);
+                            self.status_text = if err.is_timeout() {
+                                tr("Git operation timed out")
+                            } else {
+                                format!("{} {} {}", tr("Git"), kind.label(), tr("failed"))
+                            };
+                            self.append_log(&format!(
+                                "\nGit {} failed:\n{reported}\n",
+                                kind.label()
+                            ));
+                            if project.is_some() {
+                                // A failed push/pull/connect may still have changed
+                                // the repository (e.g. a local commit), so refresh
+                                // the status while keeping the operation error.
+                                self.git_preserved_error = None;
+                                self.refresh_git_status(&sender, false);
+                                self.git_preserved_error = Some(reported);
+                            }
                         }
                     }
                 }

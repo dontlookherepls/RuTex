@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: RuTex 0.1.9-alpha\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 20:52+0000\n"
+"POT-Creation-Date: 2026-12-31 21:03+0000\n"
 "PO-Revision-Date: 2026-12-31 00:00+0000\n"
 "Last-Translator: RuTex Contributors\n"
 "Language-Team: Italian\n"
@@ -129,70 +129,74 @@ msgstr "Impossibile avviare il renderer PDF"
 msgid "Failed to load PDF"
 msgstr "Caricamento PDF fallito"
 
-#: crates/rutex-app/src/source_control.rs:113
+#: crates/rutex-app/src/source_control.rs:115
 msgid "Source Control"
 msgstr "Controllo del codice sorgente"
 
-#: crates/rutex-app/src/source_control.rs:118
-#: crates/rutex-app/src/source_control.rs:419
-#: crates/rutex-app/src/file_tree.rs:261
+#: crates/rutex-app/src/source_control.rs:120
+#: crates/rutex-app/src/source_control.rs:435
+#: crates/rutex-app/src/file_tree.rs:264
 msgid "No folder open"
 msgstr "Nessuna cartella aperta"
 
-#: crates/rutex-app/src/source_control.rs:136
+#: crates/rutex-app/src/source_control.rs:138
 msgid "Refresh Git Status"
 msgstr "Aggiorna stato Git"
 
-#: crates/rutex-app/src/source_control.rs:154
-#: crates/rutex-app/src/source_control.rs:434
+#: crates/rutex-app/src/source_control.rs:156
+#: crates/rutex-app/src/source_control.rs:450
 msgid "Open a project folder to use source control."
 msgstr ""
 "Apri una cartella di progetto per usare il controllo del codice sorgente."
 
-#: crates/rutex-app/src/source_control.rs:163
-#: crates/rutex-app/src/source_control.rs:444
+#: crates/rutex-app/src/source_control.rs:165
+#: crates/rutex-app/src/source_control.rs:460
 msgid "Connect Repository…"
 msgstr "Connetti repository…"
 
-#: crates/rutex-app/src/source_control.rs:183
+#: crates/rutex-app/src/source_control.rs:185
 #: crates/rutex-app/src/app/dialogs.rs:198
 msgid "Disconnect"
 msgstr "Disconnetti"
 
-#: crates/rutex-app/src/source_control.rs:228
+#: crates/rutex-app/src/source_control.rs:213
+msgid "Cancel Git operation"
+msgstr "Annulla operazione Git"
+
+#: crates/rutex-app/src/source_control.rs:238
 msgid "Pull changes"
 msgstr "Scarica modifiche"
 
-#: crates/rutex-app/src/source_control.rs:233
-#: crates/rutex-app/src/source_control.rs:685
+#: crates/rutex-app/src/source_control.rs:243
+#: crates/rutex-app/src/source_control.rs:703
 msgid "Push changes"
 msgstr "Invia modifiche"
 
-#: crates/rutex-app/src/source_control.rs:247
+#: crates/rutex-app/src/source_control.rs:257
 msgid "CHANGES"
 msgstr "MODIFICHE"
 
-#: crates/rutex-app/src/source_control.rs:406
+#: crates/rutex-app/src/source_control.rs:422
 msgid "Clean"
 msgstr "Pulito"
 
-#: crates/rutex-app/src/source_control.rs:407
+#: crates/rutex-app/src/source_control.rs:423
 msgid "1 changed"
 msgstr "1 modificato"
 
-#: crates/rutex-app/src/source_control.rs:408
+#: crates/rutex-app/src/source_control.rs:424
 msgid "changed"
 msgstr "modificati"
 
-#: crates/rutex-app/src/source_control.rs:415
+#: crates/rutex-app/src/source_control.rs:431
 msgid "on "
 msgstr "su "
 
-#: crates/rutex-app/src/source_control.rs:417
+#: crates/rutex-app/src/source_control.rs:433
 msgid "Not connected"
 msgstr "Non connesso"
 
-#: crates/rutex-app/src/source_control.rs:436
+#: crates/rutex-app/src/source_control.rs:452
 msgid ""
 "This folder isn't a Git repository yet. Initialize it and connect a remote "
 "to track your changes."
@@ -200,133 +204,133 @@ msgstr ""
 "Questa cartella non è ancora un repository Git. Inizializzala e connetti un "
 "remote per tenere traccia delle modifiche."
 
-#: crates/rutex-app/src/source_control.rs:439
+#: crates/rutex-app/src/source_control.rs:455
 msgid ""
 "This repository has no remote connected. Connect it to push and pull changes."
 msgstr ""
 "Questo repository non ha un remote connesso. Connettilo per inviare e "
 "scaricare modifiche."
 
-#: crates/rutex-app/src/source_control.rs:446
+#: crates/rutex-app/src/source_control.rs:462
 msgid "Initialize & Connect…"
 msgstr "Inizializza e connetti…"
 
-#: crates/rutex-app/src/source_control.rs:473
+#: crates/rutex-app/src/source_control.rs:489
 msgid "Pull 1 commit from origin"
 msgstr "Scarica 1 commit da origin"
 
-#: crates/rutex-app/src/source_control.rs:478
+#: crates/rutex-app/src/source_control.rs:494
 msgid "Already up to date with origin"
 msgstr "Già aggiornato rispetto a origin"
 
-#: crates/rutex-app/src/source_control.rs:484
-#: crates/rutex-app/src/source_control.rs:697
+#: crates/rutex-app/src/source_control.rs:500
+#: crates/rutex-app/src/source_control.rs:715
 msgid "Nothing to push"
 msgstr "Niente da inviare"
 
-#: crates/rutex-app/src/source_control.rs:518
+#: crates/rutex-app/src/source_control.rs:536
 msgid "conflicted file needs resolving"
 msgstr "file in conflitto richiede risoluzione"
 
-#: crates/rutex-app/src/source_control.rs:520
+#: crates/rutex-app/src/source_control.rs:538
 msgid "conflicted files need resolving"
 msgstr "file in conflitto richiedono risoluzione"
 
-#: crates/rutex-app/src/source_control.rs:527
+#: crates/rutex-app/src/source_control.rs:545
 msgid "Resolve the conflicts in your editor or with git, then refresh."
 msgstr "Risolvi i conflitti nell’editor o con git, poi aggiorna."
 
-#: crates/rutex-app/src/source_control.rs:545
+#: crates/rutex-app/src/source_control.rs:563
 msgid "Diverged from"
 msgstr "Divergente da"
 
-#: crates/rutex-app/src/source_control.rs:546
+#: crates/rutex-app/src/source_control.rs:564
 msgid "ahead,"
 msgstr "avanti,"
 
-#: crates/rutex-app/src/source_control.rs:547
+#: crates/rutex-app/src/source_control.rs:565
 msgid "behind"
 msgstr "dietro"
 
-#: crates/rutex-app/src/source_control.rs:557
+#: crates/rutex-app/src/source_control.rs:575
 msgid "to push to"
 msgstr "da inviare a"
 
-#: crates/rutex-app/src/source_control.rs:568
+#: crates/rutex-app/src/source_control.rs:586
 msgid "to pull from"
 msgstr "da scaricare da"
 
-#: crates/rutex-app/src/source_control.rs:576
+#: crates/rutex-app/src/source_control.rs:594
 msgid "Up to date with"
 msgstr "Aggiornato rispetto a"
 
-#: crates/rutex-app/src/source_control.rs:586
+#: crates/rutex-app/src/source_control.rs:604
 msgid "ready to push"
 msgstr "in attesa di invio"
 
-#: crates/rutex-app/src/source_control.rs:593
+#: crates/rutex-app/src/source_control.rs:611
 msgid "Ready for the first commit"
 msgstr "Pronto per il primo commit"
 
-#: crates/rutex-app/src/source_control.rs:634
+#: crates/rutex-app/src/source_control.rs:652
 msgid "No local changes"
 msgstr "Nessuna modifica locale"
 
-#: crates/rutex-app/src/source_control.rs:686
+#: crates/rutex-app/src/source_control.rs:704
 msgid "Push 1 commit"
 msgstr "Invia 1 commit"
 
-#: crates/rutex-app/src/source_control.rs:687
-#: crates/rutex-app/src/source_control.rs:689
-#: crates/rutex-app/src/source_control.rs:691
-#: crates/rutex-app/src/source_control.rs:699
+#: crates/rutex-app/src/source_control.rs:705
+#: crates/rutex-app/src/source_control.rs:707
+#: crates/rutex-app/src/source_control.rs:709
+#: crates/rutex-app/src/source_control.rs:717
 msgid "Push"
 msgstr "Invia"
 
-#: crates/rutex-app/src/source_control.rs:687
-#: crates/rutex-app/src/source_control.rs:691
-#: crates/rutex-app/src/source_control.rs:699
-#: crates/rutex-app/src/source_control.rs:707
+#: crates/rutex-app/src/source_control.rs:705
+#: crates/rutex-app/src/source_control.rs:709
+#: crates/rutex-app/src/source_control.rs:717
+#: crates/rutex-app/src/source_control.rs:725
 msgid "commits"
 msgstr "commit"
 
-#: crates/rutex-app/src/source_control.rs:688
+#: crates/rutex-app/src/source_control.rs:706
 msgid "Push 1 file"
 msgstr "Invia 1 file"
 
-#: crates/rutex-app/src/source_control.rs:689
-#: crates/rutex-app/src/source_control.rs:691
-#: crates/rutex-app/src/source_control.rs:701
-#: crates/rutex-app/src/source_control.rs:706
-#: crates/rutex-app/src/file_tree.rs:864
+#: crates/rutex-app/src/source_control.rs:707
+#: crates/rutex-app/src/source_control.rs:709
+#: crates/rutex-app/src/source_control.rs:719
+#: crates/rutex-app/src/source_control.rs:724
+#: crates/rutex-app/src/file_tree.rs:867
 msgid "files"
 msgstr "file"
 
-#: crates/rutex-app/src/source_control.rs:690
+#: crates/rutex-app/src/source_control.rs:708
 msgid "Push 1 commit + 1 file"
 msgstr "Invia 1 commit + 1 file"
 
-#: crates/rutex-app/src/source_control.rs:698
+#: crates/rutex-app/src/source_control.rs:716
 msgid "Push 1 commit to origin"
 msgstr "Invia 1 commit a origin"
 
-#: crates/rutex-app/src/source_control.rs:700
+#: crates/rutex-app/src/source_control.rs:718
 msgid "Commit and push 1 file to origin"
 msgstr "Esegui commit e invia 1 file a origin"
 
-#: crates/rutex-app/src/source_control.rs:701
+#: crates/rutex-app/src/source_control.rs:719
 msgid "Commit and push"
 msgstr "Esegui commit e invia"
 
-#: crates/rutex-app/src/source_control.rs:702
+#: crates/rutex-app/src/source_control.rs:720
 msgid "Commit 1 file and push 1 commit to origin"
 msgstr "Esegui commit di 1 file e invia 1 commit a origin"
 
-#: crates/rutex-app/src/source_control.rs:705
+#: crates/rutex-app/src/source_control.rs:723
 msgid "Commit"
 msgstr "Commit"
 
-#: crates/rutex-app/src/file_tree.rs:86 crates/rutex-app/src/file_tree.rs:259
+#: crates/rutex-app/src/file_tree.rs:86 crates/rutex-app/src/file_tree.rs:262
 msgid "No folder selected"
 msgstr "Nessuna cartella selezionata"
 
@@ -347,7 +351,7 @@ msgid "Filter files…"
 msgstr "Filtra file…"
 
 #: crates/rutex-app/src/file_tree.rs:143
-#: crates/rutex-app/src/app/component.rs:717
+#: crates/rutex-app/src/app/component.rs:721
 msgid "Ready"
 msgstr "Pronto"
 
@@ -355,55 +359,55 @@ msgstr "Pronto"
 msgid "Show PDF Files"
 msgstr "Mostra file PDF"
 
-#: crates/rutex-app/src/file_tree.rs:288
+#: crates/rutex-app/src/file_tree.rs:291
 msgid "Scanning…"
 msgstr "Scansione…"
 
-#: crates/rutex-app/src/file_tree.rs:348
+#: crates/rutex-app/src/file_tree.rs:351
 msgid "No matching files"
 msgstr "Nessun file corrispondente"
 
-#: crates/rutex-app/src/file_tree.rs:353
+#: crates/rutex-app/src/file_tree.rs:356
 msgid "0 matches"
 msgstr "0 corrispondenze"
 
-#: crates/rutex-app/src/file_tree.rs:360
+#: crates/rutex-app/src/file_tree.rs:363
 msgid "1 match"
 msgstr "1 corrispondenza"
 
-#: crates/rutex-app/src/file_tree.rs:362
+#: crates/rutex-app/src/file_tree.rs:365
 msgid "matches"
 msgstr "corrispondenze"
 
-#: crates/rutex-app/src/file_tree.rs:387
+#: crates/rutex-app/src/file_tree.rs:390
 msgid "No Folder Open"
 msgstr "Nessuna cartella aperta"
 
-#: crates/rutex-app/src/file_tree.rs:390
+#: crates/rutex-app/src/file_tree.rs:393
 msgid "Open a folder to browse its files."
 msgstr "Apri una cartella per sfogliarne i file."
 
-#: crates/rutex-app/src/file_tree.rs:396
+#: crates/rutex-app/src/file_tree.rs:399
 msgid "Open Folder…"
 msgstr "Apri cartella…"
 
-#: crates/rutex-app/src/file_tree.rs:419
+#: crates/rutex-app/src/file_tree.rs:422
 msgid "Empty folder"
 msgstr "Cartella vuota"
 
-#: crates/rutex-app/src/file_tree.rs:858
+#: crates/rutex-app/src/file_tree.rs:861
 msgid "1 folder"
 msgstr "1 cartella"
 
-#: crates/rutex-app/src/file_tree.rs:859
+#: crates/rutex-app/src/file_tree.rs:862
 msgid "folders"
 msgstr "cartelle"
 
-#: crates/rutex-app/src/file_tree.rs:863
+#: crates/rutex-app/src/file_tree.rs:866
 msgid "1 file"
 msgstr "1 file"
 
-#: crates/rutex-app/src/file_tree.rs:870
+#: crates/rutex-app/src/file_tree.rs:873
 msgid "Empty"
 msgstr "Vuoto"
 
@@ -412,7 +416,7 @@ msgid "Compiling with latexmk…"
 msgstr "Compilazione con latexmk…"
 
 #: crates/rutex-app/src/app/compile.rs:92
-#: crates/rutex-app/src/app/component.rs:1433
+#: crates/rutex-app/src/app/component.rs:1448
 msgid "Compilation cancelled"
 msgstr "Compilazione annullata"
 
@@ -480,81 +484,90 @@ msgstr "annulla"
 msgid "compile"
 msgstr "compila"
 
-#: crates/rutex-app/src/app/component.rs:1079
+#: crates/rutex-app/src/app/component.rs:1085
 msgid "File not found"
 msgstr "File non trovato"
 
-#: crates/rutex-app/src/app/component.rs:1111
+#: crates/rutex-app/src/app/component.rs:1117
 msgid "Open Project Folder"
 msgstr "Apri cartella progetto"
 
-#: crates/rutex-app/src/app/component.rs:1237
+#: crates/rutex-app/src/app/component.rs:1249
 msgid "Opening file…"
 msgstr "Apertura file…"
 
-#: crates/rutex-app/src/app/component.rs:1280
+#: crates/rutex-app/src/app/component.rs:1292
 msgid "Save LaTeX Document"
 msgstr "Salva documento LaTeX"
 
-#: crates/rutex-app/src/app/component.rs:1323
+#: crates/rutex-app/src/app/component.rs:1335
 msgid "Save file before compiling…"
 msgstr "Salva il file prima di compilare…"
 
-#: crates/rutex-app/src/app/component.rs:1331
+#: crates/rutex-app/src/app/component.rs:1343
 msgid "Cancelling compilation…"
 msgstr "Annullamento compilazione…"
 
-#: crates/rutex-app/src/app/component.rs:1367
+#: crates/rutex-app/src/app/component.rs:1379
 msgid "Disconnecting…"
 msgstr "Disconnessione…"
 
-#: crates/rutex-app/src/app/component.rs:1372
+#: crates/rutex-app/src/app/component.rs:1384
 msgid "Pulling changes…"
 msgstr "Scaricamento modifiche…"
 
-#: crates/rutex-app/src/app/component.rs:1376
-#: crates/rutex-app/src/app/component.rs:1385
+#: crates/rutex-app/src/app/component.rs:1388
+#: crates/rutex-app/src/app/component.rs:1397
 #: crates/rutex-app/src/app/files.rs:387
 msgid "Pushing changes…"
 msgstr "Invio modifiche…"
 
-#: crates/rutex-app/src/app/component.rs:1437
+#: crates/rutex-app/src/app/component.rs:1452
 msgid "Compilation failed"
 msgstr "Compilazione fallita"
 
-#: crates/rutex-app/src/app/component.rs:1456
+#: crates/rutex-app/src/app/component.rs:1471
 msgid "Compilation Succeeded"
 msgstr "Compilazione riuscita"
 
-#: crates/rutex-app/src/app/component.rs:1458
+#: crates/rutex-app/src/app/component.rs:1473
 msgid "Compilation Failed"
 msgstr "Compilazione fallita"
 
-#: crates/rutex-app/src/app/component.rs:1515
+#: crates/rutex-app/src/app/component.rs:1530
 msgid "Failed to recover document"
 msgstr "Recupero documento fallito"
 
-#: crates/rutex-app/src/app/component.rs:1578
+#: crates/rutex-app/src/app/component.rs:1595
 msgid "Connected to Git repository"
 msgstr "Connesso al repository Git"
 
-#: crates/rutex-app/src/app/component.rs:1582
+#: crates/rutex-app/src/app/component.rs:1599
 msgid "Disconnected from Git remote"
 msgstr "Disconnesso dal remote Git"
 
-#: crates/rutex-app/src/app/component.rs:1585
+#: crates/rutex-app/src/app/component.rs:1602
 msgid "Pulled changes from origin"
 msgstr "Modifiche scaricate da origin"
 
-#: crates/rutex-app/src/app/component.rs:1588
+#: crates/rutex-app/src/app/component.rs:1605
 msgid "Pushed changes to origin"
 msgstr "Modifiche inviate a origin"
 
-#: crates/rutex-app/src/app/component.rs:1605
+#: crates/rutex-app/src/app/component.rs:1621
+msgid "Git operation cancelled"
+msgstr "Operazione Git annullata"
+
+#: crates/rutex-app/src/app/component.rs:1630
+#: crates/rutex-app/src/app/component.rs:1636
+msgid "Git operation timed out"
+msgstr "Operazione Git scaduta"
+
+#: crates/rutex-app/src/app/component.rs:1638
 msgid "Git"
 msgstr "Git"
 
-#: crates/rutex-app/src/app/component.rs:1605
+#: crates/rutex-app/src/app/component.rs:1638
 msgid "failed"
 msgstr "fallito"
 
@@ -786,24 +799,28 @@ msgstr "Documento non salvato recuperato"
 msgid "Diagnostic file not found"
 msgstr "File della diagnostica non trovato"
 
-#: crates/rutex-app/src/app/git.rs:126
+#: crates/rutex-app/src/app/git.rs:133
+msgid "Cancelling Git operation…"
+msgstr "Annullamento operazione Git…"
+
+#: crates/rutex-app/src/app/git.rs:151
 msgid "Current file has unsaved changes and was not reloaded after"
 msgstr ""
 "Il file corrente contiene modifiche non salvate e non è stato ricaricato dopo"
 
-#: crates/rutex-app/src/app/git.rs:148 crates/rutex-app/src/app/git.rs:200
+#: crates/rutex-app/src/app/git.rs:173 crates/rutex-app/src/app/git.rs:232
 msgid "Open a project folder first."
 msgstr "Apri prima una cartella di progetto."
 
-#: crates/rutex-app/src/app/git.rs:154
+#: crates/rutex-app/src/app/git.rs:179
 msgid "Repository URL is required."
 msgstr "L’URL del repository è obbligatorio."
 
-#: crates/rutex-app/src/app/git.rs:169
+#: crates/rutex-app/src/app/git.rs:199
 msgid "Connecting to repository…"
 msgstr "Connessione al repository…"
 
-#: crates/rutex-app/src/app/git.rs:210
+#: crates/rutex-app/src/app/git.rs:242
 msgid "Could not save the current file before pushing."
 msgstr "Impossibile salvare il file corrente prima dell’invio."
 
