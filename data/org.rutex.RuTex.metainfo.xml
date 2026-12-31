@@ -21,6 +21,11 @@
     <display_length compare="ge">360</display_length>
   </requires>
   <releases>
+    <release version="0.1.7-alpha" date="2026-12-31" type="development">
+      <description>
+        <p>Added persistent settings and session restore, cancellable builds with isolated build directories, crash recovery snapshots, page-anchored PDF scrolling, real SyncTeX forward and inverse search, clickable LaTeX diagnostics, Italian gettext translations, recent files, and idle-CPU regression checks.</p>
+      </description>
+    </release>
     <release version="0.1.5-alpha" date="2026-12-31" type="development">
       <description>
         <p>Moved the Folder View toggle to the bottom bar, restyled the Folder View as a floating rounded panel, made the PDF zoom percentage fit the page to width, and split the editor and PDF preview evenly on startup.</p>

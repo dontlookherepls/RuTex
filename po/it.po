@@ -1,0 +1,313 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: RuTex 0.1.7\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-31 18:55+0100\n"
+"PO-Revision-Date: 2026-12-31 00:00+0000\n"
+"Last-Translator: RuTex Contributors\n"
+"Language-Team: Italian\n"
+"Language: it\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+#: crates/rutex-app/src/main.rs:595
+msgid "Main Menu"
+msgstr "Menu principale"
+
+#: crates/rutex-app/src/main.rs:715
+msgid "Terminal"
+msgstr "Terminale"
+
+#: crates/rutex-app/src/main.rs:724
+msgid "Close Terminal"
+msgstr "Chiudi terminale"
+
+#: crates/rutex-app/src/main.rs:758
+msgid "Toggle Project Files (Ctrl+Shift+E)"
+msgstr "Mostra/nascondi file del progetto (Ctrl+Shift+E)"
+
+#: crates/rutex-app/src/main.rs:784
+msgid "folder"
+msgstr "cartella"
+
+#: crates/rutex-app/src/main.rs:792
+msgid "Toggle Git / Source Control (Ctrl+Shift+G)"
+msgstr "Mostra/nascondi Git / controllo sorgenti (Ctrl+Shift+G)"
+
+#: crates/rutex-app/src/main.rs:847
+msgid "Toggle Terminal"
+msgstr "Mostra/nascondi terminale"
+
+#: crates/rutex-app/src/main.rs:857
+msgid "Cancel compilation"
+msgstr "Annulla compilazione"
+
+#: crates/rutex-app/src/main.rs:859
+msgid "Compile (Ctrl+B / F5)"
+msgstr "Compila (Ctrl+B / F5)"
+
+#: crates/rutex-app/src/main.rs:1568
+msgid "Recovery snapshot saved"
+msgstr "Snapshot di recupero salvato"
+
+#: crates/rutex-app/src/main.rs:1603
+msgid "File not found"
+msgstr "File non trovato"
+
+#: crates/rutex-app/src/main.rs:1635
+msgid "Open Project Folder"
+msgstr "Apri cartella progetto"
+
+#: crates/rutex-app/src/main.rs:1761
+msgid "Opening file…"
+msgstr "Apertura file…"
+
+#: crates/rutex-app/src/main.rs:1804
+msgid "Save LaTeX Document"
+msgstr "Salva documento LaTeX"
+
+#: crates/rutex-app/src/main.rs:1848
+msgid "Save file before compiling…"
+msgstr "Salva il file prima di compilare…"
+
+#: crates/rutex-app/src/main.rs:1856
+msgid "Cancelling compilation…"
+msgstr "Annullamento compilazione…"
+
+#: crates/rutex-app/src/main.rs:1937 crates/rutex-app/src/main.rs:2389
+msgid "Compilation cancelled"
+msgstr "Compilazione annullata"
+
+#: crates/rutex-app/src/main.rs:1941
+msgid "Compilation failed"
+msgstr "Compilazione fallita"
+
+#: crates/rutex-app/src/main.rs:2145
+msgid "Opening File"
+msgstr "Apertura file"
+
+#: crates/rutex-app/src/main.rs:2244
+msgid "Opened file"
+msgstr "File aperto"
+
+#: crates/rutex-app/src/main.rs:2357
+msgid "Compiling with latexmk…"
+msgstr "Compilazione con latexmk…"
+
+#: crates/rutex-app/src/main.rs:2396
+msgid "Compilation succeeded"
+msgstr "Compilazione riuscita"
+
+#: crates/rutex-app/src/main.rs:2745
+msgid "Editor"
+msgstr "Editor"
+
+#: crates/rutex-app/src/main.rs:2746
+msgid "Configure how LaTeX text is displayed in the editor."
+msgstr "Configura come viene visualizzato il testo LaTeX nell’editor."
+
+#: crates/rutex-app/src/main.rs:2751
+msgid "Enable dark editor"
+msgstr "Abilita editor scuro"
+
+#: crates/rutex-app/src/main.rs:2752
+msgid "Use the dark editor color scheme."
+msgstr "Usa lo schema scuro dell’editor."
+
+#: crates/rutex-app/src/main.rs:2759
+msgid "Word wrap"
+msgstr "A capo automatico"
+
+#: crates/rutex-app/src/main.rs:2760
+msgid "Wrap long lines to fit the editor pane."
+msgstr "Manda a capo le righe lunghe nel pannello dell’editor."
+
+#: crates/rutex-app/src/main.rs:2766
+msgid "Appearance"
+msgstr "Aspetto"
+
+#: crates/rutex-app/src/main.rs:2767
+msgid "Match the PDF preview to the system theme."
+msgstr "Adatta l’anteprima PDF al tema di sistema."
+
+#: crates/rutex-app/src/main.rs:2772
+msgid "Match GTK colors"
+msgstr "Usa i colori GTK"
+
+#: crates/rutex-app/src/main.rs:2773
+msgid "Tint the PDF preview using the current GTK theme colors."
+msgstr "Colora l’anteprima PDF con i colori del tema GTK corrente."
+
+#: crates/rutex-app/src/main.rs:2784 crates/rutex-app/src/main.rs:2796
+#: crates/rutex-app/src/main.rs:3289
+msgid "Settings"
+msgstr "Impostazioni"
+
+#: crates/rutex-app/src/main.rs:2883
+msgid "Open LaTeX Document"
+msgstr "Apri documento LaTeX"
+
+#: crates/rutex-app/src/main.rs:2916
+msgid "Save Changes?"
+msgstr "Salvare le modifiche?"
+
+#: crates/rutex-app/src/main.rs:2924
+msgid "Cancel"
+msgstr "Annulla"
+
+#: crates/rutex-app/src/main.rs:2925 crates/rutex-app/src/main.rs:3076
+msgid "Discard"
+msgstr "Scarta"
+
+#: crates/rutex-app/src/main.rs:2926
+msgid "Save"
+msgstr "Salva"
+
+#: crates/rutex-app/src/main.rs:2965
+msgid "Recent Files"
+msgstr "File recenti"
+
+#: crates/rutex-app/src/main.rs:3006
+msgid "Save the document before using SyncTeX"
+msgstr "Salva il documento prima di usare SyncTeX"
+
+#: crates/rutex-app/src/main.rs:3011
+msgid "Compile the document before using SyncTeX"
+msgstr "Compila il documento prima di usare SyncTeX"
+
+#: crates/rutex-app/src/main.rs:3038
+msgid "Auto-saved"
+msgstr "Salvato automaticamente"
+
+#: crates/rutex-app/src/main.rs:3066
+msgid "Untitled.tex"
+msgstr "Senza titolo.tex"
+
+#: crates/rutex-app/src/main.rs:3068
+msgid "Recover unsaved document?"
+msgstr "Recuperare il documento non salvato?"
+
+#: crates/rutex-app/src/main.rs:3071
+msgid "An unsaved recovery snapshot was found for"
+msgstr "È stato trovato uno snapshot di recupero non salvato per"
+
+#: crates/rutex-app/src/main.rs:3077
+msgid "Recover"
+msgstr "Recupera"
+
+#: crates/rutex-app/src/main.rs:3114
+msgid "Recovered unsaved document"
+msgstr "Documento non salvato recuperato"
+
+#: crates/rutex-app/src/main.rs:3166
+msgid "Diagnostic file not found"
+msgstr "File della diagnostica non trovato"
+
+#: crates/rutex-app/src/main.rs:3212
+msgid "Saved"
+msgstr "Salvato"
+
+#: crates/rutex-app/src/selection_toolbar.rs:150
+msgid "Bold"
+msgstr "Grassetto"
+
+#: crates/rutex-app/src/selection_toolbar.rs:151
+msgid "Wrap selection in \\textbf{…}"
+msgstr "Avvolgi la selezione in \\textbf{…}"
+
+#: crates/rutex-app/src/selection_toolbar.rs:159
+msgid "Italic"
+msgstr "Corsivo"
+
+#: crates/rutex-app/src/selection_toolbar.rs:160
+msgid "Wrap selection in \\textit{…}"
+msgstr "Avvolgi la selezione in \\textit{…}"
+
+#: crates/rutex-app/src/selection_toolbar.rs:168
+msgid "Underline"
+msgstr "Sottolineato"
+
+#: crates/rutex-app/src/selection_toolbar.rs:169
+msgid "Wrap selection in \\underline{…}"
+msgstr "Avvolgi la selezione in \\underline{…}"
+
+#: crates/rutex-app/src/selection_toolbar.rs:182
+msgid "Insert link"
+msgstr "Inserisci link"
+
+#: crates/rutex-app/src/selection_toolbar.rs:183
+msgid "Wrap selection in \\href{URL}{…}"
+msgstr "Avvolgi la selezione in \\href{URL}{…}"
+
+#: crates/rutex-app/src/selection_toolbar.rs:387
+msgid "Insert image (\\includegraphics{…})"
+msgstr "Inserisci immagine (\\includegraphics{…})"
+
+#: crates/rutex-app/src/selection_toolbar.rs:388
+msgid "Insert image"
+msgstr "Inserisci immagine"
+
+#: crates/rutex-app/src/selection_toolbar.rs:401
+msgid "Insert Image"
+msgstr "Inserisci immagine"
+
+#: crates/rutex-app/src/selection_toolbar.rs:425
+msgid "Image Files"
+msgstr "File immagine"
+
+#: crates/rutex-app/src/selection_toolbar.rs:432
+msgid "All Files"
+msgstr "Tutti i file"
+
+#: crates/rutex-app/src/pdf_preview.rs:851
+msgid "Ctrl+Click to jump to source (SyncTeX)"
+msgstr "Ctrl+clic per risalire al sorgente (SyncTeX)"
+
+#: crates/rutex-app/src/pdf_preview.rs:869
+msgid "Zoom Out"
+msgstr "Riduci"
+
+#: crates/rutex-app/src/pdf_preview.rs:879
+msgid "Fit PDF to Width"
+msgstr "Adatta il PDF alla larghezza"
+
+#: crates/rutex-app/src/pdf_preview.rs:886
+msgid "Zoom In"
+msgstr "Ingrandisci"
+
+#~ msgid "Save As…"
+#~ msgstr "Salva con nome…"
+
+#~ msgid "Reload PDF"
+#~ msgstr "Ricarica PDF"
+
+#~ msgid "Open PDF Externally"
+#~ msgstr "Apri PDF esternamente"
+
+#~ msgid "Show PDF in Folder"
+#~ msgstr "Mostra il PDF nella cartella"
+
+#~ msgid "Go to PDF (SyncTeX)"
+#~ msgstr "Vai al PDF (SyncTeX)"
+
+#~ msgid "About RuTex"
+#~ msgstr "Informazioni su RuTex"
+
+#~ msgid "compile"
+#~ msgstr "compila"
+
+#~ msgid "cancel"
+#~ msgstr "annulla"
+
+#~ msgid "git"
+#~ msgstr "git"
+
+#~ msgid "PDF Preview"
+#~ msgstr "Anteprima PDF"
+
+#~ msgid "Unable to Render PDF"
+#~ msgstr "Impossibile mostrare il PDF"
+
+#~ msgid "Compile your LaTeX document to preview the generated PDF here."
+#~ msgstr "Compila il documento LaTeX per visualizzarne qui l’anteprima."

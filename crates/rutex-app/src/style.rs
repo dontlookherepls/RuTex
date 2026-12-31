@@ -463,3 +463,18 @@ pub fn load_app_css() {
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_css_avoids_expensive_effects() {
+        for line in APP_CSS.lines() {
+            if let Some((_, value)) = line.split_once("box-shadow:") {
+                assert_eq!(value.trim(), "none;");
+            }
+            assert!(!line.contains("backdrop-filter"));
+        }
+    }
+}

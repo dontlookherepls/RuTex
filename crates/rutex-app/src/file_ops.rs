@@ -1,0 +1,103 @@
+use std::fs;
+use std::io::Write as _;
+use std::path::Path;
+
+use sourceview5::prelude::*;
+
+const SAVE_CHUNK_CHARS: i32 = 64 * 1024;
+
+pub fn write_file_atomically(
+    path: &Path,
+    write: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let file_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "untitled".to_string());
+    let temp_path = parent.join(format!(".{file_name}.{}.tmp", std::process::id()));
+
+    let result = (|| -> std::io::Result<()> {
+        let mut file = fs::File::create(&temp_path)?;
+        write(&mut file)?;
+        file.flush()?;
+        drop(file);
+        if let Ok(metadata) = fs::metadata(path) {
+            let _ = fs::set_permissions(&temp_path, metadata.permissions());
+        }
+        fs::rename(&temp_path, path)
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+    result
+}
+
+pub fn write_buffer_to_file(buffer: &sourceview5::Buffer, path: &Path) -> std::io::Result<()> {
+    // Stream to a temporary sibling file and atomically rename it into place so
+    // an interrupted save never truncates an existing document.
+    write_file_atomically(path, |file| {
+        let end_offset = buffer.end_iter().offset();
+        let mut offset = buffer.start_iter().offset();
+        while offset < end_offset {
+            let next_offset = (offset + SAVE_CHUNK_CHARS).min(end_offset);
+            let start = buffer.iter_at_offset(offset);
+            let end = buffer.iter_at_offset(next_offset);
+            let chunk = buffer.text(&start, &end, true);
+            file.write_all(chunk.as_bytes())?;
+            offset = next_offset;
+        }
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("rutex-atomic-{}-{name}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn atomic_write_replaces_file_contents() {
+        let dir = temp_dir("success");
+        let path = dir.join("document.tex");
+        fs::write(&path, "old").unwrap();
+
+        write_file_atomically(&path, |file| file.write_all(b"new content")).unwrap();
+
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new content");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn atomic_write_keeps_old_file_on_failure() {
+        let dir = temp_dir("failure");
+        let path = dir.join("document.tex");
+        fs::write(&path, "old").unwrap();
+
+        let result = write_file_atomically(&path, |file| {
+            file.write_all(b"partial")?;
+            Err(std::io::Error::other("simulated failure"))
+        });
+
+        assert!(result.is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "old");
+        let entries: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .map(|entry| entry.file_name())
+            .collect();
+        assert_eq!(entries, vec![std::ffi::OsString::from("document.tex")]);
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

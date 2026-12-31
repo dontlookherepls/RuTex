@@ -740,4 +740,13 @@ mod tests {
             ]
         );
     }
+
+    #[test]
+    fn generated_latex_artifacts_are_filtered() {
+        assert!(is_generated_artifact(Path::new("main.aux")));
+        assert!(is_generated_artifact(Path::new("main.synctex.gz")));
+        assert!(is_generated_artifact(Path::new("main.fdb_latexmk")));
+        assert!(!is_generated_artifact(Path::new("main.tex")));
+        assert!(!is_generated_artifact(Path::new("main.pdf")));
+    }
 }

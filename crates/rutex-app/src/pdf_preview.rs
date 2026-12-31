@@ -7,6 +7,9 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
+use crate::i18n::tr;
+use crate::settings::{MAX_PDF_ZOOM, MIN_PDF_ZOOM, SettingsStore};
+
 use relm4::adw::prelude::*;
 use relm4::gtk::cairo::{Context, Format, ImageSurface};
 use relm4::gtk::gdk::RGBA;
@@ -15,10 +18,10 @@ use relm4::{ComponentParts, ComponentSender, SimpleComponent, adw, gtk};
 
 const PAGE_GAP: f64 = 16.0;
 const CANVAS_PAD: f64 = 16.0;
-const MIN_ZOOM: f64 = 0.25;
-const MAX_ZOOM: f64 = 4.0;
+const MIN_ZOOM: f64 = MIN_PDF_ZOOM;
+const MAX_ZOOM: f64 = MAX_PDF_ZOOM;
 const ZOOM_STEP: f64 = 0.15;
-const DEFAULT_ZOOM: f64 = 1.25;
+const DEFAULT_ZOOM: f64 = crate::settings::DEFAULT_PDF_ZOOM;
 const ZOOM_RENDER_DELAY_MS: u64 = 140;
 const MAX_RENDER_PIXELS: f64 = 2_500_000.0;
 const FIT_WIDTH_SCROLLBAR_GUARD: f64 = 1.0;
@@ -146,7 +149,7 @@ impl ThemePalette {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct ColorKey(u8, u8, u8);
 
 impl From<Rgb> for ColorKey {
@@ -169,7 +172,7 @@ impl From<ColorKey> for Rgb {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct CacheKey {
     doc_version: u64,
     zoom_bits: u64,
@@ -254,11 +257,21 @@ struct WorkerDesired {
     visible_pages: Vec<usize>,
 }
 
+#[derive(Clone, Copy)]
+struct SyncHighlight {
+    page_index: usize,
+    x: f64,
+    y: f64,
+}
+
 struct RenderState {
     doc_version: u64,
     zoom: f64,
     page_sizes: Vec<(f64, f64)>,
+    pdf_path: Option<PathBuf>,
     match_theme: bool,
+    sync_highlight: Option<SyncHighlight>,
+    sync_generation: u64,
     desired_key: Option<CacheKey>,
     page_cache: HashMap<usize, CachedPage>,
     pending_pages: VecDeque<usize>,
@@ -314,7 +327,10 @@ impl RenderState {
             doc_version: 0,
             zoom: DEFAULT_ZOOM,
             page_sizes: Vec::new(),
+            pdf_path: None,
             match_theme: true,
+            sync_highlight: None,
+            sync_generation: 0,
             desired_key: None,
             page_cache: HashMap::new(),
             pending_pages: VecDeque::new(),
@@ -669,10 +685,77 @@ fn restore_adjustment_value(adjustment: &gtk::Adjustment, value: f64) {
     glib::timeout_add_local_once(Duration::from_millis(24), apply);
 }
 
+#[derive(Clone, Copy, Debug)]
+struct ScrollAnchor {
+    page_index: usize,
+    offset_points: f64,
+}
+
+fn compute_scroll_anchor(page_sizes: &[(f64, f64)], zoom: f64, scroll_top: f64) -> ScrollAnchor {
+    if page_sizes.is_empty() || zoom <= 0.0 {
+        return ScrollAnchor {
+            page_index: 0,
+            offset_points: 0.0,
+        };
+    }
+    let mut y = CANVAS_PAD;
+    for (index, (_, page_height)) in page_sizes.iter().enumerate() {
+        let draw_h = page_height * zoom;
+        let next_y = y + draw_h + PAGE_GAP;
+        if scroll_top < next_y || index + 1 == page_sizes.len() {
+            return ScrollAnchor {
+                page_index: index,
+                offset_points: (scroll_top - y) / zoom,
+            };
+        }
+        y = next_y;
+    }
+    ScrollAnchor {
+        page_index: 0,
+        offset_points: 0.0,
+    }
+}
+
+fn scroll_offset_for_anchor(page_sizes: &[(f64, f64)], zoom: f64, anchor: ScrollAnchor) -> f64 {
+    if page_sizes.is_empty() || zoom <= 0.0 {
+        return 0.0;
+    }
+    let page_index = anchor.page_index.min(page_sizes.len() - 1);
+    let mut y = CANVAS_PAD;
+    for (_, page_height) in &page_sizes[..page_index] {
+        y += page_height * zoom + PAGE_GAP;
+    }
+    (y + anchor.offset_points * zoom).max(0.0)
+}
+
+fn hit_test_pdf_point(
+    page_sizes: &[(f64, f64)],
+    zoom: f64,
+    canvas_width: i32,
+    _canvas_height: i32,
+    click_x: f64,
+    click_y: f64,
+) -> Option<(usize, f64, f64)> {
+    if page_sizes.is_empty() || zoom <= 0.0 {
+        return None;
+    }
+    let mut y = CANVAS_PAD;
+    for (index, (page_width, page_height)) in page_sizes.iter().enumerate() {
+        let draw_w = page_width * zoom;
+        let draw_h = page_height * zoom;
+        let x = ((f64::from(canvas_width) - draw_w) / 2.0).max(CANVAS_PAD);
+        if click_x >= x && click_x <= x + draw_w && click_y >= y && click_y <= y + draw_h {
+            return Some((index, (click_x - x) / zoom, (click_y - y) / zoom));
+        }
+        y += draw_h + PAGE_GAP;
+    }
+    None
+}
+
 struct PendingLoad {
     version: u64,
     path: PathBuf,
-    previous_scroll: Option<f64>,
+    previous_anchor: Option<ScrollAnchor>,
 }
 
 pub struct PdfPreview {
@@ -686,6 +769,18 @@ pub struct PdfPreview {
     zoom: f64,
     error_message: Option<String>,
     pending_load: Option<PendingLoad>,
+    settings: SettingsStore,
+}
+
+#[derive(Debug)]
+pub enum PdfPreviewOutput {
+    PageCount(usize),
+    InverseSearch {
+        path: PathBuf,
+        page: usize,
+        x: f64,
+        y: f64,
+    },
 }
 
 #[derive(Debug)]
@@ -697,6 +792,11 @@ pub enum PdfPreviewMsg {
         version: u64,
         result: Result<Vec<(f64, f64)>, String>,
     },
+    SyncTexForward {
+        page: usize,
+        x: f64,
+        y: f64,
+    },
     ZoomIn,
     ZoomOut,
     ZoomFitWidth,
@@ -707,9 +807,9 @@ pub enum PdfPreviewMsg {
 
 #[relm4::component(pub)]
 impl SimpleComponent for PdfPreview {
-    type Init = ();
+    type Init = SettingsStore;
     type Input = PdfPreviewMsg;
-    type Output = usize;
+    type Output = PdfPreviewOutput;
 
     view! {
         gtk::Overlay {
@@ -748,6 +848,7 @@ impl SimpleComponent for PdfPreview {
                         set_vexpand: true,
                         set_halign: gtk::Align::Fill,
                         set_valign: gtk::Align::Fill,
+                        set_tooltip_text: Some(&tr("Ctrl+Click to jump to source (SyncTeX)")),
                     },
                 },
             },
@@ -765,7 +866,7 @@ impl SimpleComponent for PdfPreview {
 
                 gtk::Button {
                     set_icon_name: "zoom-out-symbolic",
-                    set_tooltip_text: Some("Zoom Out"),
+                    set_tooltip_text: Some(&tr("Zoom Out")),
                     add_css_class: "flat",
                     #[watch]
                     set_sensitive: model.zoom > MIN_ZOOM,
@@ -775,14 +876,14 @@ impl SimpleComponent for PdfPreview {
                 gtk::Button {
                     #[watch]
                     set_label: &format!("{}%", (model.zoom * 100.0).round() as i32),
-                    set_tooltip_text: Some("Fit PDF to Width"),
+                    set_tooltip_text: Some(&tr("Fit PDF to Width")),
                     add_css_class: "flat",
                     connect_clicked => PdfPreviewMsg::ZoomFitWidth,
                 },
 
                 gtk::Button {
                     set_icon_name: "zoom-in-symbolic",
-                    set_tooltip_text: Some("Zoom In"),
+                    set_tooltip_text: Some(&tr("Zoom In")),
                     add_css_class: "flat",
                     #[watch]
                     set_sensitive: model.zoom < MAX_ZOOM,
@@ -793,10 +894,13 @@ impl SimpleComponent for PdfPreview {
     }
 
     fn init(
-        _init: Self::Init,
+        settings: Self::Init,
         root: Self::Root,
         sender: ComponentSender<Self>,
     ) -> ComponentParts<Self> {
+        let initial_settings = settings.get();
+        let initial_zoom = initial_settings.pdf_zoom.clamp(MIN_ZOOM, MAX_ZOOM);
+        let initial_match_theme = initial_settings.match_theme;
         let stack = gtk::Stack::new();
         let drawing_area = gtk::DrawingArea::new();
         let (worker_tx, worker_rx) = mpsc::channel();
@@ -807,9 +911,12 @@ impl SimpleComponent for PdfPreview {
             visible_pages: Vec::new(),
         }));
         let worker_desired_thread = Arc::clone(&worker_desired);
-        let _ = thread::Builder::new()
+        if let Err(err) = thread::Builder::new()
             .name("rutex-pdf-worker".to_string())
-            .spawn(move || pdf_worker_loop(worker_rx, reply_tx, worker_desired_thread));
+            .spawn(move || pdf_worker_loop(worker_rx, reply_tx, worker_desired_thread))
+        {
+            eprintln!("Failed to start PDF renderer worker: {err}");
+        }
         let state = Rc::new(RefCell::new(RenderState::new(
             sender.clone(),
             drawing_area.clone(),
@@ -817,12 +924,52 @@ impl SimpleComponent for PdfPreview {
             reply_rx,
             worker_desired,
         )));
+        state.borrow_mut().zoom = initial_zoom;
+        state.borrow_mut().match_theme = initial_match_theme;
 
         // Redraw automatically when the user switches GNOME light/dark mode.
         let theme_area = drawing_area.clone();
         adw::StyleManager::default().connect_dark_notify(move |_| {
             theme_area.queue_draw();
         });
+
+        let inverse_click = gtk::GestureClick::new();
+        inverse_click.set_button(1);
+        let inverse_state = Rc::clone(&state);
+        let inverse_area = drawing_area.clone();
+        let inverse_sender = sender.clone();
+        inverse_click.connect_pressed(move |gesture, _, click_x, click_y| {
+            if !gesture
+                .current_event_state()
+                .contains(relm4::gtk::gdk::ModifierType::CONTROL_MASK)
+            {
+                return;
+            }
+            let payload = {
+                let state = inverse_state.borrow();
+                let Some(path) = state.pdf_path.clone() else {
+                    return;
+                };
+                let Some((index, x, y)) = hit_test_pdf_point(
+                    &state.page_sizes,
+                    state.zoom,
+                    inverse_area.width(),
+                    inverse_area.height(),
+                    click_x,
+                    click_y,
+                ) else {
+                    return;
+                };
+                (path, index, x, y)
+            };
+            let _ = inverse_sender.output(PdfPreviewOutput::InverseSearch {
+                path: payload.0,
+                page: payload.1 + 1,
+                x: payload.2,
+                y: payload.3,
+            });
+        });
+        drawing_area.add_controller(inverse_click);
 
         let draw_state = Rc::clone(&state);
         drawing_area.set_draw_func(move |area, cr, width, height| {
@@ -922,6 +1069,20 @@ impl SimpleComponent for PdfPreview {
                     cr.set_line_width(0.8);
                     cr.rectangle(x, y, draw_w, draw_h);
                     let _ = cr.stroke();
+
+                    if let Some(highlight) = state.sync_highlight
+                        && highlight.page_index == idx
+                    {
+                        let hx = x + highlight.x * zoom;
+                        let hy = y + highlight.y * zoom;
+                        cr.set_source_rgba(0.20, 0.55, 0.95, 0.28);
+                        cr.arc(hx, hy, 11.0, 0.0, std::f64::consts::TAU);
+                        let _ = cr.fill();
+                        cr.set_source_rgba(0.16, 0.48, 0.90, 0.95);
+                        cr.set_line_width(1.8);
+                        cr.arc(hx, hy, 11.0, 0.0, std::f64::consts::TAU);
+                        let _ = cr.stroke();
+                    }
                 }
 
                 y += draw_h + PAGE_GAP;
@@ -967,9 +1128,10 @@ impl SimpleComponent for PdfPreview {
             current_path: None,
             content_size: (0, 0),
             page_count: 0,
-            zoom: DEFAULT_ZOOM,
+            zoom: initial_zoom,
             error_message: None,
             pending_load: None,
+            settings,
         };
 
         let widgets = view_output!();
@@ -1006,6 +1168,9 @@ impl SimpleComponent for PdfPreview {
             }
             PdfPreviewMsg::DocumentLoaded { version, result } => {
                 self.finish_load(version, result, &sender);
+            }
+            PdfPreviewMsg::SyncTexForward { page, x, y } => {
+                self.scroll_to_synctex(page, x, y);
             }
             PdfPreviewMsg::ZoomIn => {
                 self.set_zoom((self.zoom + ZOOM_STEP).min(MAX_ZOOM));
@@ -1055,10 +1220,18 @@ impl SimpleComponent for PdfPreview {
 impl PdfPreview {
     fn start_load(&mut self, path: PathBuf) {
         let same_path = self.current_path.as_ref() == Some(&path);
-        let previous_scroll = if same_path {
-            self.scroll
+        let previous_anchor = if same_path {
+            let state = self.state.borrow();
+            let scroll_top = self
+                .scroll
                 .as_ref()
                 .map(|scrolled| scrolled.vadjustment().value())
+                .unwrap_or(0.0);
+            Some(compute_scroll_anchor(
+                &state.page_sizes,
+                state.zoom,
+                scroll_top,
+            ))
         } else {
             None
         };
@@ -1100,7 +1273,7 @@ impl PdfPreview {
         self.pending_load = Some(PendingLoad {
             version,
             path,
-            previous_scroll,
+            previous_anchor,
         });
         ensure_worker_poll(&self.state);
     }
@@ -1118,14 +1291,20 @@ impl PdfPreview {
             self.pending_load = Some(pending);
             return;
         }
+        let previous_anchor = pending.previous_anchor;
         match result {
             Ok(page_sizes) => {
                 let n = page_sizes.len();
-                let (w, h) = {
+                let (w, h, target_scroll) = {
                     let mut state = self.state.borrow_mut();
                     state.page_sizes = page_sizes;
                     state.zoom = self.zoom;
-                    state.content_dimensions()
+                    state.pdf_path = Some(pending.path.clone());
+                    let dims = state.content_dimensions();
+                    let target_scroll = previous_anchor.map(|anchor| {
+                        scroll_offset_for_anchor(&state.page_sizes, state.zoom, anchor)
+                    });
+                    (dims.0, dims.1, target_scroll)
                 };
                 self.current_path = Some(pending.path);
                 self.page_count = n;
@@ -1134,15 +1313,16 @@ impl PdfPreview {
                 self.stack
                     .set_visible_child_name(if n > 0 { "pdf" } else { "empty" });
                 self.drawing_area.queue_draw();
-                if let Some(value) = pending.previous_scroll {
+                if let Some(value) = target_scroll {
                     self.restore_scroll(value);
                 }
-                let _ = sender.output(n);
+                let _ = sender.output(PdfPreviewOutput::PageCount(n));
             }
             Err(err) => {
                 {
                     let mut state = self.state.borrow_mut();
                     state.page_sizes.clear();
+                    state.pdf_path = Some(pending.path.clone());
                     state.invalidate_cache();
                 }
                 self.current_path = Some(pending.path);
@@ -1150,9 +1330,63 @@ impl PdfPreview {
                 self.error_message = Some(format!("Failed to load PDF: {err}"));
                 self.stack.set_visible_child_name("empty");
                 self.drawing_area.queue_draw();
-                let _ = sender.output(0);
+                let _ = sender.output(PdfPreviewOutput::PageCount(0));
             }
         }
+    }
+
+    fn scroll_to_synctex(&mut self, page: usize, x: f64, y: f64) {
+        let target = {
+            let mut state = self.state.borrow_mut();
+            if state.page_sizes.is_empty() || page == 0 {
+                return;
+            }
+            let index = (page - 1).min(state.page_sizes.len() - 1);
+            state.sync_generation = state.sync_generation.wrapping_add(1);
+            let generation = state.sync_generation;
+            state.sync_highlight = Some(SyncHighlight {
+                page_index: index,
+                x,
+                y,
+            });
+            let mut page_y = CANVAS_PAD;
+            for (_, page_height) in &state.page_sizes[..index] {
+                page_y += page_height * state.zoom + PAGE_GAP;
+            }
+            let page_width = state.page_sizes[index].0;
+            let page_draw_width = page_width * state.zoom;
+            let page_x = ((f64::from(self.content_size.0) - page_draw_width) / 2.0).max(CANVAS_PAD);
+            let target = (
+                page_y + y.max(0.0) * state.zoom,
+                page_x + x.max(0.0) * state.zoom,
+            );
+            drop(state);
+            let state_rc = Rc::clone(&self.state);
+            let area = self.drawing_area.clone();
+            glib::timeout_add_local_once(Duration::from_millis(1600), move || {
+                let mut state = state_rc.borrow_mut();
+                if state.sync_generation == generation {
+                    state.sync_highlight = None;
+                    drop(state);
+                    area.queue_draw();
+                }
+            });
+            target
+        };
+        self.drawing_area.queue_draw();
+        let Some(scrolled) = self.scroll.as_ref() else {
+            return;
+        };
+        let vadj = scrolled.vadjustment();
+        let lower = vadj.lower();
+        let upper = (vadj.upper() - vadj.page_size()).max(lower);
+        let viewport = vadj.page_size().max(1.0);
+        vadj.set_value((target.0 - viewport * 0.35).clamp(lower, upper));
+        let hadj = scrolled.hadjustment();
+        let hlower = hadj.lower();
+        let hupper = (hadj.upper() - hadj.page_size()).max(hlower);
+        let hviewport = hadj.page_size().max(1.0);
+        hadj.set_value((target.1 - hviewport * 0.5).clamp(hlower, hupper));
     }
 
     fn update_content_size(&mut self, width: i32, height: i32) {
@@ -1213,6 +1447,8 @@ impl PdfPreview {
 
         self.update_content_size(w, h);
         self.drawing_area.queue_draw();
+        self.settings.update(|settings| settings.pdf_zoom = zoom);
+        self.settings.save_now();
 
         let render_state = Rc::clone(&self.state);
         let render_area = self.drawing_area.clone();
@@ -1250,5 +1486,81 @@ mod tests {
         assert_eq!(fit_width_zoom(0.0, 612.0), None);
         assert_eq!(fit_width_zoom(916.0, 0.0), None);
         assert_eq!(fit_width_zoom(f64::NAN, 612.0), None);
+    }
+
+    #[test]
+    fn scroll_anchor_preserves_page_and_offset() {
+        let page_sizes = [(100.0, 200.0), (100.0, 200.0)];
+        let scroll_top = CANVAS_PAD + 200.0 + PAGE_GAP + 50.0;
+        let anchor = compute_scroll_anchor(&page_sizes, 1.0, scroll_top);
+        assert_eq!(anchor.page_index, 1);
+        assert!((anchor.offset_points - 50.0).abs() < f64::EPSILON);
+        let restored = scroll_offset_for_anchor(&page_sizes, 1.0, anchor);
+        assert!((restored - scroll_top).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn scroll_anchor_accounts_for_changed_page_height() {
+        let anchor = ScrollAnchor {
+            page_index: 1,
+            offset_points: 40.0,
+        };
+        let page_sizes = [(100.0, 300.0), (100.0, 300.0)];
+        let restored = scroll_offset_for_anchor(&page_sizes, 1.0, anchor);
+        assert!((restored - (CANVAS_PAD + 300.0 + PAGE_GAP + 40.0)).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn hit_test_maps_canvas_click_to_page_and_pdf_points() {
+        let page_sizes = [(200.0, 300.0), (200.0, 300.0)];
+        let click_y = CANVAS_PAD + 300.0 + PAGE_GAP + 75.0;
+        let hit = hit_test_pdf_point(&page_sizes, 1.0, 400, 1000, 100.0, click_y).unwrap();
+        assert_eq!(hit.0, 1);
+        assert!((hit.1 - 0.0).abs() < f64::EPSILON);
+        assert!((hit.2 - 75.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn cache_keys_distinguish_document_zoom_and_theme() {
+        let base = CacheKey {
+            doc_version: 1,
+            zoom_bits: 1.25_f64.to_bits(),
+            scale_factor: 1,
+            match_theme: true,
+            bg: ColorKey(255, 255, 255),
+            fg: ColorKey(10, 20, 30),
+        };
+        assert_eq!(
+            base,
+            CacheKey {
+                doc_version: 1,
+                zoom_bits: 1.25_f64.to_bits(),
+                scale_factor: 1,
+                match_theme: true,
+                bg: ColorKey(255, 255, 255),
+                fg: ColorKey(10, 20, 30),
+            }
+        );
+        assert_ne!(
+            base,
+            CacheKey {
+                doc_version: 2,
+                ..base
+            }
+        );
+        assert_ne!(
+            base,
+            CacheKey {
+                zoom_bits: 1.5_f64.to_bits(),
+                ..base
+            }
+        );
+        assert_ne!(
+            base,
+            CacheKey {
+                match_theme: false,
+                ..base
+            }
+        );
     }
 }

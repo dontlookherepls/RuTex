@@ -59,7 +59,7 @@
 
         rutex = pkgs.rustPlatform.buildRustPackage {
           pname = "rutex";
-          version = "0.1.5-alpha";
+          version = "0.1.7-alpha";
           src = self;
 
           cargoLock.lockFile = ./Cargo.lock;
@@ -68,6 +68,7 @@
             pkg-config
             wrapGAppsHook4
             git
+            gettext
           ];
 
           buildInputs = runtimeLibs;
@@ -86,6 +87,8 @@
             install -Dm644 data/gtksourceview-5/styles/rutex-beige.xml \
               $out/share/gtksourceview-5/styles/rutex-beige.xml
             install -Dm644 LICENSE $out/share/licenses/rutex/LICENSE
+            mkdir -p $out/share/locale/it/LC_MESSAGES
+            msgfmt -o $out/share/locale/it/LC_MESSAGES/rutex.mo po/it.po
           '';
 
           preFixup = ''
@@ -121,6 +124,7 @@
             rust-analyzer
             pkg-config
             wrapGAppsHook4
+            gettext
             desktop-file-utils
             shared-mime-info
           ];

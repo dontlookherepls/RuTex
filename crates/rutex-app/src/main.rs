@@ -1,49 +1,70 @@
+mod diagnostics;
 mod file_load;
+mod file_ops;
 mod file_tree;
+mod i18n;
+mod menu;
 mod pdf_preview;
+mod recovery;
 mod selection_toolbar;
+mod settings;
 mod smooth_caret;
 mod smooth_scroll;
 mod source_control;
 mod style;
+mod synctex;
 
 use std::cell::Cell;
 use std::fs;
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use diagnostics::{Diagnostic, parse_latex_diagnostic_with_fallback};
 use file_load::{FileLoadStep, PendingFileLoad};
+use file_ops::write_buffer_to_file;
 use file_tree::FileTree;
-use pdf_preview::{PdfPreview, PdfPreviewMsg};
+use i18n::tr;
+use menu::{build_primary_menu, menu_file_row, menu_separator};
+use pdf_preview::{PdfPreview, PdfPreviewMsg, PdfPreviewOutput};
 use relm4::adw::prelude::*;
 use relm4::gtk::{gdk, gio, glib};
 use relm4::{
     Component, ComponentController, ComponentParts, ComponentSender, Controller, RelmApp,
     RelmWidgetExt, adw, gtk,
 };
-use rutex_compiler::{CompileOptions, compile_with_latexmk};
+use rutex_compiler::{CompileCancel, CompileOptions, compile_with_latexmk};
 use rutex_git::{GitAuth, GitStatus};
 use selection_toolbar::install_selection_toolbar;
+use settings::SettingsStore;
 use smooth_caret::install_smooth_caret;
 use smooth_scroll::install_smooth_scrolling;
 use source_control::{GitConnectRequest, SourceControl};
 use sourceview5::prelude::*;
 use style::load_app_css;
+use synctex::{SyncTexEdit, SyncTexView};
 
-const APP_VERSION: &str = "alpha 0.1.5";
+const APP_VERSION: &str = "alpha 0.1.7";
 const PANEL_ANIMATION_MS: u32 = 220;
 const OPEN_LOADING_DELAY_MS: u64 = 300;
 const LOG_FLUSH_INTERVAL_MS: u64 = 40;
 const LOG_FLUSH_MAX_BYTES: usize = 4096;
-const SAVE_CHUNK_CHARS: i32 = 64 * 1024;
+const AUTO_SAVE_DELAY_MS: u64 = 900;
 const MAX_LOG_CHARS: i32 = 200_000;
 const FILE_LOAD_MAX_STEPS_PER_TICK: usize = 16;
 const FILE_LOAD_TICK_BUDGET_MS: u64 = 6;
 const SIDEBAR_WIDTH: i32 = 300;
 const SIDEBAR_EDGE_MARGIN: i32 = 10;
 const PANED_HANDLE_WIDTH: i32 = 6;
+
+fn initial_paned_position(width: i32, saved_position: i32) -> i32 {
+    let max = (width - PANED_HANDLE_WIDTH).max(1);
+    if saved_position > 0 {
+        saved_position.clamp(1, max)
+    } else {
+        ((width - PANED_HANDLE_WIDTH).max(0) + 1) / 2
+    }
+}
 
 const SAMPLE_DOCUMENT: &str = r#"\documentclass{article}
 \usepackage[utf8]{inputenc}
@@ -130,12 +151,18 @@ struct App {
     word_wrap: bool,
     dark_editor: bool,
     match_theme: bool,
+    settings: SettingsStore,
+    recent_menu_box: gtk::Box,
     word_wrap_action: gio::SimpleAction,
     dark_editor_action: gio::SimpleAction,
     match_theme_action: gio::SimpleAction,
     log_visible: bool,
     log_anim: Option<adw::TimedAnimation>,
     compile_after_save: bool,
+    compile_cancel: Option<CompileCancel>,
+    auto_save_source: Option<glib::SourceId>,
+    pending_jump: Option<Diagnostic>,
+    restore_cursor_for: Option<(PathBuf, usize, usize)>,
     pending_action: Option<PendingAction>,
     open_generation: u64,
     pending_open: Option<u64>,
@@ -184,6 +211,7 @@ enum AppCmdMsg {
     CompileFinished {
         generation: u64,
         success: bool,
+        cancelled: bool,
         message: String,
         pdf_path: Option<PathBuf>,
     },
@@ -198,6 +226,12 @@ enum AppCmdMsg {
         kind: GitTaskKind,
         result: Result<GitStatus, String>,
     },
+    SyncTexForwardFinished {
+        result: Result<SyncTexView, String>,
+    },
+    SyncTexInverseFinished {
+        result: Result<SyncTexEdit, String>,
+    },
 }
 
 #[derive(Debug)]
@@ -207,9 +241,20 @@ enum AppMsg {
     FolderOpened(PathBuf),
     TreeFileClicked(PathBuf),
     ToggleSidebar,
+    OpenRecent(PathBuf),
+    OpenLogLine(String),
+    StartupRestore,
+    RecoveryResponse {
+        recover: bool,
+        content_path: PathBuf,
+        original_path: Option<PathBuf>,
+    },
+    SyncTexForward,
     SetWordWrap(bool),
     SetDarkEditor(bool),
     SetActivePane(ActivePane),
+    ScheduleAutoSave,
+    AutoSave,
     ShowSettings,
     DismissModals,
     EditorThemeChanged,
@@ -233,7 +278,7 @@ enum AppMsg {
     ShowPdfInFolder,
     ReloadPdf,
     SetThemeMatch(bool),
-    PdfPageCount(usize),
+    PdfPreviewOutput(PdfPreviewOutput),
     ToggleSourceControl,
     ShowAbout,
     GitConnectRequested,
@@ -282,23 +327,6 @@ fn schedule_file_load_tick(sender: ComponentSender<App>, generation: u64) {
     });
 }
 
-fn write_buffer_to_file(buffer: &sourceview5::Buffer, path: &Path) -> std::io::Result<()> {
-    // Stream the buffer in bounded chunks instead of materialising a second
-    // full-file copy in memory. This keeps peak RAM low for very large files.
-    let mut file = fs::File::create(path)?;
-    let end_offset = buffer.end_iter().offset();
-    let mut offset = buffer.start_iter().offset();
-    while offset < end_offset {
-        let next_offset = (offset + SAVE_CHUNK_CHARS).min(end_offset);
-        let start = buffer.iter_at_offset(offset);
-        let end = buffer.iter_at_offset(next_offset);
-        let chunk = buffer.text(&start, &end, true);
-        file.write_all(chunk.as_bytes())?;
-        offset = next_offset;
-    }
-    file.flush()
-}
-
 fn window_title(current_file: &Option<PathBuf>, is_dirty: bool) -> String {
     let name = current_file
         .as_ref()
@@ -311,6 +339,18 @@ fn window_title(current_file: &Option<PathBuf>, is_dirty: bool) -> String {
     } else {
         name
     }
+}
+
+fn cursor_synctex_position(buffer: &sourceview5::Buffer) -> (usize, usize) {
+    let Some(mark) = buffer.mark("insert") else {
+        return (1, 1);
+    };
+    let iter = buffer.iter_at_mark(&mark);
+    let line = iter.line().max(0) as usize + 1;
+    let mut line_start = iter;
+    line_start.set_line_offset(0);
+    let prefix = buffer.text(&line_start, &iter, true);
+    (line, prefix.len() + 1)
 }
 
 fn cursor_line_col(buffer: &sourceview5::Buffer) -> (usize, usize) {
@@ -473,71 +513,6 @@ fn animate_sidebar(
     *slot = Some(animation);
 }
 
-const SAVE_AS_MENU_SHORTCUT: &str = "Ctrl + Shift + S";
-
-fn build_primary_menu(sender: ComponentSender<App>) -> gtk::Popover {
-    let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    content.add_css_class("rutex-menu-content");
-
-    content.append(&menu_item_row(
-        "Save As…",
-        Some(SAVE_AS_MENU_SHORTCUT),
-        "win.save-as",
-    ));
-    content.append(&menu_separator());
-    content.append(&menu_item_row("Reload PDF", None, "win.reload-pdf"));
-    content.append(&menu_item_row("Open PDF Externally", None, "win.open-pdf"));
-    content.append(&menu_item_row(
-        "Show PDF in Folder",
-        None,
-        "win.show-folder",
-    ));
-    content.append(&menu_separator());
-    content.append(&menu_item_row("Settings", None, "win.settings"));
-    content.append(&menu_separator());
-    content.append(&menu_item_row("About RuTex", None, "win.about"));
-
-    let popover = gtk::Popover::new();
-    popover.set_has_arrow(false);
-    popover.set_position(gtk::PositionType::Bottom);
-    popover.set_child(Some(&content));
-    popover.connect_show(move |_| {
-        sender.input(AppMsg::DismissModals);
-    });
-    popover
-}
-
-fn menu_item_row(label: &str, shortcut: Option<&str>, action: &'static str) -> gtk::Button {
-    let button = gtk::Button::new();
-    button.add_css_class("flat");
-    button.add_css_class("rutex-menu-item");
-
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 18);
-    let text = gtk::Label::new(Some(label));
-    text.set_xalign(0.0);
-    text.set_hexpand(true);
-    row.append(&text);
-
-    if let Some(shortcut) = shortcut {
-        let accel = gtk::Label::new(Some(shortcut));
-        accel.add_css_class("rutex-menu-accel");
-        accel.set_xalign(1.0);
-        row.append(&accel);
-    }
-
-    button.set_child(Some(&row));
-    button.connect_clicked(move |button| {
-        let _ = button.activate_action(action, None);
-    });
-    button
-}
-
-fn menu_separator() -> gtk::Separator {
-    let separator = gtk::Separator::new(gtk::Orientation::Horizontal);
-    separator.add_css_class("rutex-menu-separator");
-    separator
-}
-
 fn make_git_button() -> gtk::ToggleButton {
     let button = gtk::ToggleButton::new();
 
@@ -617,7 +592,7 @@ impl Component for App {
                     #[name = "menu_button"]
                     pack_end = &gtk::MenuButton {
                         set_icon_name: "open-menu-symbolic",
-                        set_tooltip_text: Some("Main Menu"),
+                        set_tooltip_text: Some(&tr("Main Menu")),
                     },
                 },
 
@@ -737,7 +712,7 @@ impl Component for App {
                             },
 
                             gtk::Label {
-                                set_label: "Terminal",
+                                set_label: &tr("Terminal"),
                                 add_css_class: "heading",
                                 add_css_class: "log-title",
                                 set_hexpand: true,
@@ -746,7 +721,7 @@ impl Component for App {
 
                             gtk::Button {
                                 set_icon_name: "window-close-symbolic",
-                                set_tooltip_text: Some("Close Terminal"),
+                                set_tooltip_text: Some(&tr("Close Terminal")),
                                 add_css_class: "flat",
                                 add_css_class: "terminal-close",
                                 connect_clicked => AppMsg::ToggleLog,
@@ -780,7 +755,7 @@ impl Component for App {
                     add_css_class: "rutex-bottom-bar",
 
                     gtk::ToggleButton {
-                        set_tooltip_text: Some("Toggle Project Files (Ctrl+Shift+E)"),
+                        set_tooltip_text: Some(&tr("Toggle Project Files (Ctrl+Shift+E)")),
                         add_css_class: "flat",
                         add_css_class: "panel-pill",
                         set_valign: gtk::Align::Center,
@@ -806,7 +781,7 @@ impl Component for App {
                             },
 
                             gtk::Label {
-                                set_label: "folder",
+                                set_label: &tr("folder"),
                                 add_css_class: "panel-pill-label",
                             },
                         },
@@ -814,7 +789,7 @@ impl Component for App {
 
                     #[local_ref]
                     git_button -> gtk::ToggleButton {
-                        set_tooltip_text: Some("Toggle Git / Source Control (Ctrl+Shift+G)"),
+                        set_tooltip_text: Some(&tr("Toggle Git / Source Control (Ctrl+Shift+G)")),
                         add_css_class: "flat",
                         add_css_class: "panel-pill",
                         set_valign: gtk::Align::Center,
@@ -869,7 +844,7 @@ impl Component for App {
 
                     gtk::ToggleButton {
                         set_icon_name: "utilities-terminal-symbolic",
-                        set_tooltip_text: Some("Toggle Terminal"),
+                        set_tooltip_text: Some(&tr("Toggle Terminal")),
                         add_css_class: "flat",
                         #[watch]
                         set_active: model.log_visible,
@@ -877,12 +852,15 @@ impl Component for App {
                     },
 
                     gtk::Button {
-                        set_tooltip_text: Some("Compile (Ctrl+B / F5)"),
+                        #[watch]
+                        set_tooltip_text: Some(&if model.is_compiling {
+                            tr("Cancel compilation")
+                        } else {
+                            tr("Compile (Ctrl+B / F5)")
+                        }),
                         add_css_class: "flat",
                         add_css_class: "panel-pill",
                         set_valign: gtk::Align::Center,
-                        #[watch]
-                        set_sensitive: !model.is_compiling,
                         connect_clicked => AppMsg::Compile,
 
                         #[wrap(Some)]
@@ -893,12 +871,18 @@ impl Component for App {
                             set_valign: gtk::Align::Center,
 
                             gtk::Image {
-                                set_icon_name: Some("media-playback-start-symbolic"),
+                                #[watch]
+                                set_icon_name: Some(if model.is_compiling {
+                                    "media-playback-stop-symbolic"
+                                } else {
+                                    "media-playback-start-symbolic"
+                                }),
                                 set_pixel_size: 16,
                             },
 
                             gtk::Label {
-                                set_label: "compile",
+                                #[watch]
+                                set_label: if model.is_compiling { "cancel" } else { "compile" },
                                 add_css_class: "panel-pill-label",
                             },
                         },
@@ -922,6 +906,13 @@ impl Component for App {
         buffer.set_text(SAMPLE_DOCUMENT);
         buffer.set_modified(false);
         let initial_dark_editor = adw::StyleManager::default().is_dark();
+        let settings = SettingsStore::load(initial_dark_editor);
+        let initial_settings = settings.get();
+        let initial_dark_editor = initial_settings.dark_editor;
+        root.set_default_size(
+            initial_settings.window_width.max(320),
+            initial_settings.window_height.max(240),
+        );
         apply_editor_style_scheme(&buffer, initial_dark_editor);
 
         let theme_sender = sender.clone();
@@ -936,6 +927,9 @@ impl Component for App {
             let pos = cursor_line_col(buf);
             if change_cursor.replace(pos) != pos {
                 change_sender.input(AppMsg::CursorMoved(pos.0, pos.1));
+            }
+            if buf.is_modified() {
+                change_sender.input(AppMsg::ScheduleAutoSave);
             }
         });
 
@@ -954,9 +948,31 @@ impl Component for App {
         });
 
         let log_buffer = gtk::TextBuffer::new(None);
+        let diagnostic_tag = gtk::TextTag::new(Some("diagnostic"));
+        diagnostic_tag.set_underline(gtk::pango::Underline::Single);
+        log_buffer.tag_table().add(&diagnostic_tag);
         let log_end_iter = log_buffer.end_iter();
         let log_end_mark = log_buffer.create_mark(Some("log-end"), &log_end_iter, false);
         let log_view = gtk::TextView::with_buffer(&log_buffer);
+        let log_click = gtk::GestureClick::new();
+        log_click.set_button(1);
+        let click_log_view = log_view.clone();
+        let click_log_sender = sender.clone();
+        log_click.connect_pressed(move |_, _, x, y| {
+            let Some(iter) = click_log_view.iter_at_location(x as i32, y as i32) else {
+                return;
+            };
+            let mut line_start = iter;
+            line_start.set_line_offset(0);
+            let mut line_end = line_start;
+            line_end.forward_to_line_end();
+            let line = click_log_view
+                .buffer()
+                .text(&line_start, &line_end, true)
+                .to_string();
+            click_log_sender.input(AppMsg::OpenLogLine(line));
+        });
+        log_view.add_controller(log_click);
         let log_droplet = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let caret_layer = gtk::Fixed::new();
 
@@ -970,6 +986,12 @@ impl Component for App {
                 tree_folder_sender.input(AppMsg::OpenFolderDialog);
             },
         );
+        if !initial_settings.last_folder.is_empty() {
+            let folder = PathBuf::from(&initial_settings.last_folder);
+            if folder.is_dir() {
+                file_tree.set_root_dir(folder);
+            }
+        }
 
         let sc_connect_sender = sender.clone();
         let sc_disconnect_sender = sender.clone();
@@ -999,8 +1021,8 @@ impl Component for App {
         );
 
         let pdf_preview = PdfPreview::builder()
-            .launch(())
-            .forward(sender.input_sender(), AppMsg::PdfPageCount);
+            .launch(settings.clone())
+            .forward(sender.input_sender(), AppMsg::PdfPreviewOutput);
 
         let actions = gio::SimpleActionGroup::new();
 
@@ -1074,6 +1096,13 @@ impl Component for App {
         });
         actions.add_action(&settings_action);
 
+        let synctex_action = gio::SimpleAction::new("synctex-forward", None);
+        let synctex_sender = sender.clone();
+        synctex_action.connect_activate(move |_, _| {
+            synctex_sender.input(AppMsg::SyncTexForward);
+        });
+        actions.add_action(&synctex_action);
+
         let about_action = gio::SimpleAction::new("about", None);
         let about_sender = sender.clone();
         about_action.connect_activate(move |_, _| {
@@ -1081,8 +1110,11 @@ impl Component for App {
         });
         actions.add_action(&about_action);
 
-        let word_wrap_action =
-            gio::SimpleAction::new_stateful("word-wrap", None, &glib::Variant::from(true));
+        let word_wrap_action = gio::SimpleAction::new_stateful(
+            "word-wrap",
+            None,
+            &glib::Variant::from(initial_settings.word_wrap),
+        );
         let wrap_sender = sender.clone();
         word_wrap_action.connect_change_state(move |action, value| {
             if let Some(active) = value.and_then(|v| v.get::<bool>()) {
@@ -1106,8 +1138,11 @@ impl Component for App {
         });
         actions.add_action(&dark_editor_action);
 
-        let match_theme_action =
-            gio::SimpleAction::new_stateful("match-theme", None, &glib::Variant::from(true));
+        let match_theme_action = gio::SimpleAction::new_stateful(
+            "match-theme",
+            None,
+            &glib::Variant::from(initial_settings.match_theme),
+        );
         let theme_sender = sender.clone();
         match_theme_action.connect_change_state(move |action, value| {
             if let Some(active) = value.and_then(|v| v.get::<bool>()) {
@@ -1126,6 +1161,7 @@ impl Component for App {
         app.set_accels_for_action("win.compile", &["<Primary>b", "F5"]);
         app.set_accels_for_action("win.toggle-sidebar", &["<Primary><Shift>e"]);
         app.set_accels_for_action("win.toggle-source-control", &["<Primary><Shift>g"]);
+        app.set_accels_for_action("win.synctex-forward", &["<Primary><Shift>j"]);
         app.set_accels_for_action("win.word-wrap", &["<Alt>z"]);
 
         let (cursor_line, cursor_col) = cursor_line_col(&buffer);
@@ -1135,13 +1171,43 @@ impl Component for App {
         let close_dirty_check = Rc::clone(&close_dirty);
         let allow_close_check = Rc::clone(&allow_close);
         let close_sender = sender.clone();
-        root.connect_close_request(move |_| {
+        let close_settings = settings.clone();
+        root.connect_close_request(move |window| {
+            close_settings.update(|settings| {
+                settings.window_width = window.width().max(320);
+                settings.window_height = window.height().max(240);
+                settings.window_maximized = window.is_maximized();
+            });
+            close_settings.save_now();
             if !allow_close_check.get() && close_dirty_check.get() {
                 close_sender.input(AppMsg::CloseRequested);
                 glib::Propagation::Stop
             } else {
                 glib::Propagation::Proceed
             }
+        });
+
+        let width_settings = settings.clone();
+        root.connect_notify_local(Some("default-width"), move |window, _| {
+            let width = window.width();
+            if width >= 320 {
+                width_settings.update(|settings| settings.window_width = width);
+                width_settings.schedule_save();
+            }
+        });
+        let height_settings = settings.clone();
+        root.connect_notify_local(Some("default-height"), move |window, _| {
+            let height = window.height();
+            if height >= 240 {
+                height_settings.update(|settings| settings.window_height = height);
+                height_settings.schedule_save();
+            }
+        });
+        let maximized_settings = settings.clone();
+        root.connect_notify_local(Some("maximized"), move |window, _| {
+            let maximized = window.is_maximized();
+            maximized_settings.update(|settings| settings.window_maximized = maximized);
+            maximized_settings.schedule_save();
         });
 
         let sidebar_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -1155,6 +1221,8 @@ impl Component for App {
         sidebar_box.add_css_class("git-droplet");
         sidebar_box.add_css_class("rutex-folder-view");
         sidebar_box.append(file_tree.widget());
+
+        let (menu_popover, recent_menu_box) = build_primary_menu(sender.clone());
 
         let mut model = App {
             buffer,
@@ -1180,15 +1248,29 @@ impl Component for App {
             sidebar_visible: false,
             sidebar_box: sidebar_box.clone(),
             sidebar_anim: None,
-            word_wrap: true,
+            word_wrap: initial_settings.word_wrap,
             dark_editor: initial_dark_editor,
-            match_theme: true,
+            match_theme: initial_settings.match_theme,
+            settings: settings.clone(),
+            recent_menu_box,
             word_wrap_action: word_wrap_action.clone(),
             dark_editor_action: dark_editor_action.clone(),
             match_theme_action: match_theme_action.clone(),
             log_visible: false,
             log_anim: None,
             compile_after_save: false,
+            compile_cancel: None,
+            auto_save_source: None,
+            pending_jump: None,
+            restore_cursor_for: if initial_settings.last_file.is_empty() {
+                None
+            } else {
+                Some((
+                    PathBuf::from(&initial_settings.last_file),
+                    initial_settings.last_cursor_line.max(1) as usize,
+                    initial_settings.last_cursor_col.max(1) as usize,
+                ))
+            },
             pending_action: None,
             open_generation: 0,
             pending_open: None,
@@ -1211,9 +1293,8 @@ impl Component for App {
 
         let git_button = make_git_button();
         let widgets = view_output!();
-        widgets
-            .menu_button
-            .set_popover(Some(&build_primary_menu(sender.clone())));
+        widgets.menu_button.set_popover(Some(&menu_popover));
+        model.refresh_recent_menu(&sender);
         let menu_dismiss_sender = sender.clone();
         widgets.menu_button.connect_active_notify(move |button| {
             if button.is_active() {
@@ -1251,6 +1332,16 @@ impl Component for App {
         pdf_widget.add_controller(pdf_click_controller);
 
         let paned = widgets.editor_paned.clone();
+        let saved_paneda_position = initial_settings.paned_position;
+        let paned_settings = settings.clone();
+        paned.connect_position_notify(move |paned| {
+            let position = paned.position();
+            if position <= 0 {
+                return;
+            }
+            paned_settings.update(|settings| settings.paned_position = position);
+            paned_settings.schedule_save();
+        });
         let paned_initialized = Rc::new(Cell::new(false));
         let notify_initialized = Rc::clone(&paned_initialized);
         paned.connect_notify_local(Some("width"), move |paned, _| {
@@ -1262,8 +1353,7 @@ impl Component for App {
                 return;
             }
             notify_initialized.set(true);
-            let position = ((width - PANED_HANDLE_WIDTH).max(0) + 1) / 2;
-            paned.set_position(position);
+            paned.set_position(initial_paned_position(width, saved_paneda_position));
         });
         let map_initialized = Rc::clone(&paned_initialized);
         paned.connect_map(move |paned| {
@@ -1278,8 +1368,7 @@ impl Component for App {
                     return;
                 }
                 initialized.set(true);
-                let position = ((width - PANED_HANDLE_WIDTH).max(0) + 1) / 2;
-                paned.set_position(position);
+                paned.set_position(initial_paned_position(width, saved_paneda_position));
             });
         });
 
@@ -1371,6 +1460,16 @@ impl Component for App {
         }
         install_smooth_caret(&widgets.source_view, &model.caret_layer);
         install_selection_toolbar(&widgets.source_view, &model.buffer);
+        if initial_settings.window_maximized {
+            let maximize_root = root.clone();
+            glib::idle_add_local_once(move || {
+                maximize_root.maximize();
+            });
+        }
+        let startup_sender = sender.clone();
+        glib::idle_add_local_once(move || {
+            startup_sender.input(AppMsg::StartupRestore);
+        });
         ComponentParts { model, widgets }
     }
 
@@ -1396,6 +1495,8 @@ impl Component for App {
                     self.buffer.set_modified(false);
                     self.is_dirty = false;
                     self.close_dirty.set(false);
+                    self.pending_jump = None;
+                    recovery::clear();
                     self.run_pending_action(action, &sender, root);
                 }
                 "save" => {
@@ -1410,6 +1511,7 @@ impl Component for App {
                 }
                 _ => {
                     self.pending_action = None;
+                    self.pending_jump = None;
                 }
             },
             AppMsg::ToggleSidebar => {
@@ -1423,15 +1525,92 @@ impl Component for App {
                 self.word_wrap = active;
                 self.word_wrap_action
                     .set_state(&glib::Variant::from(active));
+                self.settings.update(|settings| settings.word_wrap = active);
+                self.settings.save_now();
             }
             AppMsg::SetDarkEditor(active) => {
                 self.dark_editor = active;
                 self.dark_editor_action
                     .set_state(&glib::Variant::from(active));
+                self.settings
+                    .update(|settings| settings.dark_editor = active);
+                self.settings.save_now();
                 self.apply_editor_style_scheme();
             }
             AppMsg::SetActivePane(pane) => {
                 self.active_pane = pane;
+            }
+            AppMsg::ScheduleAutoSave => {
+                if let Some(source) = self.auto_save_source.take() {
+                    source.remove();
+                }
+                let auto_save_sender = sender.clone();
+                let source = glib::timeout_add_local_once(
+                    Duration::from_millis(AUTO_SAVE_DELAY_MS),
+                    move || {
+                        auto_save_sender.input(AppMsg::AutoSave);
+                    },
+                );
+                self.auto_save_source = Some(source);
+            }
+            AppMsg::AutoSave => {
+                self.auto_save_source = None;
+                if !self.is_dirty || self.pending_open.is_some() {
+                    return;
+                }
+                if self.is_compiling {
+                    sender.input(AppMsg::ScheduleAutoSave);
+                    return;
+                }
+                if let Some(path) = self.current_file.clone() {
+                    self.auto_save_to_path(path);
+                } else if self.write_recovery_snapshot(None) {
+                    self.status_text = tr("Recovery snapshot saved");
+                }
+            }
+            AppMsg::OpenLogLine(line) => {
+                if let Some(diagnostic) =
+                    parse_latex_diagnostic_with_fallback(&line, self.current_file.as_ref())
+                {
+                    self.open_diagnostic(diagnostic, &sender, root);
+                }
+            }
+            AppMsg::StartupRestore => {
+                if let Some(pending) = recovery::pending() {
+                    self.show_recovery_dialog(pending, &sender, root);
+                } else {
+                    self.restore_session_file(&sender);
+                }
+            }
+            AppMsg::RecoveryResponse {
+                recover,
+                content_path,
+                original_path,
+            } => {
+                if recover {
+                    self.recover_document(&content_path, original_path);
+                } else {
+                    recovery::clear();
+                    self.restore_session_file(&sender);
+                }
+            }
+            AppMsg::OpenRecent(path) => {
+                if self.current_file.as_ref() == Some(&path) {
+                    self.focus_editor();
+                    return;
+                }
+                if !path.is_file() {
+                    self.status_text = tr("File not found");
+                    return;
+                }
+                if self.is_dirty {
+                    self.confirm_unsaved_changes(PendingAction::OpenFile(path), &sender, root);
+                } else {
+                    sender.input(AppMsg::FileOpened(path));
+                }
+            }
+            AppMsg::SyncTexForward => {
+                self.start_synctex_forward(&sender);
             }
             AppMsg::ShowSettings => {
                 self.show_settings_dialog(&sender, root);
@@ -1445,11 +1624,15 @@ impl Component for App {
             AppMsg::CursorMoved(line, col) => {
                 self.cursor_line = line;
                 self.cursor_col = col;
+                self.settings.update(|settings| {
+                    settings.last_cursor_line = line.max(1).min(i32::MAX as usize) as i32;
+                    settings.last_cursor_col = col.max(1).min(i32::MAX as usize) as i32;
+                });
             }
             AppMsg::OpenFolderDialog => {
                 self.dismiss_active_modal();
                 let dialog = gtk::FileDialog::builder()
-                    .title("Open Project Folder")
+                    .title(tr("Open Project Folder"))
                     .modal(true)
                     .build();
 
@@ -1471,6 +1654,10 @@ impl Component for App {
                 });
             }
             AppMsg::FolderOpened(dir) => {
+                let folder_string = dir.to_string_lossy().into_owned();
+                self.settings
+                    .update(|settings| settings.last_folder = folder_string);
+                self.settings.save_now();
                 self.file_tree.set_root_dir(dir);
                 // Cancel any in-flight Git work from the previously open folder.
                 self.git_busy = false;
@@ -1540,11 +1727,19 @@ impl Component for App {
                 self.match_theme = active;
                 self.match_theme_action
                     .set_state(&glib::Variant::from(active));
+                self.settings
+                    .update(|settings| settings.match_theme = active);
+                self.settings.save_now();
                 self.pdf_preview.emit(PdfPreviewMsg::SetThemeMatch(active));
             }
-            AppMsg::PdfPageCount(count) => {
-                self.pdf_page_count = count;
-            }
+            AppMsg::PdfPreviewOutput(output) => match output {
+                PdfPreviewOutput::PageCount(count) => {
+                    self.pdf_page_count = count;
+                }
+                PdfPreviewOutput::InverseSearch { path, page, x, y } => {
+                    self.start_inverse_synctex(path, page, x, y, &sender);
+                }
+            },
             AppMsg::OpenDialog => {
                 self.dismiss_active_modal();
                 if self.is_dirty {
@@ -1563,7 +1758,7 @@ impl Component for App {
                 let generation = self.open_generation;
                 self.pending_open = Some(generation);
                 self.close_loading_dialog();
-                self.status_text = "Opening file…".to_string();
+                self.status_text = tr("Opening file…");
 
                 match PendingFileLoad::open(path.clone()) {
                     Ok(loader) => {
@@ -1606,7 +1801,7 @@ impl Component for App {
             AppMsg::SaveAsDialog => {
                 self.dismiss_active_modal();
                 let dialog = gtk::FileDialog::builder()
-                    .title("Save LaTeX Document")
+                    .title(tr("Save LaTeX Document"))
                     .filters(&tex_file_filters())
                     .modal(true)
                     .build();
@@ -1632,7 +1827,10 @@ impl Component for App {
                 });
             }
             AppMsg::FileSaved(path) => {
-                let saved = self.save_to_path(path);
+                let saved = self.save_to_path(path.clone());
+                if saved {
+                    self.remember_recent_file(&path, &sender);
+                }
                 let pending = self.pending_action.take();
                 if saved && self.compile_after_save {
                     self.compile_after_save = false;
@@ -1647,12 +1845,16 @@ impl Component for App {
             AppMsg::Compile => {
                 let Some(tex_file) = self.current_file.clone() else {
                     self.compile_after_save = true;
-                    self.status_text = "Save file before compiling…".to_string();
+                    self.status_text = tr("Save file before compiling…");
                     sender.input(AppMsg::SaveAsDialog);
                     return;
                 };
 
                 if self.is_compiling {
+                    if let Some(cancel) = self.compile_cancel.clone() {
+                        cancel.cancel();
+                        self.status_text = tr("Cancelling compilation…");
+                    }
                     return;
                 }
 
@@ -1722,6 +1924,7 @@ impl Component for App {
             AppCmdMsg::CompileFinished {
                 generation,
                 success,
+                cancelled,
                 message,
                 pdf_path,
             } => {
@@ -1729,10 +1932,13 @@ impl Component for App {
                     return;
                 }
                 self.is_compiling = false;
-                self.status_text = if success {
+                self.compile_cancel = None;
+                self.status_text = if cancelled {
+                    tr("Compilation cancelled")
+                } else if success {
                     message.clone()
                 } else {
-                    "Compilation failed".to_string()
+                    tr("Compilation failed")
                 };
                 if self.log_buffer.char_count() > 0 {
                     self.append_log(&format!("\n{message}\n"));
@@ -1740,7 +1946,7 @@ impl Component for App {
                     self.append_log(&format!("{message}\n"));
                 }
 
-                if !success {
+                if !success && !cancelled {
                     self.show_log();
                 }
 
@@ -1749,7 +1955,7 @@ impl Component for App {
                 }
 
                 // Notify via GNOME / Notification portal when the window is unfocused.
-                if !root.is_active() {
+                if !root.is_active() && !cancelled {
                     let title = if success {
                         "Compilation Succeeded"
                     } else {
@@ -1770,7 +1976,38 @@ impl Component for App {
                 if self.source_control_visible && !self.git_busy {
                     self.schedule_git_refresh(&sender);
                 }
+                if self.is_dirty {
+                    sender.input(AppMsg::ScheduleAutoSave);
+                }
             }
+            AppCmdMsg::SyncTexForwardFinished { result } => match result {
+                Ok(view) => {
+                    self.pdf_preview.emit(PdfPreviewMsg::SyncTexForward {
+                        page: view.page,
+                        x: view.x,
+                        y: view.y,
+                    });
+                }
+                Err(err) => {
+                    self.status_text = format!("SyncTeX: {err}");
+                }
+            },
+            AppCmdMsg::SyncTexInverseFinished { result } => match result {
+                Ok(edit) => {
+                    self.open_diagnostic(
+                        Diagnostic {
+                            path: edit.input,
+                            line: edit.line,
+                            column: Some(edit.column),
+                        },
+                        &sender,
+                        root,
+                    );
+                }
+                Err(err) => {
+                    self.status_text = format!("SyncTeX: {err}");
+                }
+            },
             AppCmdMsg::GitRefreshFinished {
                 generation,
                 fetched,
@@ -1905,7 +2142,7 @@ impl App {
         content.append(&progress);
 
         let dialog = adw::Dialog::builder()
-            .title("Opening File")
+            .title(tr("Opening File"))
             .content_width(380)
             .can_close(false)
             .child(&content)
@@ -1983,7 +2220,7 @@ impl App {
         }
 
         if finished {
-            self.finish_file_open(&path);
+            self.finish_file_open(&path, sender);
             return;
         }
 
@@ -1991,17 +2228,20 @@ impl App {
         schedule_file_load_tick(sender.clone(), generation);
     }
 
-    fn finish_file_open(&mut self, path: &Path) {
+    fn finish_file_open(&mut self, path: &Path, sender: &ComponentSender<Self>) {
         self.pending_open = None;
         self.file_loader = None;
         self.finish_file_load();
+        if let Some(cancel) = self.compile_cancel.take() {
+            cancel.cancel();
+        }
         self.compile_gen = self.compile_gen.wrapping_add(1);
         self.is_compiling = false;
         self.buffer.set_modified(false);
         self.current_file = Some(path.to_path_buf());
         self.is_dirty = false;
         self.close_dirty.set(false);
-        self.status_text = "Opened file".to_string();
+        self.status_text = tr("Opened file");
 
         if self.file_tree.current_root().is_none()
             && let Some(parent) = path.parent()
@@ -2010,13 +2250,25 @@ impl App {
         }
         let path = path.to_path_buf();
         self.file_tree.set_active_file(Some(path.clone()));
+        self.remember_recent_file(&path, sender);
 
         let pdf_path = path.with_extension("pdf");
         if pdf_path.exists() {
             self.pdf_preview.emit(PdfPreviewMsg::Load(pdf_path));
         }
         self.close_loading_dialog();
-        self.focus_editor();
+        if let Some(diagnostic) = self.pending_jump.take()
+            && diagnostic.path == path
+        {
+            self.jump_to_line(diagnostic.line, diagnostic.column.unwrap_or(1));
+        } else if let Some((restore_path, line, column)) = self.restore_cursor_for.clone()
+            && restore_path == path
+        {
+            self.restore_cursor_for = None;
+            self.jump_to_line(line, column);
+        } else {
+            self.focus_editor();
+        }
     }
 
     fn report_file_open_error(&mut self, _path: &Path, err: std::io::Error) {
@@ -2053,8 +2305,26 @@ impl App {
     }
 
     fn append_log(&self, text: &str) {
+        let insert_offset = self.log_buffer.end_iter().offset();
         let mut end = self.log_buffer.end_iter();
         self.log_buffer.insert(&mut end, text);
+
+        let mut line_start = self.log_buffer.iter_at_offset(insert_offset);
+        let insert_end = self.log_buffer.end_iter();
+        while line_start < insert_end {
+            let mut line_end = line_start;
+            if !line_end.forward_to_line_end() {
+                break;
+            }
+            let line = self.log_buffer.text(&line_start, &line_end, true);
+            if parse_latex_diagnostic_with_fallback(&line, self.current_file.as_ref()).is_some() {
+                self.log_buffer
+                    .apply_tag_by_name("diagnostic", &line_start, &line_end);
+            }
+            if !line_start.forward_line() {
+                break;
+            }
+        }
 
         // Build logs can be very long. Trim the oldest output so RAM use stays
         // bounded while the most recent diagnostics remain visible.
@@ -2082,7 +2352,9 @@ impl App {
         self.compile_gen = self.compile_gen.wrapping_add(1);
         let generation = self.compile_gen;
         self.is_compiling = true;
-        self.status_text = "Compiling with latexmk…".to_string();
+        let cancel = CompileCancel::new();
+        self.compile_cancel = Some(cancel.clone());
+        self.status_text = tr("Compiling with latexmk…");
         self.log_buffer.set_text("");
 
         let options = CompileOptions::new(tex_file);
@@ -2091,7 +2363,7 @@ impl App {
             let mut last_flush = Instant::now();
             let flush_interval = Duration::from_millis(LOG_FLUSH_INTERVAL_MS);
 
-            let result = compile_with_latexmk(&options, |line| {
+            let result = compile_with_latexmk(&options, &cancel, |line| {
                 chunk.push_str(line);
                 chunk.push('\n');
                 if chunk.len() >= LOG_FLUSH_MAX_BYTES || last_flush.elapsed() >= flush_interval {
@@ -2110,21 +2382,31 @@ impl App {
             }
 
             let finished = match result {
+                Ok(res) if res.cancelled => AppCmdMsg::CompileFinished {
+                    generation,
+                    success: false,
+                    cancelled: true,
+                    message: tr("Compilation cancelled"),
+                    pdf_path: None,
+                },
                 Ok(res) if res.success => AppCmdMsg::CompileFinished {
                     generation,
                     success: true,
-                    message: "Compilation succeeded".to_string(),
+                    cancelled: false,
+                    message: tr("Compilation succeeded"),
                     pdf_path: res.pdf_path,
                 },
                 Ok(res) => AppCmdMsg::CompileFinished {
                     generation,
                     success: false,
+                    cancelled: false,
                     message: format!("latexmk failed (exit code {:?})", res.exit_code),
                     pdf_path: None,
                 },
                 Err(err) => AppCmdMsg::CompileFinished {
                     generation,
                     success: false,
+                    cancelled: false,
                     message: format!("Compile error: {err}"),
                     pdf_path: None,
                 },
@@ -2460,35 +2742,35 @@ impl App {
         let page = adw::PreferencesPage::new();
 
         let editor_group = adw::PreferencesGroup::builder()
-            .title("Editor")
-            .description("Configure how LaTeX text is displayed in the editor.")
+            .title(tr("Editor"))
+            .description(tr("Configure how LaTeX text is displayed in the editor."))
             .build();
         let dark_sender = sender.clone();
         add_settings_switch(
             &editor_group,
-            "Enable dark editor",
-            "Use the dark editor color scheme.",
+            &tr("Enable dark editor"),
+            &tr("Use the dark editor color scheme."),
             self.dark_editor,
             move |active| dark_sender.input(AppMsg::SetDarkEditor(active)),
         );
         let wrap_sender = sender.clone();
         add_settings_switch(
             &editor_group,
-            "Word wrap",
-            "Wrap long lines to fit the editor pane.",
+            &tr("Word wrap"),
+            &tr("Wrap long lines to fit the editor pane."),
             self.word_wrap,
             move |active| wrap_sender.input(AppMsg::SetWordWrap(active)),
         );
 
         let appearance_group = adw::PreferencesGroup::builder()
-            .title("Appearance")
-            .description("Match the PDF preview to the system theme.")
+            .title(tr("Appearance"))
+            .description(tr("Match the PDF preview to the system theme."))
             .build();
         let theme_sender = sender.clone();
         add_settings_switch(
             &appearance_group,
-            "Match GTK colors",
-            "Tint the PDF preview using the current GTK theme colors.",
+            &tr("Match GTK colors"),
+            &tr("Tint the PDF preview using the current GTK theme colors."),
             self.match_theme,
             move |active| theme_sender.input(AppMsg::SetThemeMatch(active)),
         );
@@ -2499,7 +2781,7 @@ impl App {
         let header = adw::HeaderBar::new();
         header.set_show_start_title_buttons(false);
         header.set_show_end_title_buttons(false);
-        let title = adw::WindowTitle::builder().title("Settings").build();
+        let title = adw::WindowTitle::builder().title(tr("Settings")).build();
         header.set_title_widget(Some(&title));
         let close_button = gtk::Button::from_icon_name("window-close-symbolic");
         close_button.set_tooltip_text(Some("Close"));
@@ -2511,7 +2793,7 @@ impl App {
         toolbar_view.set_content(Some(&page));
 
         let dialog = adw::Dialog::builder()
-            .title("Settings")
+            .title(tr("Settings"))
             .content_width(460)
             .content_height(520)
             .can_close(true)
@@ -2561,7 +2843,7 @@ impl App {
             .copyright("© 2026 RuTex Contributors")
             .license_type(gtk::License::Gpl30)
             .release_notes_version(APP_VERSION)
-            .release_notes("<p>Moved the Folder View toggle to the bottom bar, restyled the Folder View as a floating rounded panel, made the PDF zoom percentage fit the page to width, and split the editor and PDF preview evenly on startup.</p>")
+            .release_notes("<p>Added persistent settings and session restore, cancellable builds with temporary build directories, crash recovery snapshots, anchored PDF scrolling, SyncTeX forward and inverse search, clickable diagnostics, Italian translations, and additional automated regression tests.</p>")
             .build();
         let escape_dialog = dialog.clone();
         let key_controller = gtk::EventControllerKey::new();
@@ -2598,7 +2880,7 @@ impl App {
 
     fn show_open_dialog(&self, sender: &ComponentSender<Self>, root: &adw::ApplicationWindow) {
         let dialog = gtk::FileDialog::builder()
-            .title("Open LaTeX Document")
+            .title(tr("Open LaTeX Document"))
             .filters(&tex_file_filters())
             .modal(true)
             .build();
@@ -2631,7 +2913,7 @@ impl App {
             .unwrap_or_else(|| "Untitled.tex".to_string());
 
         let dialog = adw::AlertDialog::builder()
-            .heading("Save Changes?")
+            .heading(tr("Save Changes?"))
             .body(format!(
                 "“{doc_name}” has unsaved changes. If you don't save, your changes will be lost."
             ))
@@ -2639,9 +2921,9 @@ impl App {
             .default_response("save")
             .build();
 
-        dialog.add_response("cancel", "Cancel");
-        dialog.add_response("discard", "Discard");
-        dialog.add_response("save", "Save");
+        dialog.add_response("cancel", &tr("Cancel"));
+        dialog.add_response("discard", &tr("Discard"));
+        dialog.add_response("save", &tr("Save"));
         dialog.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
         dialog.set_response_appearance("save", adw::ResponseAppearance::Suggested);
 
@@ -2671,6 +2953,254 @@ impl App {
         }
     }
 
+    fn refresh_recent_menu(&self, sender: &ComponentSender<Self>) {
+        while let Some(child) = self.recent_menu_box.first_child() {
+            self.recent_menu_box.remove(&child);
+        }
+        let recent_files = self.settings.get().recent_files;
+        if recent_files.is_empty() {
+            self.recent_menu_box.set_visible(false);
+            return;
+        }
+        let heading = gtk::Label::new(Some(&tr("Recent Files")));
+        heading.add_css_class("dim-label");
+        heading.add_css_class("caption");
+        heading.set_halign(gtk::Align::Start);
+        heading.set_margin_start(10);
+        heading.set_margin_top(4);
+        heading.set_margin_bottom(2);
+        self.recent_menu_box.append(&heading);
+        for recent in recent_files.iter().take(settings::MAX_RECENT_FILES) {
+            let path = PathBuf::from(recent);
+            let label = path
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| recent.clone());
+            self.recent_menu_box
+                .append(&menu_file_row(&label, path, sender.clone()));
+        }
+        self.recent_menu_box.append(&menu_separator());
+        self.recent_menu_box.set_visible(true);
+    }
+
+    fn remember_recent_file(&mut self, path: &Path, sender: &ComponentSender<Self>) {
+        let path_string = path.to_string_lossy().into_owned();
+        let folder = path
+            .parent()
+            .map(|parent| parent.to_string_lossy().into_owned());
+        self.settings.update(|settings| {
+            settings.last_file = path_string.clone();
+            if let Some(folder) = &folder {
+                settings.last_folder = folder.clone();
+            }
+            settings.recent_files.retain(|item| item != &path_string);
+            settings.recent_files.insert(0, path_string.clone());
+            settings.recent_files.truncate(settings::MAX_RECENT_FILES);
+        });
+        self.settings.save_now();
+        self.refresh_recent_menu(sender);
+    }
+
+    fn start_synctex_forward(&mut self, sender: &ComponentSender<Self>) {
+        let Some(tex_file) = self.current_file.clone() else {
+            self.status_text = tr("Save the document before using SyncTeX");
+            return;
+        };
+        let pdf_path = tex_file.with_extension("pdf");
+        if !pdf_path.is_file() {
+            self.status_text = tr("Compile the document before using SyncTeX");
+            return;
+        }
+        let (line, column) = cursor_synctex_position(&self.buffer);
+        sender.spawn_oneshot_command(move || AppCmdMsg::SyncTexForwardFinished {
+            result: synctex::forward_search(&pdf_path, &tex_file, line, column),
+        });
+    }
+
+    fn start_inverse_synctex(
+        &mut self,
+        pdf_path: PathBuf,
+        page: usize,
+        x: f64,
+        y: f64,
+        sender: &ComponentSender<Self>,
+    ) {
+        sender.spawn_oneshot_command(move || AppCmdMsg::SyncTexInverseFinished {
+            result: synctex::inverse_search(&pdf_path, page, x, y),
+        });
+    }
+
+    fn auto_save_to_path(&mut self, path: PathBuf) {
+        if write_buffer_to_file(&self.buffer, &path).is_ok() {
+            self.buffer.set_modified(false);
+            self.is_dirty = false;
+            self.close_dirty.set(false);
+            self.status_text = tr("Auto-saved");
+            recovery::clear();
+        } else {
+            let _ = self.write_recovery_snapshot(Some(&path));
+        }
+    }
+
+    fn write_recovery_snapshot(&self, original_path: Option<&Path>) -> bool {
+        let Some(content_path) = recovery::content_path() else {
+            return false;
+        };
+        if write_buffer_to_file(&self.buffer, &content_path).is_err() {
+            return false;
+        }
+        recovery::write_meta(original_path).is_ok()
+    }
+
+    fn show_recovery_dialog(
+        &self,
+        pending: recovery::PendingRecovery,
+        sender: &ComponentSender<Self>,
+        root: &adw::ApplicationWindow,
+    ) {
+        let name = pending
+            .original_path
+            .as_ref()
+            .and_then(|path| path.file_name())
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| tr("Untitled.tex"));
+        let dialog = adw::AlertDialog::builder()
+            .heading(tr("Recover unsaved document?"))
+            .body(format!(
+                "{}: {name}",
+                tr("An unsaved recovery snapshot was found for")
+            ))
+            .close_response("discard")
+            .default_response("recover")
+            .build();
+        dialog.add_response("discard", &tr("Discard"));
+        dialog.add_response("recover", &tr("Recover"));
+        dialog.set_response_appearance("discard", adw::ResponseAppearance::Destructive);
+        dialog.set_response_appearance("recover", adw::ResponseAppearance::Suggested);
+        let response_sender = sender.clone();
+        let content_path = pending.content_path;
+        let original_path = pending.original_path;
+        dialog.connect_response(None, move |_dialog, response| {
+            response_sender.input(AppMsg::RecoveryResponse {
+                recover: response == "recover",
+                content_path: content_path.clone(),
+                original_path: original_path.clone(),
+            });
+        });
+        dialog.present(Some(root));
+    }
+
+    fn recover_document(&mut self, content_path: &Path, original_path: Option<PathBuf>) {
+        let Ok(contents) = fs::read_to_string(content_path) else {
+            recovery::clear();
+            return;
+        };
+        self.clear_buffer_irreversibly();
+        self.buffer.begin_irreversible_action();
+        self.buffer.set_text(&contents);
+        self.buffer.end_irreversible_action();
+        self.buffer.set_modified(true);
+        self.is_dirty = true;
+        self.close_dirty.set(true);
+        self.current_file = original_path.clone();
+        if let Some(path) = original_path {
+            if self.file_tree.current_root().is_none()
+                && let Some(parent) = path.parent()
+            {
+                self.file_tree.set_root_dir(parent.to_path_buf());
+            }
+            self.file_tree.set_active_file(Some(path));
+        }
+        self.status_text = tr("Recovered unsaved document");
+        self.restore_cursor_for = None;
+        self.focus_editor();
+    }
+
+    fn restore_session_file(&mut self, sender: &ComponentSender<Self>) {
+        let settings = self.settings.get();
+        let mut candidates = Vec::new();
+        if !settings.last_file.is_empty() {
+            candidates.push(PathBuf::from(settings.last_file));
+        }
+        for recent in settings.recent_files {
+            let path = PathBuf::from(recent);
+            if !candidates.iter().any(|candidate| candidate == &path) {
+                candidates.push(path);
+            }
+        }
+        if let Some(path) = candidates.into_iter().find(|path| path.is_file()) {
+            sender.input(AppMsg::FileOpened(path));
+        }
+    }
+
+    fn resolve_diagnostic_path(&self, diagnostic: &Diagnostic) -> Option<PathBuf> {
+        let candidate = if diagnostic.path.is_absolute() {
+            diagnostic.path.clone()
+        } else {
+            let base = self
+                .current_file
+                .as_ref()
+                .and_then(|path| path.parent())
+                .map(Path::to_path_buf)
+                .or_else(|| self.file_tree.current_root())
+                .unwrap_or_else(|| PathBuf::from("."));
+            base.join(&diagnostic.path)
+        };
+        if candidate.is_file() {
+            return Some(
+                candidate
+                    .canonicalize()
+                    .unwrap_or_else(|_| candidate.clone()),
+            );
+        }
+        None
+    }
+
+    fn open_diagnostic(
+        &mut self,
+        mut diagnostic: Diagnostic,
+        sender: &ComponentSender<Self>,
+        root: &adw::ApplicationWindow,
+    ) {
+        let Some(path) = self.resolve_diagnostic_path(&diagnostic) else {
+            self.status_text = tr("Diagnostic file not found");
+            return;
+        };
+        diagnostic.path = path.clone();
+        let current = self
+            .current_file
+            .as_ref()
+            .map(|current| current.canonicalize().unwrap_or_else(|_| current.clone()));
+        if current.as_deref() == Some(path.as_path()) {
+            self.jump_to_line(diagnostic.line, diagnostic.column.unwrap_or(1));
+            return;
+        }
+        self.pending_jump = Some(diagnostic);
+        if self.is_dirty {
+            self.confirm_unsaved_changes(PendingAction::OpenFile(path), sender, root);
+        } else {
+            sender.input(AppMsg::FileOpened(path));
+        }
+    }
+
+    fn jump_to_line(&mut self, line: usize, column: usize) {
+        let line_index = line.saturating_sub(1).min(i32::MAX as usize) as i32;
+        let Some(mut iter) = self.buffer.iter_at_line(line_index) else {
+            return;
+        };
+        iter.set_line_offset(0);
+        for _ in 0..column.saturating_sub(1) {
+            if !iter.forward_char() {
+                break;
+            }
+        }
+        self.buffer.place_cursor(&iter);
+        if let Some(view) = &self.source_view {
+            view.scroll_to_iter(&mut iter, 0.1, false, 0.0, 0.0);
+        }
+        self.focus_editor();
+    }
+
     fn save_to_path(&mut self, path: PathBuf) -> bool {
         match write_buffer_to_file(&self.buffer, &path) {
             Ok(()) => {
@@ -2679,7 +3209,8 @@ impl App {
                 self.current_file = Some(path.clone());
                 self.is_dirty = false;
                 self.close_dirty.set(false);
-                self.status_text = "Saved".to_string();
+                self.status_text = tr("Saved");
+                recovery::clear();
                 if file_changed {
                     if self.file_tree.current_root().is_none()
                         && let Some(parent) = path.parent()
@@ -2753,8 +3284,14 @@ fn apply_editor_style_scheme(buffer: &sourceview5::Buffer, dark_editor: bool) {
 }
 
 fn main() {
+    if std::env::args().any(|arg| arg == "--check-i18n") {
+        i18n::init();
+        println!("{}", tr("Settings"));
+        return;
+    }
     let app = RelmApp::new("org.rutex.RuTex");
     relm4::main_adw_application().connect_startup(|_| {
+        i18n::init();
         if let Some(settings) = gtk::Settings::default() {
             settings.set_gtk_cursor_blink(false);
         }

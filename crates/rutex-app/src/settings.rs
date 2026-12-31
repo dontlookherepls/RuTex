@@ -1,0 +1,303 @@
+use std::cell::RefCell;
+use std::fs;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::Duration;
+
+use relm4::gtk::glib;
+
+const SETTINGS_DIR: &str = "rutex";
+const SETTINGS_FILE: &str = "settings.conf";
+const SAVE_DEBOUNCE_MS: u64 = 250;
+
+pub const MIN_PDF_ZOOM: f64 = 0.25;
+pub const MAX_PDF_ZOOM: f64 = 4.0;
+pub const DEFAULT_PDF_ZOOM: f64 = 1.25;
+
+pub const MAX_RECENT_FILES: usize = 8;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AppSettings {
+    pub dark_editor: bool,
+    pub word_wrap: bool,
+    pub match_theme: bool,
+    pub pdf_zoom: f64,
+    pub paned_position: i32,
+    pub window_width: i32,
+    pub window_height: i32,
+    pub window_maximized: bool,
+    pub last_cursor_line: i32,
+    pub last_cursor_col: i32,
+    pub last_file: String,
+    pub last_folder: String,
+    pub recent_files: Vec<String>,
+}
+
+impl AppSettings {
+    pub fn default_with_dark(dark_editor: bool) -> Self {
+        Self {
+            dark_editor,
+            word_wrap: true,
+            match_theme: true,
+            pdf_zoom: DEFAULT_PDF_ZOOM,
+            paned_position: 0,
+            window_width: 1100,
+            window_height: 720,
+            window_maximized: false,
+            last_cursor_line: 1,
+            last_cursor_col: 1,
+            last_file: String::new(),
+            last_folder: String::new(),
+            recent_files: Vec::new(),
+        }
+    }
+
+    pub fn parse(text: &str, default_dark_editor: bool) -> Self {
+        let mut settings = Self::default_with_dark(default_dark_editor);
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let Some((key, value)) = line.split_once('=') else {
+                continue;
+            };
+            let value = value.trim();
+            match key.trim() {
+                "dark_editor" => {
+                    if let Ok(parsed) = value.parse::<bool>() {
+                        settings.dark_editor = parsed;
+                    }
+                }
+                "word_wrap" => {
+                    if let Ok(parsed) = value.parse::<bool>() {
+                        settings.word_wrap = parsed;
+                    }
+                }
+                "match_theme" => {
+                    if let Ok(parsed) = value.parse::<bool>() {
+                        settings.match_theme = parsed;
+                    }
+                }
+                "pdf_zoom" => {
+                    if let Ok(parsed) = value.parse::<f64>()
+                        && parsed.is_finite()
+                    {
+                        settings.pdf_zoom = parsed.clamp(MIN_PDF_ZOOM, MAX_PDF_ZOOM);
+                    }
+                }
+                "paned_position" => {
+                    if let Ok(parsed) = value.parse::<i32>()
+                        && parsed >= 0
+                    {
+                        settings.paned_position = parsed;
+                    }
+                }
+                "window_width" => {
+                    if let Ok(parsed) = value.parse::<i32>()
+                        && parsed >= 320
+                    {
+                        settings.window_width = parsed.min(8192);
+                    }
+                }
+                "window_height" => {
+                    if let Ok(parsed) = value.parse::<i32>()
+                        && parsed >= 240
+                    {
+                        settings.window_height = parsed.min(8192);
+                    }
+                }
+                "window_maximized" => {
+                    if let Ok(parsed) = value.parse::<bool>() {
+                        settings.window_maximized = parsed;
+                    }
+                }
+                "last_cursor_line" => {
+                    if let Ok(parsed) = value.parse::<i32>()
+                        && parsed > 0
+                    {
+                        settings.last_cursor_line = parsed;
+                    }
+                }
+                "last_cursor_col" => {
+                    if let Ok(parsed) = value.parse::<i32>()
+                        && parsed > 0
+                    {
+                        settings.last_cursor_col = parsed;
+                    }
+                }
+                "last_file" => {
+                    settings.last_file = value.to_string();
+                }
+                "last_folder" => {
+                    settings.last_folder = value.to_string();
+                }
+                "recent_file"
+                    if !value.is_empty()
+                        && !settings.recent_files.iter().any(|item| item == value)
+                        && settings.recent_files.len() < MAX_RECENT_FILES =>
+                {
+                    settings.recent_files.push(value.to_string());
+                }
+                _ => {}
+            }
+        }
+        settings
+    }
+
+    pub fn serialize(&self) -> String {
+        let mut text = format!(
+            "dark_editor={}\nword_wrap={}\nmatch_theme={}\npdf_zoom={:.4}\npaned_position={}\nwindow_width={}\nwindow_height={}\nwindow_maximized={}\nlast_cursor_line={}\nlast_cursor_col={}\nlast_file={}\nlast_folder={}\n",
+            self.dark_editor,
+            self.word_wrap,
+            self.match_theme,
+            self.pdf_zoom.clamp(MIN_PDF_ZOOM, MAX_PDF_ZOOM),
+            self.paned_position.max(0),
+            self.window_width.max(320),
+            self.window_height.max(240),
+            self.window_maximized,
+            self.last_cursor_line.max(1),
+            self.last_cursor_col.max(1),
+            self.last_file.replace('\n', " "),
+            self.last_folder.replace('\n', " "),
+        );
+        for recent in self.recent_files.iter().take(MAX_RECENT_FILES) {
+            text.push_str("recent_file=");
+            text.push_str(&recent.replace('\n', " "));
+            text.push('\n');
+        }
+        text
+    }
+}
+
+#[derive(Clone)]
+pub struct SettingsStore {
+    inner: Rc<RefCell<AppSettings>>,
+    save_source: Rc<RefCell<Option<glib::SourceId>>>,
+}
+
+impl SettingsStore {
+    pub fn load(default_dark_editor: bool) -> Self {
+        let settings = config_path()
+            .and_then(|path| fs::read_to_string(path).ok())
+            .map(|text| AppSettings::parse(&text, default_dark_editor))
+            .unwrap_or_else(|| AppSettings::default_with_dark(default_dark_editor));
+        Self {
+            inner: Rc::new(RefCell::new(settings)),
+            save_source: Rc::new(RefCell::new(None)),
+        }
+    }
+
+    pub fn get(&self) -> AppSettings {
+        self.inner.borrow().clone()
+    }
+
+    pub fn update(&self, update: impl FnOnce(&mut AppSettings)) {
+        update(&mut self.inner.borrow_mut());
+    }
+
+    pub fn save_now(&self) {
+        if let Some(source) = self.save_source.borrow_mut().take() {
+            source.remove();
+        }
+        write_settings(&self.inner.borrow());
+    }
+
+    pub fn schedule_save(&self) {
+        if let Some(source) = self.save_source.borrow_mut().take() {
+            source.remove();
+        }
+        let inner = Rc::clone(&self.inner);
+        let source_slot = Rc::clone(&self.save_source);
+        let source =
+            glib::timeout_add_local_once(Duration::from_millis(SAVE_DEBOUNCE_MS), move || {
+                source_slot.borrow_mut().take();
+                write_settings(&inner.borrow());
+            });
+        *self.save_source.borrow_mut() = Some(source);
+    }
+}
+
+fn config_path() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
+    Some(base.join(SETTINGS_DIR).join(SETTINGS_FILE))
+}
+
+fn write_settings(settings: &AppSettings) {
+    let Some(path) = config_path() else {
+        return;
+    };
+    let Some(parent) = path.parent() else {
+        return;
+    };
+    if fs::create_dir_all(parent).is_err() {
+        return;
+    }
+    let temp_name = format!(
+        ".{}.{}.tmp",
+        path.file_name()
+            .map(|name| name.to_string_lossy())
+            .unwrap_or_default(),
+        std::process::id()
+    );
+    let temp_path = parent.join(temp_name);
+    if fs::write(&temp_path, settings.serialize()).is_err() {
+        let _ = fs::remove_file(&temp_path);
+        return;
+    }
+    if fs::rename(&temp_path, &path).is_err() {
+        let _ = fs::remove_file(&temp_path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_roundtrips_serialized_settings() {
+        let settings = AppSettings {
+            dark_editor: true,
+            word_wrap: false,
+            match_theme: false,
+            pdf_zoom: 1.75,
+            paned_position: 420,
+            window_width: 1400,
+            window_height: 900,
+            window_maximized: true,
+            last_cursor_line: 18,
+            last_cursor_col: 4,
+            last_file: "/tmp/test.tex".to_string(),
+            last_folder: "/tmp".to_string(),
+            recent_files: vec!["/tmp/a.tex".to_string(), "/tmp/b.tex".to_string()],
+        };
+        let parsed = AppSettings::parse(&settings.serialize(), false);
+        assert_eq!(parsed.dark_editor, settings.dark_editor);
+        assert_eq!(parsed.word_wrap, settings.word_wrap);
+        assert_eq!(parsed.match_theme, settings.match_theme);
+        assert!((parsed.pdf_zoom - settings.pdf_zoom).abs() < 0.001);
+        assert_eq!(parsed.paned_position, settings.paned_position);
+        assert_eq!(parsed.window_width, settings.window_width);
+        assert_eq!(parsed.window_height, settings.window_height);
+        assert_eq!(parsed.window_maximized, settings.window_maximized);
+        assert_eq!(parsed.last_cursor_line, settings.last_cursor_line);
+        assert_eq!(parsed.last_cursor_col, settings.last_cursor_col);
+        assert_eq!(parsed.last_file, settings.last_file);
+        assert_eq!(parsed.last_folder, settings.last_folder);
+        assert_eq!(parsed.recent_files, settings.recent_files);
+    }
+
+    #[test]
+    fn parse_ignores_invalid_values_and_clamps_zoom() {
+        let parsed = AppSettings::parse(
+            "dark_editor=maybe\nword_wrap=false\npdf_zoom=-4\npaned_position=-2\n",
+            true,
+        );
+        assert!(parsed.dark_editor);
+        assert!(!parsed.word_wrap);
+        assert!((parsed.pdf_zoom - MIN_PDF_ZOOM).abs() < f64::EPSILON);
+        assert_eq!(parsed.paned_position, 0);
+    }
+}

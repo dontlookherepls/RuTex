@@ -6,6 +6,8 @@ use relm4::adw;
 use relm4::adw::prelude::*;
 use relm4::gtk::{self, gdk, gio, glib, graphene};
 
+use crate::i18n::tr;
+
 const SHOW_DURATION_MS: u32 = 160;
 const HIDE_DURATION_MS: u32 = 120;
 const SELECTION_SETTLE_MS: u64 = 220;
@@ -145,7 +147,8 @@ impl SelectionToolbar {
         add_toolbar_button(
             &toolbar,
             "format-text-bold-symbolic",
-            "Bold (\\textbf{…})",
+            &tr("Bold"),
+            &tr("Wrap selection in \\textbf{…}"),
             r"\textbf{",
             "}",
             buffer,
@@ -153,7 +156,8 @@ impl SelectionToolbar {
         add_toolbar_button(
             &toolbar,
             "format-text-italic-symbolic",
-            "Italic (\\textit{…})",
+            &tr("Italic"),
+            &tr("Wrap selection in \\textit{…}"),
             r"\textit{",
             "}",
             buffer,
@@ -161,7 +165,8 @@ impl SelectionToolbar {
         add_toolbar_button(
             &toolbar,
             "format-text-underline-symbolic",
-            "Underline (\\underline{…})",
+            &tr("Underline"),
+            &tr("Wrap selection in \\underline{…}"),
             r"\underline{",
             "}",
             buffer,
@@ -174,7 +179,8 @@ impl SelectionToolbar {
         add_toolbar_button(
             &toolbar,
             "insert-link-symbolic",
-            "Insert link (\\href{URL}{…})",
+            &tr("Insert link"),
+            &tr("Wrap selection in \\href{URL}{…}"),
             r"\href{URL}{",
             "}",
             buffer,
@@ -323,6 +329,7 @@ fn apply_progress(fixed: &gtk::Fixed, toolbar: &gtk::Box, progress: f64) {
 fn add_toolbar_button(
     toolbar: &gtk::Box,
     icon_name: &str,
+    accessible_label: &str,
     tooltip: &str,
     prefix: &'static str,
     suffix: &'static str,
@@ -332,6 +339,7 @@ fn add_toolbar_button(
     button.add_css_class("flat");
     button.set_can_focus(false);
     button.set_tooltip_text(Some(tooltip));
+    button.update_property(&[gtk::accessible::Property::Label(accessible_label)]);
     let buffer = buffer.clone();
     button.connect_clicked(move |_| {
         apply_latex_to_selection(&buffer, prefix, suffix);
@@ -376,7 +384,8 @@ fn add_image_toolbar_button(
     let button = gtk::Button::from_icon_name("insert-image-symbolic");
     button.add_css_class("flat");
     button.set_can_focus(false);
-    button.set_tooltip_text(Some("Insert image (\\includegraphics{…})"));
+    button.set_tooltip_text(Some(&tr("Insert image (\\includegraphics{…})")));
+    button.update_property(&[gtk::accessible::Property::Label(&tr("Insert image"))]);
 
     let buffer = buffer.clone();
     let view = view.downgrade();
@@ -389,7 +398,7 @@ fn add_image_toolbar_button(
             return;
         };
         let dialog = gtk::FileDialog::builder()
-            .title("Insert Image")
+            .title(tr("Insert Image"))
             .modal(true)
             .filters(&image_file_filters())
             .build();
@@ -413,14 +422,14 @@ fn image_file_filters() -> gio::ListStore {
     let filters = gio::ListStore::new::<gtk::FileFilter>();
 
     let image_filter = gtk::FileFilter::new();
-    image_filter.set_name(Some("Image Files"));
+    image_filter.set_name(Some(&tr("Image Files")));
     for pattern in ["*.png", "*.jpg", "*.jpeg", "*.svg", "*.pdf", "*.eps"] {
         image_filter.add_pattern(pattern);
     }
     filters.append(&image_filter);
 
     let all_filter = gtk::FileFilter::new();
-    all_filter.set_name(Some("All Files"));
+    all_filter.set_name(Some(&tr("All Files")));
     all_filter.add_pattern("*");
     filters.append(&all_filter);
     filters
