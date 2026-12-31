@@ -7,7 +7,7 @@ use std::time::SystemTime;
 use crate::i18n::tr;
 use relm4::adw::prelude::*;
 use relm4::gtk::{gio, glib};
-use relm4::{ComponentSender, adw, gtk};
+use relm4::{ComponentSender, gtk};
 use sourceview5::prelude::*;
 
 pub(super) fn initial_paned_position(width: i32, saved_position: i32) -> i32 {
@@ -259,27 +259,6 @@ pub(super) fn read_file_mtime(path: &Path) -> Option<SystemTime> {
 
 pub(super) fn file_mtime_is_newer(current: SystemTime, known: SystemTime) -> bool {
     current > known
-}
-
-pub(super) fn add_settings_switch(
-    group: &adw::PreferencesGroup,
-    title: &str,
-    subtitle: &str,
-    active: bool,
-    on_change: impl Fn(bool) + 'static,
-) {
-    let row = adw::ActionRow::builder()
-        .title(title)
-        .subtitle(subtitle)
-        .build();
-    let toggle = gtk::Switch::builder()
-        .active(active)
-        .valign(gtk::Align::Center)
-        .build();
-    toggle.connect_active_notify(move |toggle| on_change(toggle.is_active()));
-    row.add_suffix(&toggle);
-    row.set_activatable_widget(Some(&toggle));
-    group.add(&row);
 }
 
 pub(crate) fn load_editor_style_schemes() {

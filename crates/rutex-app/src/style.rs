@@ -138,6 +138,78 @@ popover.rutex-menu-popover > contents {
     color: alpha(@popover_fg_color, 0.62);
 }
 
+.rutex-modal-scrim {
+    background-color: rgba(0, 0, 0, 0.32);
+}
+
+.rutex-modal-card {
+    background-color: @popover_bg_color;
+    color: @popover_fg_color;
+    border-radius: 18px;
+    border: 1px solid alpha(@borders, 0.95);
+}
+
+.rutex-modal-card preferencespage,
+.rutex-modal-card scrolledwindow {
+    background-color: transparent;
+}
+
+.rutex-modal-header {
+    padding: 10px 10px 10px 14px;
+    background-color: alpha(@headerbar_bg_color, 0.75);
+    border-bottom: 1px solid alpha(@borders, 0.65);
+}
+
+.rutex-modal-header image {
+    color: alpha(@popover_fg_color, 0.65);
+}
+
+.rutex-modal-title {
+    color: @popover_fg_color;
+    font-size: 0.95em;
+    font-weight: 600;
+}
+
+.rutex-modal-close {
+    min-height: 24px;
+    min-width: 24px;
+    padding: 2px;
+    color: alpha(@popover_fg_color, 0.55);
+    transition: color 140ms ease, background-color 140ms ease;
+}
+
+.rutex-modal-close:hover {
+    color: @popover_fg_color;
+    background-color: alpha(@popover_fg_color, 0.10);
+}
+
+.rutex-about-body {
+    padding: 20px 24px 24px 24px;
+}
+
+.rutex-about-caption {
+    font-size: 0.88em;
+    color: alpha(@popover_fg_color, 0.65);
+}
+
+.rutex-about-separator {
+    margin: 8px 0 8px 0;
+    min-height: 1px;
+    background-color: alpha(@borders, 0.65);
+}
+
+.rutex-about-section {
+    font-size: 0.78em;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    color: alpha(@popover_fg_color, 0.70);
+}
+
+.rutex-about-notes {
+    font-size: 0.90em;
+    color: @popover_fg_color;
+}
+
 .log-droplet {
     background-color: @popover_bg_color;
     color: @popover_fg_color;

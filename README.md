@@ -78,6 +78,7 @@ cargo test --workspace --locked --all-targets
 ./scripts/update-translations.sh
 cargo run --release --example animation_bench
 ./scripts/check-animation-frame-time.sh
+cargo run --release --example dialog_bench -- --overlay
 ```
 
 ## License

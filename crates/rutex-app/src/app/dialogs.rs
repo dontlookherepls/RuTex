@@ -6,7 +6,7 @@ use std::path::Path;
 use crate::i18n::tr;
 use crate::recovery;
 use relm4::adw::prelude::*;
-use relm4::gtk::{gdk, gio, glib};
+use relm4::gtk::gio;
 use relm4::{ComponentSender, adw, gtk};
 
 impl App {
@@ -225,134 +225,21 @@ impl App {
         dialog.present(Some(root));
     }
 
-    pub(super) fn show_settings_dialog(
-        &mut self,
-        sender: &ComponentSender<Self>,
-        root: &adw::ApplicationWindow,
-    ) {
-        self.dismiss_active_modal();
-
-        let page = adw::PreferencesPage::new();
-
-        let editor_group = adw::PreferencesGroup::builder()
-            .title(tr("Editor"))
-            .description(tr("Configure how LaTeX text is displayed in the editor."))
-            .build();
-        let dark_sender = sender.clone();
-        add_settings_switch(
-            &editor_group,
-            &tr("Enable dark editor"),
-            &tr("Use the dark editor color scheme."),
-            self.dark_editor,
-            move |active| dark_sender.input(AppMsg::SetDarkEditor(active)),
-        );
-        let wrap_sender = sender.clone();
-        add_settings_switch(
-            &editor_group,
-            &tr("Word wrap"),
-            &tr("Wrap long lines to fit the editor pane."),
-            self.word_wrap,
-            move |active| wrap_sender.input(AppMsg::SetWordWrap(active)),
-        );
-
-        let appearance_group = adw::PreferencesGroup::builder()
-            .title(tr("Appearance"))
-            .description(tr("Match the PDF preview to the system theme."))
-            .build();
-        let theme_sender = sender.clone();
-        add_settings_switch(
-            &appearance_group,
-            &tr("Match GTK colors"),
-            &tr("Tint the PDF preview using the current GTK theme colors."),
-            self.match_theme,
-            move |active| theme_sender.input(AppMsg::SetThemeMatch(active)),
-        );
-
-        page.add(&editor_group);
-        page.add(&appearance_group);
-
-        let header = adw::HeaderBar::new();
-        header.set_show_start_title_buttons(false);
-        header.set_show_end_title_buttons(false);
-        let title = adw::WindowTitle::builder().title(tr("Settings")).build();
-        header.set_title_widget(Some(&title));
-        let close_button = gtk::Button::from_icon_name("window-close-symbolic");
-        close_button.set_tooltip_text(Some(&tr("Close")));
-        close_button.add_css_class("flat");
-        header.pack_end(&close_button);
-
-        let toolbar_view = adw::ToolbarView::new();
-        toolbar_view.add_top_bar(&header);
-        toolbar_view.set_content(Some(&page));
-
-        let dialog = adw::Dialog::builder()
-            .title(tr("Settings"))
-            .content_width(460)
-            .content_height(520)
-            .can_close(true)
-            .child(&toolbar_view)
-            .build();
-        let close_dialog = dialog.clone();
-        close_button.connect_clicked(move |_| {
-            close_dialog.close();
-        });
-        let escape_dialog = dialog.clone();
-        let key_controller = gtk::EventControllerKey::new();
-        key_controller.connect_key_pressed(move |_, key, _, _| {
-            if key == gdk::Key::Escape {
-                escape_dialog.close();
-                glib::Propagation::Stop
-            } else {
-                glib::Propagation::Proceed
-            }
-        });
-        dialog.add_controller(key_controller);
-        self.active_modal = Some(ActiveModal::Settings(dialog.clone()));
-        dialog.present(Some(root));
+    pub(super) fn show_settings_dialog(&mut self) {
+        self.modal_host
+            .show_settings(self.dark_editor, self.word_wrap, self.match_theme);
     }
 
     pub(super) fn dismiss_active_modal(&mut self) -> bool {
-        let Some(modal) = self.active_modal.take() else {
-            return false;
-        };
-        if modal.is_visible() {
-            modal.close();
-            true
-        } else {
-            false
+        let hidden = self.modal_host.hide();
+        if hidden {
+            self.focus_editor();
         }
+        hidden
     }
 
-    pub(super) fn show_about_dialog(&mut self, root: &adw::ApplicationWindow) {
-        self.dismiss_active_modal();
-        let dialog = adw::AboutDialog::builder()
-            .application_name("RuTex")
-            .application_icon("org.rutex.RuTex")
-            .developer_name(tr("RuTex Contributors"))
-            .version(APP_VERSION)
-            .comments(tr("A GNOME-native LaTeX editor written in Rust."))
-            .website("https://github.com/dontlookherepls/RuTex")
-            .issue_url("https://github.com/dontlookherepls/RuTex/issues")
-            .copyright(tr("© 2026 RuTex Contributors"))
-            .license_type(gtk::License::Gpl30)
-            .release_notes_version(APP_VERSION)
-            .release_notes(tr(
-                "<p>Added desktop and command-line file opening, durable atomic saves and per-document recovery, cancellable Git operations with safer credentials and selective commit/push, SyncTeX search, responsive PDF fit-width, clickable diagnostics, Italian translations, and automated tests.</p>",
-            ))
-            .build();
-        let escape_dialog = dialog.clone();
-        let key_controller = gtk::EventControllerKey::new();
-        key_controller.connect_key_pressed(move |_, key, _, _| {
-            if key == gdk::Key::Escape {
-                escape_dialog.close();
-                glib::Propagation::Stop
-            } else {
-                glib::Propagation::Proceed
-            }
-        });
-        dialog.add_controller(key_controller);
-        self.active_modal = Some(ActiveModal::About(dialog.clone()));
-        dialog.present(Some(root));
+    pub(super) fn show_about_dialog(&mut self) {
+        self.modal_host.show_about();
     }
 
     pub(super) fn show_open_dialog(

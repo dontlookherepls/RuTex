@@ -5,6 +5,7 @@ mod file_ops;
 mod file_tree;
 mod i18n;
 mod menu;
+mod modal;
 mod open_queue;
 mod pdf_preview;
 mod persist;

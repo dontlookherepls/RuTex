@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: RuTex 0.1.9-alpha\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 22:02+0000\n"
+"POT-Creation-Date: 2026-12-31 22:09+0000\n"
 "PO-Revision-Date: 2026-12-31 00:00+0000\n"
 "Last-Translator: RuTex Contributors\n"
 "Language-Team: Italian\n"
@@ -37,7 +37,7 @@ msgid "Compiling with latexmk…"
 msgstr "Compilazione con latexmk…"
 
 #: crates/rutex-app/src/app/compile.rs:108
-#: crates/rutex-app/src/app/component.rs:1471
+#: crates/rutex-app/src/app/component.rs:1481
 msgid "Compilation cancelled"
 msgstr "Compilazione annullata"
 
@@ -53,152 +53,152 @@ msgstr "Compilazione riuscita"
 msgid "latexmk failed (exit code)"
 msgstr "latexmk fallito (codice di uscita)"
 
-#: crates/rutex-app/src/app/component.rs:54 crates/rutex-app/src/menu.rs:30
+#: crates/rutex-app/src/app/component.rs:61 crates/rutex-app/src/menu.rs:30
 msgid "Main Menu"
 msgstr "Menu principale"
 
-#: crates/rutex-app/src/app/component.rs:175
+#: crates/rutex-app/src/app/component.rs:182
 msgid "Terminal"
 msgstr "Terminale"
 
-#: crates/rutex-app/src/app/component.rs:184
+#: crates/rutex-app/src/app/component.rs:191
 msgid "Close Terminal"
 msgstr "Chiudi terminale"
 
-#: crates/rutex-app/src/app/component.rs:219
+#: crates/rutex-app/src/app/component.rs:226
 msgid "Toggle Project Files (Ctrl+Shift+E)"
 msgstr "Mostra/nascondi file del progetto (Ctrl+Shift+E)"
 
-#: crates/rutex-app/src/app/component.rs:245
+#: crates/rutex-app/src/app/component.rs:252
 msgid "folder"
 msgstr "cartella"
 
-#: crates/rutex-app/src/app/component.rs:253
+#: crates/rutex-app/src/app/component.rs:260
 msgid "Toggle Git / Source Control (Ctrl+Shift+G)"
 msgstr "Mostra/nascondi Git / controllo sorgenti (Ctrl+Shift+G)"
 
-#: crates/rutex-app/src/app/component.rs:301
+#: crates/rutex-app/src/app/component.rs:308
 msgid "Ln"
 msgstr "Riga"
 
-#: crates/rutex-app/src/app/component.rs:303
+#: crates/rutex-app/src/app/component.rs:310
 msgid "Col"
 msgstr "Col"
 
-#: crates/rutex-app/src/app/component.rs:314
+#: crates/rutex-app/src/app/component.rs:321
 msgid "Toggle Terminal"
 msgstr "Mostra/nascondi terminale"
 
-#: crates/rutex-app/src/app/component.rs:324
+#: crates/rutex-app/src/app/component.rs:331
 msgid "Cancel compilation"
 msgstr "Annulla compilazione"
 
-#: crates/rutex-app/src/app/component.rs:326
+#: crates/rutex-app/src/app/component.rs:333
 msgid "Compile (Ctrl+B / F5)"
 msgstr "Compila (Ctrl+B / F5)"
 
-#: crates/rutex-app/src/app/component.rs:353
+#: crates/rutex-app/src/app/component.rs:360
 msgid "cancel"
 msgstr "annulla"
 
-#: crates/rutex-app/src/app/component.rs:355
+#: crates/rutex-app/src/app/component.rs:362
 msgid "compile"
 msgstr "compila"
 
-#: crates/rutex-app/src/app/component.rs:730
+#: crates/rutex-app/src/app/component.rs:739
 #: crates/rutex-app/src/file_tree.rs:146
 msgid "Ready"
 msgstr "Pronto"
 
-#: crates/rutex-app/src/app/component.rs:1094
+#: crates/rutex-app/src/app/component.rs:1104
 msgid "File not found"
 msgstr "File non trovato"
 
-#: crates/rutex-app/src/app/component.rs:1126
+#: crates/rutex-app/src/app/component.rs:1136
 msgid "Open Project Folder"
 msgstr "Apri cartella progetto"
 
-#: crates/rutex-app/src/app/component.rs:1258
+#: crates/rutex-app/src/app/component.rs:1268
 msgid "Opening file…"
 msgstr "Apertura file…"
 
-#: crates/rutex-app/src/app/component.rs:1301
+#: crates/rutex-app/src/app/component.rs:1311
 msgid "Save LaTeX Document"
 msgstr "Salva documento LaTeX"
 
-#: crates/rutex-app/src/app/component.rs:1344
+#: crates/rutex-app/src/app/component.rs:1354
 msgid "Save file before compiling…"
 msgstr "Salva il file prima di compilare…"
 
-#: crates/rutex-app/src/app/component.rs:1352
+#: crates/rutex-app/src/app/component.rs:1362
 msgid "Cancelling compilation…"
 msgstr "Annullamento compilazione…"
 
-#: crates/rutex-app/src/app/component.rs:1388
+#: crates/rutex-app/src/app/component.rs:1398
 msgid "Disconnecting…"
 msgstr "Disconnessione…"
 
-#: crates/rutex-app/src/app/component.rs:1397
+#: crates/rutex-app/src/app/component.rs:1407
 msgid "Pulling changes…"
 msgstr "Scaricamento modifiche…"
 
-#: crates/rutex-app/src/app/component.rs:1407
-#: crates/rutex-app/src/app/component.rs:1419
+#: crates/rutex-app/src/app/component.rs:1417
+#: crates/rutex-app/src/app/component.rs:1429
 #: crates/rutex-app/src/app/files.rs:389
 msgid "Pushing changes…"
 msgstr "Invio modifiche…"
 
-#: crates/rutex-app/src/app/component.rs:1475
+#: crates/rutex-app/src/app/component.rs:1485
 msgid "Compilation failed"
 msgstr "Compilazione fallita"
 
-#: crates/rutex-app/src/app/component.rs:1494
+#: crates/rutex-app/src/app/component.rs:1504
 msgid "Compilation Succeeded"
 msgstr "Compilazione riuscita"
 
-#: crates/rutex-app/src/app/component.rs:1496
+#: crates/rutex-app/src/app/component.rs:1506
 msgid "Compilation Failed"
 msgstr "Compilazione fallita"
 
-#: crates/rutex-app/src/app/component.rs:1527
-#: crates/rutex-app/src/app/component.rs:1543
+#: crates/rutex-app/src/app/component.rs:1537
+#: crates/rutex-app/src/app/component.rs:1553
 msgid "SyncTeX error"
 msgstr "Errore SyncTeX"
 
-#: crates/rutex-app/src/app/component.rs:1553
+#: crates/rutex-app/src/app/component.rs:1563
 msgid "Failed to recover document"
 msgstr "Recupero documento fallito"
 
-#: crates/rutex-app/src/app/component.rs:1618
+#: crates/rutex-app/src/app/component.rs:1628
 msgid "Connected to Git repository"
 msgstr "Connesso al repository Git"
 
-#: crates/rutex-app/src/app/component.rs:1622
+#: crates/rutex-app/src/app/component.rs:1632
 msgid "Disconnected from Git remote"
 msgstr "Disconnesso dal remote Git"
 
-#: crates/rutex-app/src/app/component.rs:1625
+#: crates/rutex-app/src/app/component.rs:1635
 msgid "Pulled changes from origin"
 msgstr "Modifiche scaricate da origin"
 
-#: crates/rutex-app/src/app/component.rs:1628
+#: crates/rutex-app/src/app/component.rs:1638
 msgid "Pushed changes to origin"
 msgstr "Modifiche inviate a origin"
 
-#: crates/rutex-app/src/app/component.rs:1644
+#: crates/rutex-app/src/app/component.rs:1654
 msgid "Git operation cancelled"
 msgstr "Operazione Git annullata"
 
-#: crates/rutex-app/src/app/component.rs:1653
-#: crates/rutex-app/src/app/component.rs:1659
+#: crates/rutex-app/src/app/component.rs:1663
+#: crates/rutex-app/src/app/component.rs:1669
 msgid "Git operation timed out"
 msgstr "Operazione Git scaduta"
 
-#: crates/rutex-app/src/app/component.rs:1661
+#: crates/rutex-app/src/app/component.rs:1671
 msgid "Git"
 msgstr "Git"
 
-#: crates/rutex-app/src/app/component.rs:1661
+#: crates/rutex-app/src/app/component.rs:1671
 msgid "failed"
 msgstr "fallito"
 
@@ -225,7 +225,7 @@ msgstr "Seleziona i file da includere nel commit e nell’invio:"
 #: crates/rutex-app/src/app/dialogs.rs:102
 #: crates/rutex-app/src/app/dialogs.rs:180
 #: crates/rutex-app/src/app/dialogs.rs:215
-#: crates/rutex-app/src/app/dialogs.rs:403
+#: crates/rutex-app/src/app/dialogs.rs:290
 msgid "Cancel"
 msgstr "Annulla"
 
@@ -287,115 +287,41 @@ msgstr ""
 msgid "Disconnect"
 msgstr "Disconnetti"
 
-#: crates/rutex-app/src/app/dialogs.rs:238
-msgid "Editor"
-msgstr "Editor"
-
-#: crates/rutex-app/src/app/dialogs.rs:239
-msgid "Configure how LaTeX text is displayed in the editor."
-msgstr "Configura come viene visualizzato il testo LaTeX nell’editor."
-
-#: crates/rutex-app/src/app/dialogs.rs:244
-msgid "Enable dark editor"
-msgstr "Abilita editor scuro"
-
-#: crates/rutex-app/src/app/dialogs.rs:245
-msgid "Use the dark editor color scheme."
-msgstr "Usa lo schema scuro dell’editor."
-
-#: crates/rutex-app/src/app/dialogs.rs:252
-msgid "Word wrap"
-msgstr "A capo automatico"
-
-#: crates/rutex-app/src/app/dialogs.rs:253
-msgid "Wrap long lines to fit the editor pane."
-msgstr "Manda a capo le righe lunghe nel pannello dell’editor."
-
-#: crates/rutex-app/src/app/dialogs.rs:259
-msgid "Appearance"
-msgstr "Aspetto"
-
-#: crates/rutex-app/src/app/dialogs.rs:260
-msgid "Match the PDF preview to the system theme."
-msgstr "Adatta l’anteprima PDF al tema di sistema."
-
-#: crates/rutex-app/src/app/dialogs.rs:265
-msgid "Match GTK colors"
-msgstr "Usa i colori GTK"
-
-#: crates/rutex-app/src/app/dialogs.rs:266
-msgid "Tint the PDF preview using the current GTK theme colors."
-msgstr "Colora l’anteprima PDF con i colori del tema GTK corrente."
-
-#: crates/rutex-app/src/app/dialogs.rs:277
-#: crates/rutex-app/src/app/dialogs.rs:289 crates/rutex-app/src/menu.rs:121
-msgid "Settings"
-msgstr "Impostazioni"
-
-#: crates/rutex-app/src/app/dialogs.rs:280
-msgid "Close"
-msgstr "Chiudi"
-
-#: crates/rutex-app/src/app/dialogs.rs:331
-msgid "RuTex Contributors"
-msgstr "Contributori RuTex"
-
-#: crates/rutex-app/src/app/dialogs.rs:333
-msgid "A GNOME-native LaTeX editor written in Rust."
-msgstr "Un editor LaTeX nativo per GNOME scritto in Rust."
-
-#: crates/rutex-app/src/app/dialogs.rs:336
-msgid "© 2026 RuTex Contributors"
-msgstr "© 2026 Contributori RuTex"
-
-#: crates/rutex-app/src/app/dialogs.rs:340
-msgid ""
-"<p>Added desktop and command-line file opening, durable atomic saves and per-"
-"document recovery, cancellable Git operations with safer credentials and "
-"selective commit/push, SyncTeX search, responsive PDF fit-width, clickable "
-"diagnostics, Italian translations, and automated tests.</p>"
-msgstr ""
-"<p>Aggiunta l’apertura di file da desktop e riga di comando, salvataggi "
-"atomici durevoli e recupero per documento, operazioni Git annullabili con "
-"credenziali più sicure e commit/invio selettivo, ricerca SyncTeX, fit-width "
-"PDF reattivo, diagnostica cliccabile, traduzioni italiane e test "
-"automatizzati.</p>"
-
-#: crates/rutex-app/src/app/dialogs.rs:364
+#: crates/rutex-app/src/app/dialogs.rs:251
 msgid "Open LaTeX Document"
 msgstr "Apri documento LaTeX"
 
-#: crates/rutex-app/src/app/dialogs.rs:397
+#: crates/rutex-app/src/app/dialogs.rs:284
 msgid "Save Changes?"
 msgstr "Salvare le modifiche?"
 
-#: crates/rutex-app/src/app/dialogs.rs:398
+#: crates/rutex-app/src/app/dialogs.rs:285
 msgid "Unsaved changes in "
 msgstr "Modifiche non salvate in "
 
-#: crates/rutex-app/src/app/dialogs.rs:404
-#: crates/rutex-app/src/app/dialogs.rs:440
+#: crates/rutex-app/src/app/dialogs.rs:291
+#: crates/rutex-app/src/app/dialogs.rs:327
 msgid "Discard"
 msgstr "Scarta"
 
-#: crates/rutex-app/src/app/dialogs.rs:405 crates/rutex-app/src/menu.rs:62
+#: crates/rutex-app/src/app/dialogs.rs:292 crates/rutex-app/src/menu.rs:62
 msgid "Save"
 msgstr "Salva"
 
-#: crates/rutex-app/src/app/dialogs.rs:430
+#: crates/rutex-app/src/app/dialogs.rs:317
 #: crates/rutex-app/src/app/helpers.rs:62
 msgid "Untitled.tex"
 msgstr "Senza titolo.tex"
 
-#: crates/rutex-app/src/app/dialogs.rs:432
+#: crates/rutex-app/src/app/dialogs.rs:319
 msgid "Recover unsaved document?"
 msgstr "Recuperare il documento non salvato?"
 
-#: crates/rutex-app/src/app/dialogs.rs:435
+#: crates/rutex-app/src/app/dialogs.rs:322
 msgid "An unsaved recovery snapshot was found for"
 msgstr "È stato trovato uno snapshot di recupero non salvato per"
 
-#: crates/rutex-app/src/app/dialogs.rs:441
+#: crates/rutex-app/src/app/dialogs.rs:328
 msgid "Recover"
 msgstr "Recupera"
 
@@ -624,7 +550,7 @@ msgid_plural "{count} folders"
 msgstr[0] "{count} cartella"
 msgstr[1] "{count} cartelle"
 
-#: crates/rutex-app/src/file_tree.rs:948 crates/rutex-app/src/main.rs:39
+#: crates/rutex-app/src/file_tree.rs:948 crates/rutex-app/src/main.rs:40
 #: crates/rutex-app/src/source_control.rs:722
 #, rust-format
 msgid "{count} file"
@@ -680,9 +606,102 @@ msgstr "Vai al PDF (SyncTeX)"
 msgid "Application"
 msgstr "Applicazione"
 
-#: crates/rutex-app/src/menu.rs:128
+#: crates/rutex-app/src/menu.rs:121 crates/rutex-app/src/modal.rs:368
+msgid "Settings"
+msgstr "Impostazioni"
+
+#: crates/rutex-app/src/menu.rs:128 crates/rutex-app/src/modal.rs:461
 msgid "About RuTex"
 msgstr "Informazioni su RuTex"
+
+#: crates/rutex-app/src/modal.rs:345
+msgid "Close"
+msgstr "Chiudi"
+
+#: crates/rutex-app/src/modal.rs:376
+msgid "Editor"
+msgstr "Editor"
+
+#: crates/rutex-app/src/modal.rs:377
+msgid "Configure how LaTeX text is displayed in the editor."
+msgstr "Configura come viene visualizzato il testo LaTeX nell’editor."
+
+#: crates/rutex-app/src/modal.rs:382
+msgid "Enable dark editor"
+msgstr "Abilita editor scuro"
+
+#: crates/rutex-app/src/modal.rs:383
+msgid "Use the dark editor color scheme."
+msgstr "Usa lo schema scuro dell’editor."
+
+#: crates/rutex-app/src/modal.rs:391
+msgid "Word wrap"
+msgstr "A capo automatico"
+
+#: crates/rutex-app/src/modal.rs:392
+msgid "Wrap long lines to fit the editor pane."
+msgstr "Manda a capo le righe lunghe nel pannello dell’editor."
+
+#: crates/rutex-app/src/modal.rs:399
+msgid "Appearance"
+msgstr "Aspetto"
+
+#: crates/rutex-app/src/modal.rs:400
+msgid "Match the PDF preview to the system theme."
+msgstr "Adatta l’anteprima PDF al tema di sistema."
+
+#: crates/rutex-app/src/modal.rs:405
+msgid "Match GTK colors"
+msgstr "Usa i colori GTK"
+
+#: crates/rutex-app/src/modal.rs:406
+msgid "Tint the PDF preview using the current GTK theme colors."
+msgstr "Colora l’anteprima PDF con i colori del tema GTK corrente."
+
+#: crates/rutex-app/src/modal.rs:479
+msgid "Version"
+msgstr "Versione"
+
+#: crates/rutex-app/src/modal.rs:483
+msgid "RuTex Contributors"
+msgstr "Contributori RuTex"
+
+#: crates/rutex-app/src/modal.rs:487
+msgid "A GNOME-native LaTeX editor written in Rust."
+msgstr "Un editor LaTeX nativo per GNOME scritto in Rust."
+
+#: crates/rutex-app/src/modal.rs:497
+msgid "Website"
+msgstr "Sito web"
+
+#: crates/rutex-app/src/modal.rs:499
+msgid "Issue Tracker"
+msgstr "Segnalazioni"
+
+#: crates/rutex-app/src/modal.rs:508
+msgid "© 2026 RuTex Contributors"
+msgstr "© 2026 Contributori RuTex"
+
+#: crates/rutex-app/src/modal.rs:513
+msgid "Licensed under the GNU General Public License v3.0 or later."
+msgstr "Distribuito con licenza GNU General Public License v3.0 o successiva."
+
+#: crates/rutex-app/src/modal.rs:521
+msgid "Release Notes"
+msgstr "Note di rilascio"
+
+#: crates/rutex-app/src/modal.rs:527
+msgid ""
+"Added desktop and command-line file opening, durable atomic saves and per-"
+"document recovery, cancellable Git operations with safer credentials and "
+"selective commit/push, SyncTeX search, responsive PDF fit-width, clickable "
+"diagnostics, Italian translations, and automated tests."
+msgstr ""
+"Aggiunta l’apertura di file da desktop e riga di comando, salvataggi atomici "
+"durevoli e recupero per documento, operazioni Git annullabili con "
+"credenziali più sicure e commit/invio selettivo, ricerca SyncTeX, fit-width "
+"PDF reattivo, diagnostica cliccabile, traduzioni italiane e test "
+"automatizzati."
 
 #: crates/rutex-app/src/pdf_preview.rs:868
 msgid "Unable to Render PDF"
@@ -984,6 +1003,18 @@ msgstr "Nessun risultato SyncTeX per questa posizione"
 #: crates/rutex-app/src/synctex.rs:90 crates/rutex-app/src/synctex.rs:92
 msgid "synctex edit failed"
 msgstr "Ricerca SyncTeX edit fallita"
+
+#~ msgid ""
+#~ "<p>Added desktop and command-line file opening, durable atomic saves and "
+#~ "per-document recovery, cancellable Git operations with safer credentials "
+#~ "and selective commit/push, SyncTeX search, responsive PDF fit-width, "
+#~ "clickable diagnostics, Italian translations, and automated tests.</p>"
+#~ msgstr ""
+#~ "<p>Aggiunta l’apertura di file da desktop e riga di comando, salvataggi "
+#~ "atomici durevoli e recupero per documento, operazioni Git annullabili con "
+#~ "credenziali più sicure e commit/invio selettivo, ricerca SyncTeX, fit-"
+#~ "width PDF reattivo, diagnostica cliccabile, traduzioni italiane e test "
+#~ "automatizzati.</p>"
 
 #~ msgid "changed"
 #~ msgstr "modificati"

@@ -15,12 +15,12 @@ use std::time::SystemTime;
 
 use relm4::Controller;
 use relm4::adw;
-use relm4::adw::prelude::*;
 use relm4::gtk::{self, gio, glib};
 
 use crate::diagnostics::Diagnostic;
 use crate::file_load::PendingFileLoad;
 use crate::file_tree::FileTree;
+use crate::modal::ModalHost;
 use crate::pdf_preview::{PdfPreview, PdfPreviewOutput};
 use crate::settings::SettingsStore;
 use crate::source_control::{GitConnectRequest, SourceControl};
@@ -29,7 +29,7 @@ use rutex_compiler::CompileCancel;
 use rutex_git::{GitAuth, GitCancel, GitError, GitStatus};
 use writer::{WriteOutcome, WriteWorker};
 
-const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub(crate) const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const PANEL_SHOW_MS: u32 = 180;
 const PANEL_HIDE_MS: u32 = 140;
 const OPEN_LOADING_DELAY_MS: u64 = 300;
@@ -60,31 +60,6 @@ Start editing your LaTeX document here and press \textbf{Compile} to run \texttt
 
 struct LoadingDialog {
     dialog: adw::Dialog,
-}
-
-enum ActiveModal {
-    Settings(adw::Dialog),
-    About(adw::AboutDialog),
-}
-
-impl ActiveModal {
-    fn is_visible(&self) -> bool {
-        match self {
-            Self::Settings(dialog) => dialog.is_visible(),
-            Self::About(dialog) => dialog.is_visible(),
-        }
-    }
-
-    fn close(&self) {
-        match self {
-            Self::Settings(dialog) => {
-                dialog.force_close();
-            }
-            Self::About(dialog) => {
-                dialog.force_close();
-            }
-        }
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -169,7 +144,7 @@ pub(crate) struct App {
     file_loader: Option<PendingFileLoad>,
     file_load_restore_highlighting: Option<bool>,
     loading_dialog: Option<LoadingDialog>,
-    active_modal: Option<ActiveModal>,
+    modal_host: ModalHost,
     source_control: SourceControl,
     source_control_visible: bool,
     source_control_revealer: gtk::Revealer,

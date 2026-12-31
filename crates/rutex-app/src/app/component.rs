@@ -12,6 +12,7 @@ use crate::file_load::PendingFileLoad;
 use crate::file_tree::FileTree;
 use crate::i18n::tr;
 use crate::menu::build_primary_menu;
+use crate::modal::ModalHost;
 use crate::open_queue::drain_open_files;
 use crate::pdf_preview::PdfPreviewMsg;
 use crate::recovery;
@@ -40,7 +41,13 @@ impl Component for App {
             set_default_height: 720,
 
             #[wrap(Some)]
-            set_content = &adw::ToolbarView {
+            #[name = "root_overlay"]
+            set_content = &gtk::Overlay {
+                set_hexpand: true,
+                set_vexpand: true,
+
+                #[wrap(Some)]
+                set_child = &adw::ToolbarView {
                 add_top_bar = &adw::HeaderBar {
                     #[wrap(Some)]
                     set_title_widget = &adw::WindowTitle {
@@ -358,6 +365,7 @@ impl Component for App {
                             },
                         },
                     },
+                },
                 },
             },
         }
@@ -708,6 +716,7 @@ impl Component for App {
         configure_revealer(&log_revealer, gtk::RevealerTransitionType::Crossfade);
 
         let (menu_popover, recent_menu_box) = build_primary_menu(sender.clone());
+        let modal_host = ModalHost::new(sender.clone());
 
         let mut model = App {
             buffer,
@@ -767,7 +776,7 @@ impl Component for App {
             file_loader: None,
             file_load_restore_highlighting: None,
             loading_dialog: None,
-            active_modal: None,
+            modal_host,
             source_control,
             source_control_visible: false,
             source_control_revealer,
@@ -785,6 +794,7 @@ impl Component for App {
 
         let git_button = make_git_button();
         let widgets = view_output!();
+        widgets.root_overlay.add_overlay(model.modal_host.root());
         widgets.menu_button.set_popover(Some(&menu_popover));
         model.refresh_recent_menu(&sender);
         let menu_dismiss_sender = sender.clone();
@@ -1104,7 +1114,7 @@ impl Component for App {
                 self.start_synctex_forward(&sender);
             }
             AppMsg::ShowSettings => {
-                self.show_settings_dialog(&sender, root);
+                self.show_settings_dialog();
             }
             AppMsg::DismissModals => {
                 self.dismiss_active_modal();
@@ -1368,7 +1378,7 @@ impl Component for App {
                 }
             }
             AppMsg::ShowAbout => {
-                self.show_about_dialog(root);
+                self.show_about_dialog();
             }
             AppMsg::GitConnectRequested => {
                 self.dismiss_active_modal();
