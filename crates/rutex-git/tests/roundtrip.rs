@@ -15,7 +15,7 @@ fn temp_dir(name: &str) -> PathBuf {
     dir
 }
 
-fn git(dir: &Path, args: &[&str]) {
+fn git_output(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .current_dir(dir)
         .args(args)
@@ -28,6 +28,11 @@ fn git(dir: &Path, args: &[&str]) {
         args,
         String::from_utf8_lossy(&out.stderr)
     );
+    String::from_utf8_lossy(&out.stdout).trim().to_string()
+}
+
+fn git(dir: &Path, args: &[&str]) {
+    let _ = git_output(dir, args);
 }
 
 fn set_identity(dir: &Path) {
@@ -124,4 +129,132 @@ fn connect_push_pull_disconnect_roundtrip() {
     assert!(disconnected.is_repo);
 
     let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn connect_honors_branch_name_for_existing_local_repo() {
+    let base = temp_dir("branch");
+    let remote = base.join("remote.git");
+    let project = base.join("project");
+    fs::create_dir_all(&remote).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    git(&remote, &["init", "--bare"]);
+    git(&project, &["init"]);
+    set_identity(&project);
+    fs::write(project.join("main.tex"), "initial\n").unwrap();
+    git(&project, &["add", "-A"]);
+    git(&project, &["commit", "-m", "initial"]);
+    let original_branch = git_output(&project, &["symbolic-ref", "--short", "HEAD"]);
+
+    let remote_url = remote.to_string_lossy().into_owned();
+    let connected = connect(&project, &remote_url, "feature", None).unwrap();
+    assert_eq!(connected.branch.as_deref(), Some("feature"));
+    assert_eq!(
+        git_output(&project, &["symbolic-ref", "--short", "HEAD"]),
+        "feature"
+    );
+
+    let pushed = push(&project, None).unwrap();
+    assert_eq!(pushed.upstream.as_deref(), Some("origin/feature"));
+    assert_eq!(pushed.ahead, 0);
+    // The original local branch is still present and untouched.
+    assert!(local_branch_ref(&project, &original_branch).is_some());
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn connect_does_not_reset_existing_local_branch_on_checkout_failure() {
+    let base = temp_dir("branch-conflict");
+    let remote = base.join("remote.git");
+    let seed = base.join("seed");
+    let project = base.join("project");
+    fs::create_dir_all(&remote).unwrap();
+    fs::create_dir_all(&seed).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    git(&remote, &["init", "--bare"]);
+
+    // Seed the remote with a `main` branch and a different `other` branch.
+    git(&seed, &["init"]);
+    set_identity(&seed);
+    fs::write(seed.join("a.txt"), "seed main\n").unwrap();
+    git(&seed, &["add", "-A"]);
+    git(&seed, &["commit", "-m", "seed main"]);
+    let default_branch = git_output(&seed, &["symbolic-ref", "--short", "HEAD"]);
+    git(&seed, &["checkout", "-b", "other"]);
+    fs::write(seed.join("a.txt"), "seed other\n").unwrap();
+    git(&seed, &["add", "-A"]);
+    git(&seed, &["commit", "-m", "seed other"]);
+    let remote_url = remote.to_string_lossy().into_owned();
+    git(&seed, &["remote", "add", "origin", &remote_url]);
+    git(&seed, &["push", "origin", &default_branch, "other"]);
+
+    // Create a local repo on `main` with an existing `other` branch and a dirty
+    // file that prevents switching to `other`.
+    git(&project, &["init"]);
+    set_identity(&project);
+    fs::write(project.join("a.txt"), "local main\n").unwrap();
+    git(&project, &["add", "-A"]);
+    git(&project, &["commit", "-m", "local main"]);
+    git(&project, &["checkout", "-b", "other"]);
+    fs::write(project.join("a.txt"), "local other\n").unwrap();
+    git(&project, &["add", "-A"]);
+    git(&project, &["commit", "-m", "local other"]);
+    let other_before = git_output(&project, &["rev-parse", "other"]);
+    git(&project, &["checkout", &default_branch]);
+    fs::write(project.join("a.txt"), "dirty local main\n").unwrap();
+
+    let err = connect(&project, &remote_url, "other", None).unwrap_err();
+    assert!(
+        !err.to_string().is_empty(),
+        "checkout failure should be reported"
+    );
+    assert_eq!(
+        git_output(&project, &["rev-parse", "other"]),
+        other_before,
+        "existing local branch must not be reset"
+    );
+    assert_eq!(
+        git_output(&project, &["symbolic-ref", "--short", "HEAD"]),
+        default_branch
+    );
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+#[test]
+fn disconnect_reports_remote_removal_failure() {
+    let base = temp_dir("disconnect-lock");
+    let remote = base.join("remote.git");
+    let project = base.join("project");
+    fs::create_dir_all(&remote).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    git(&remote, &["init", "--bare"]);
+    let remote_url = remote.to_string_lossy().into_owned();
+    git(&project, &["init"]);
+    git(&project, &["remote", "add", "origin", &remote_url]);
+
+    let lock = project.join(".git").join("config.lock");
+    fs::write(&lock, "").unwrap();
+    assert!(disconnect(&project).is_err());
+    fs::remove_file(&lock).unwrap();
+
+    let disconnected = disconnect(&project).unwrap();
+    assert!(disconnected.remote_url.is_none());
+    // Disconnecting an already disconnected repo is harmless.
+    let again = disconnect(&project).unwrap();
+    assert!(again.remote_url.is_none());
+
+    let _ = fs::remove_dir_all(&base);
+}
+
+fn local_branch_ref(dir: &Path, branch: &str) -> Option<String> {
+    let out = Command::new("git")
+        .current_dir(dir)
+        .args(["rev-parse", "--verify", &format!("refs/heads/{branch}")])
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }

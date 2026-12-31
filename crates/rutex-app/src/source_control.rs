@@ -4,7 +4,9 @@ use std::rc::Rc;
 
 use relm4::gtk;
 use relm4::gtk::prelude::*;
-use rutex_git::{ChangeKind, GitStatus};
+use rutex_git::{ChangeKind, ChangedFile, GitStatus};
+
+type ChangesCache = (Option<PathBuf>, Vec<ChangedFile>);
 
 const STATUS_CLASSES: &[&str] = &[
     "git-status-success",
@@ -63,6 +65,7 @@ pub struct SourceControl {
     changes_section: gtk::Box,
     changes_badge: gtk::Label,
     changes_list: gtk::Box,
+    changes_cache: Rc<RefCell<Option<ChangesCache>>>,
 
     project_dir: Rc<RefCell<Option<PathBuf>>>,
     last_status: Rc<RefCell<GitStatus>>,
@@ -70,6 +73,7 @@ pub struct SourceControl {
     last_error: Rc<RefCell<Option<String>>>,
     busy: Rc<Cell<bool>>,
     busy_label: Rc<RefCell<String>>,
+    status_ready: Rc<Cell<bool>>,
 
     on_open_file: Rc<dyn Fn(PathBuf)>,
 }
@@ -323,12 +327,14 @@ impl SourceControl {
             changes_section,
             changes_badge,
             changes_list,
+            changes_cache: Rc::new(RefCell::new(None)),
             project_dir: Rc::new(RefCell::new(None)),
             last_status: Rc::new(RefCell::new(GitStatus::default())),
             last_warning: Rc::new(RefCell::new(None)),
             last_error: Rc::new(RefCell::new(None)),
             busy: Rc::new(Cell::new(false)),
             busy_label: Rc::new(RefCell::new(String::new())),
+            status_ready: Rc::new(Cell::new(true)),
             on_open_file,
         };
         panel.render();
@@ -358,6 +364,12 @@ impl SourceControl {
         self.render();
     }
 
+    pub fn set_status_ready(&self, ready: bool) {
+        if self.status_ready.replace(ready) != ready {
+            self.render();
+        }
+    }
+
     pub fn set_error(&self, message: &str) {
         *self.last_error.borrow_mut() = Some(message.to_string());
         self.render();
@@ -374,6 +386,7 @@ impl SourceControl {
         let status = self.last_status.borrow().clone();
         let project = self.project_dir.borrow().clone();
         let busy = self.busy.get();
+        let status_ready = self.status_ready.get();
         let error = self.last_error.borrow().clone();
         let warning = self.last_warning.borrow().clone();
 
@@ -413,7 +426,8 @@ impl SourceControl {
 
         // Hint / connect box
         self.hint_box.set_visible(!connected);
-        self.connect_btn.set_sensitive(!busy && project.is_some());
+        self.connect_btn
+            .set_sensitive(!busy && project.is_some() && status_ready);
         let hint_text = match (&project, status.is_repo) {
             (None, _) => "Open a project folder to use source control.",
             (Some(_), false) => {
@@ -442,25 +456,23 @@ impl SourceControl {
         self.disconnect_btn.set_sensitive(!busy);
         self.actions_box.set_visible(connected);
 
-        let push_count = status.ahead + changes_count;
-        self.push_btn_label.set_label(&match push_count {
-            0 => "Push changes".to_string(),
-            1 => "Push 1 change".to_string(),
-            n => format!("Push {n} changes"),
-        });
+        let commit_count = status.ahead;
+        let push_count = commit_count + changes_count;
+        self.push_btn_label
+            .set_label(&push_button_label(commit_count, changes_count));
         self.pull_btn
             .set_sensitive(connected && !busy && status.behind > 0 && conflicted == 0);
         self.push_btn
             .set_sensitive(connected && !busy && push_count > 0 && conflicted == 0);
 
         let pull_tip = if status.behind > 0 {
-            format!("Pull {} change(s) from origin", status.behind)
+            format!("Pull {} commit(s) from origin", status.behind)
         } else {
             "Already up to date with origin".to_string()
         };
         self.pull_btn.set_tooltip_text(Some(&pull_tip));
         let push_tip = if push_count > 0 {
-            format!("Commit and push {push_count} change(s) to origin")
+            push_tooltip(commit_count, changes_count)
         } else {
             "Nothing to push".to_string()
         };
@@ -601,52 +613,89 @@ impl SourceControl {
         self.changes_section.set_visible(status.is_repo);
         if status.is_repo {
             self.changes_badge.set_label(&changes_count.to_string());
-            clear_box(&self.changes_list);
-            if status.changes.is_empty() {
-                let empty = gtk::Label::new(Some("No local changes"));
-                empty.add_css_class("dim-label");
-                empty.add_css_class("caption");
-                empty.set_halign(gtk::Align::Start);
-                empty.set_margin_top(8);
-                empty.set_margin_start(4);
-                self.changes_list.append(&empty);
-            } else {
-                let root = status.root.clone();
-                for change in &status.changes {
-                    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-                    row.set_hexpand(true);
-
-                    let name = change.path.to_string_lossy().into_owned();
-                    let label = gtk::Label::new(Some(&name));
-                    label.set_halign(gtk::Align::Start);
-                    label.set_hexpand(true);
-                    label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-                    label.set_tooltip_text(Some(&name));
-
-                    let badge = gtk::Label::new(Some(change.kind.badge()));
-                    badge.add_css_class("git-change-badge");
-                    badge.add_css_class(change.kind.css_class());
-                    badge.set_valign(gtk::Align::Center);
-
-                    row.append(&label);
-                    row.append(&badge);
-
-                    let btn = gtk::Button::new();
-                    btn.add_css_class("flat");
-                    btn.add_css_class("git-change-row");
-                    btn.set_child(Some(&row));
-
-                    if let Some(root) = &root {
-                        let callback = Rc::clone(&self.on_open_file);
-                        let path = root.join(&change.path);
-                        btn.connect_clicked(move |_| callback(path.clone()));
-                    }
-
-                    self.changes_list.append(&btn);
+            let needs_rebuild = {
+                let cache = self.changes_cache.borrow();
+                match cache.as_ref() {
+                    Some((root, changes)) => root != &status.root || changes != &status.changes,
+                    None => true,
                 }
+            };
+            if needs_rebuild {
+                clear_box(&self.changes_list);
+                if status.changes.is_empty() {
+                    let empty = gtk::Label::new(Some("No local changes"));
+                    empty.add_css_class("dim-label");
+                    empty.add_css_class("caption");
+                    empty.set_halign(gtk::Align::Start);
+                    empty.set_margin_top(8);
+                    empty.set_margin_start(4);
+                    self.changes_list.append(&empty);
+                } else {
+                    let root = status.root.clone();
+                    for change in &status.changes {
+                        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+                        row.set_hexpand(true);
+
+                        let name = change.path.to_string_lossy().into_owned();
+                        let label = gtk::Label::new(Some(&name));
+                        label.set_halign(gtk::Align::Start);
+                        label.set_hexpand(true);
+                        label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+                        label.set_tooltip_text(Some(&name));
+
+                        let badge = gtk::Label::new(Some(change.kind.badge()));
+                        badge.add_css_class("git-change-badge");
+                        badge.add_css_class(change.kind.css_class());
+                        badge.set_valign(gtk::Align::Center);
+
+                        row.append(&label);
+                        row.append(&badge);
+
+                        let btn = gtk::Button::new();
+                        btn.add_css_class("flat");
+                        btn.add_css_class("git-change-row");
+                        btn.set_child(Some(&row));
+
+                        if let Some(root) = &root {
+                            let callback = Rc::clone(&self.on_open_file);
+                            let path = root.join(&change.path);
+                            btn.connect_clicked(move |_| callback(path.clone()));
+                        }
+
+                        self.changes_list.append(&btn);
+                    }
+                }
+                *self.changes_cache.borrow_mut() =
+                    Some((status.root.clone(), status.changes.clone()));
             }
         }
     }
+}
+
+fn push_button_label(commits: usize, files: usize) -> String {
+    match (commits, files) {
+        (0, 0) => "Push changes".to_string(),
+        (c, 0) => format!("Push {c} commit{}", plural(c)),
+        (0, f) => format!("Push {f} file{}", plural(f)),
+        (c, f) => format!("Push {c} commit{} + {f} file{}", plural(c), plural(f)),
+    }
+}
+
+fn push_tooltip(commits: usize, files: usize) -> String {
+    match (commits, files) {
+        (0, 0) => "Nothing to push".to_string(),
+        (c, 0) => format!("Push {c} commit{} to origin", plural(c)),
+        (0, f) => format!("Commit and push {f} file{} to origin", plural(f)),
+        (c, f) => format!(
+            "Commit {f} file{} and push {c} commit{} to origin",
+            plural(f),
+            plural(c)
+        ),
+    }
+}
+
+fn plural(count: usize) -> &'static str {
+    if count == 1 { "" } else { "s" }
 }
 
 fn labeled_button(label: &str, icon_name: &str, classes: &[&str]) -> (gtk::Button, gtk::Label) {
@@ -667,5 +716,24 @@ fn labeled_button(label: &str, icon_name: &str, classes: &[&str]) -> (gtk::Butto
 fn clear_box(container: &gtk::Box) {
     while let Some(child) = container.first_child() {
         container.remove(&child);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn separates_commit_and_file_counts_in_push_label() {
+        assert_eq!(push_button_label(0, 0), "Push changes");
+        assert_eq!(push_button_label(1, 0), "Push 1 commit");
+        assert_eq!(push_button_label(2, 0), "Push 2 commits");
+        assert_eq!(push_button_label(0, 1), "Push 1 file");
+        assert_eq!(push_button_label(2, 3), "Push 2 commits + 3 files");
+        assert_eq!(push_tooltip(0, 0), "Nothing to push");
+        assert_eq!(
+            push_tooltip(2, 3),
+            "Commit 3 files and push 2 commits to origin"
+        );
     }
 }

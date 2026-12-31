@@ -1,3 +1,4 @@
+mod file_load;
 mod file_tree;
 mod pdf_preview;
 mod smooth_caret;
@@ -12,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use file_load::{FileLoadStep, PendingFileLoad};
 use file_tree::FileTree;
 use pdf_preview::{PdfPreview, PdfPreviewMsg};
 use relm4::adw::prelude::*;
@@ -28,13 +30,16 @@ use source_control::{GitConnectRequest, SourceControl};
 use sourceview5::prelude::*;
 use style::load_app_css;
 
-const APP_VERSION: &str = "alpha 0.1.2";
+const APP_VERSION: &str = "alpha 0.1.4";
 const PANEL_ANIMATION_MS: u32 = 220;
+const SIDEBAR_ICON_ANIMATION_MS: u32 = 170;
 const OPEN_LOADING_DELAY_MS: u64 = 300;
 const LOG_FLUSH_INTERVAL_MS: u64 = 40;
 const LOG_FLUSH_MAX_BYTES: usize = 4096;
 const SAVE_CHUNK_CHARS: i32 = 64 * 1024;
 const MAX_LOG_CHARS: i32 = 200_000;
+const FILE_LOAD_MAX_STEPS_PER_TICK: usize = 16;
+const FILE_LOAD_TICK_BUDGET_MS: u64 = 6;
 
 const SAMPLE_DOCUMENT: &str = r#"\documentclass{article}
 \usepackage[utf8]{inputenc}
@@ -84,6 +89,7 @@ struct App {
     cursor_line: usize,
     cursor_col: usize,
     sidebar_visible: bool,
+    sidebar_box: gtk::Box,
     word_wrap: bool,
     beige_editor: bool,
     log_visible: bool,
@@ -92,6 +98,8 @@ struct App {
     pending_action: Option<PendingAction>,
     open_generation: u64,
     pending_open: Option<u64>,
+    file_loader: Option<PendingFileLoad>,
+    file_load_restore_highlighting: Option<bool>,
     loading_dialog: Option<LoadingDialog>,
     source_control: SourceControl,
     source_control_visible: bool,
@@ -103,6 +111,7 @@ struct App {
     git_refresh_gen: u64,
     git_debounce_gen: u64,
     git_need_fetch: bool,
+    git_preserved_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,11 +135,6 @@ impl GitTaskKind {
 
 #[derive(Debug)]
 enum AppCmdMsg {
-    FileOpenFinished {
-        generation: u64,
-        path: PathBuf,
-        result: Result<String, std::io::Error>,
-    },
     CompileLogChunk {
         generation: u64,
         text: String,
@@ -165,6 +169,7 @@ enum AppMsg {
     SetBeigeEditor(bool),
     CursorMoved(usize, usize),
     FileOpened(PathBuf),
+    FileLoadTick(u64),
     ShowLoading(u64, PathBuf),
     Save,
     SaveAsDialog,
@@ -223,6 +228,12 @@ fn entry_field(title: &str, entry: &gtk::Entry) -> gtk::Box {
     container.append(&label);
     container.append(entry);
     container
+}
+
+fn schedule_file_load_tick(sender: ComponentSender<App>, generation: u64) {
+    glib::idle_add_local_once(move || {
+        sender.input(AppMsg::FileLoadTick(generation));
+    });
 }
 
 fn write_buffer_to_file(buffer: &sourceview5::Buffer, path: &Path) -> std::io::Result<()> {
@@ -430,16 +441,34 @@ impl Component for App {
             set_content = &adw::ToolbarView {
                 add_top_bar = &adw::HeaderBar {
                     pack_start = &gtk::ToggleButton {
-                        #[watch]
-                        set_icon_name: if model.sidebar_visible {
-                            "folder-open-symbolic"
-                        } else {
-                            "folder-symbolic"
-                        },
                         set_tooltip_text: Some("Toggle Project Files (Ctrl+Shift+E)"),
                         #[watch]
                         set_active: model.sidebar_visible,
                         connect_clicked => AppMsg::ToggleSidebar,
+
+                        #[wrap(Some)]
+                        set_child = &gtk::Stack {
+                            set_transition_type: gtk::StackTransitionType::Crossfade,
+                            set_transition_duration: SIDEBAR_ICON_ANIMATION_MS,
+                            set_hhomogeneous: true,
+                            set_vhomogeneous: true,
+                            #[watch]
+                            set_visible_child_name: if model.sidebar_visible {
+                                "open"
+                            } else {
+                                "closed"
+                            },
+
+                            add_named[Some("closed")] = &gtk::Image {
+                                set_icon_name: Some("folder-symbolic"),
+                                set_pixel_size: 16,
+                            },
+
+                            add_named[Some("open")] = &gtk::Image {
+                                set_icon_name: Some("folder-open-symbolic"),
+                                set_pixel_size: 16,
+                            },
+                        },
                     },
 
                     pack_start = &gtk::Button {
@@ -484,26 +513,21 @@ impl Component for App {
                 #[wrap(Some)]
                 set_content = &gtk::Overlay {
                     #[wrap(Some)]
-                    set_child = &gtk::Paned::new(gtk::Orientation::Horizontal) {
-                        set_wide_handle: true,
-                        set_position: 300,
+                    set_child = &adw::OverlaySplitView::new() {
+                        #[watch]
+                        set_show_sidebar: model.sidebar_visible,
+                        set_sidebar: Some(&model.sidebar_box),
+                        set_min_sidebar_width: 220.0,
+                        set_max_sidebar_width: 440.0,
+                        set_sidebar_width_fraction: 0.27,
+                        set_enable_show_gesture: true,
+                        set_enable_hide_gesture: true,
                         set_hexpand: true,
                         set_vexpand: true,
                         set_margin_all: 8,
 
                         #[wrap(Some)]
-                        set_start_child = &gtk::Box {
-                            #[watch]
-                            set_visible: model.sidebar_visible,
-                            set_overflow: gtk::Overflow::Hidden,
-                            set_hexpand: false,
-                            set_vexpand: true,
-
-                            append = model.file_tree.widget(),
-                        },
-
-                        #[wrap(Some)]
-                        set_end_child = &gtk::Paned::new(gtk::Orientation::Horizontal) {
+                        set_content = &gtk::Paned::new(gtk::Orientation::Horizontal) {
                             set_wide_handle: true,
                             set_position: 560,
                             set_hexpand: true,
@@ -947,6 +971,12 @@ impl Component for App {
             }
         });
 
+        let sidebar_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        sidebar_box.set_overflow(gtk::Overflow::Hidden);
+        sidebar_box.set_hexpand(false);
+        sidebar_box.set_vexpand(true);
+        sidebar_box.append(file_tree.widget());
+
         let mut model = App {
             buffer,
             source_view: None,
@@ -968,6 +998,7 @@ impl Component for App {
             cursor_line,
             cursor_col,
             sidebar_visible: false,
+            sidebar_box,
             word_wrap: true,
             beige_editor: false,
             log_visible: false,
@@ -976,6 +1007,8 @@ impl Component for App {
             pending_action: None,
             open_generation: 0,
             pending_open: None,
+            file_loader: None,
+            file_load_restore_highlighting: None,
             loading_dialog: None,
             source_control,
             source_control_visible: false,
@@ -987,11 +1020,27 @@ impl Component for App {
             git_refresh_gen: 0,
             git_debounce_gen: 0,
             git_need_fetch: false,
+            git_preserved_error: None,
         };
 
         let git_button = make_git_button();
         let widgets = view_output!();
         model.source_view = Some(widgets.source_view.clone());
+
+        let compact_panel = adw::Breakpoint::new(
+            adw::BreakpointCondition::parse("max-width: 720sp")
+                .expect("valid breakpoint condition"),
+        );
+        let source_panel = model.source_control.widget();
+        let compact_width = glib::Value::from(320i32);
+        let compact_height = glib::Value::from(360i32);
+        let compact_margin_start = glib::Value::from(8i32);
+        let compact_margin_bottom = glib::Value::from(8i32);
+        compact_panel.add_setter(source_panel, "width-request", Some(&compact_width));
+        compact_panel.add_setter(source_panel, "height-request", Some(&compact_height));
+        compact_panel.add_setter(source_panel, "margin-start", Some(&compact_margin_start));
+        compact_panel.add_setter(source_panel, "margin-bottom", Some(&compact_margin_bottom));
+        root.add_breakpoint(compact_panel);
 
         let key_controller = gtk::EventControllerKey::new();
         key_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -1160,12 +1209,15 @@ impl Component for App {
                 self.file_tree.set_root_dir(dir);
                 // Cancel any in-flight Git work from the previously open folder.
                 self.git_busy = false;
+                self.git_auth = None;
+                self.git_preserved_error = None;
                 self.git_op_gen = self.git_op_gen.wrapping_add(1);
                 self.git_refresh_gen = self.git_refresh_gen.wrapping_add(1);
                 self.git_debounce_gen = self.git_debounce_gen.wrapping_add(1);
                 self.git_status = GitStatus::default();
                 let project = self.git_project_dir();
                 self.source_control.set_busy(false, "");
+                self.source_control.set_status_ready(true);
                 self.source_control
                     .set_status(&self.git_status, project.as_deref(), None);
                 self.show_sidebar(&sender);
@@ -1230,21 +1282,27 @@ impl Component for App {
                 self.show_open_dialog(&sender, root);
             }
             AppMsg::FileOpened(path) => {
+                if self.file_load_restore_highlighting.is_some() {
+                    self.finish_file_load();
+                    self.clear_buffer_irreversibly();
+                }
+                self.file_loader = None;
                 self.open_generation = self.open_generation.wrapping_add(1);
                 let generation = self.open_generation;
                 self.pending_open = Some(generation);
                 self.close_loading_dialog();
                 self.status_text = format!("Opening {}…", path.display());
 
-                let task_path = path.clone();
-                sender.spawn_oneshot_command(move || {
-                    let result = fs::read_to_string(&task_path);
-                    AppCmdMsg::FileOpenFinished {
-                        generation,
-                        path: task_path,
-                        result,
+                match PendingFileLoad::open(path.clone()) {
+                    Ok(loader) => {
+                        self.file_loader = Some(loader);
+                        schedule_file_load_tick(sender.clone(), generation);
                     }
-                });
+                    Err(err) => {
+                        self.pending_open = None;
+                        self.report_file_open_error(&path, err);
+                    }
+                }
 
                 let loading_sender = sender.clone();
                 glib::timeout_add_local_once(
@@ -1253,6 +1311,12 @@ impl Component for App {
                         loading_sender.input(AppMsg::ShowLoading(generation, path));
                     },
                 );
+            }
+            AppMsg::FileLoadTick(generation) => {
+                if self.pending_open != Some(generation) {
+                    return;
+                }
+                self.process_file_load_tick(generation, &sender);
             }
             AppMsg::ShowLoading(generation, path) => {
                 if self.pending_open == Some(generation) && self.loading_dialog.is_none() {
@@ -1339,7 +1403,7 @@ impl Component for App {
                     .copyright("© 2026 RuTex Contributors")
                     .license_type(gtk::License::Gpl30)
                     .release_notes_version(APP_VERSION)
-                    .release_notes("<p>Optimized memory use, removed printing, refreshed the terminal and file tree, and fixed arrow-key navigation.</p>")
+                    .release_notes("<p>Improved Git source control reliability, streaming file loads and PDF memory handling, and added a Nautilus-style animated project sidebar.</p>")
                     .build();
                 dialog.present(Some(root));
             }
@@ -1386,55 +1450,6 @@ impl Component for App {
         root: &Self::Root,
     ) {
         match msg {
-            AppCmdMsg::FileOpenFinished {
-                generation,
-                path,
-                result,
-            } => {
-                if self.pending_open != Some(generation) {
-                    return;
-                }
-                self.pending_open = None;
-
-                match result {
-                    Ok(contents) => {
-                        self.compile_gen = self.compile_gen.wrapping_add(1);
-                        self.is_compiling = false;
-                        self.buffer.begin_irreversible_action();
-                        self.buffer.set_text(&contents);
-                        self.buffer.end_irreversible_action();
-                        self.buffer.set_modified(false);
-                        self.current_file = Some(path.clone());
-                        self.is_dirty = false;
-                        self.close_dirty.set(false);
-                        self.status_text = format!("Opened {}", path.display());
-
-                        if self.file_tree.current_root().is_none()
-                            && let Some(parent) = path.parent()
-                        {
-                            self.file_tree.set_root_dir(parent.to_path_buf());
-                        }
-                        self.file_tree.set_active_file(Some(path.clone()));
-
-                        let pdf_path = path.with_extension("pdf");
-                        if pdf_path.exists() {
-                            self.pdf_preview.emit(PdfPreviewMsg::Load(pdf_path));
-                        }
-                        self.focus_editor();
-                    }
-                    Err(err) => {
-                        self.status_text = if err.kind() == std::io::ErrorKind::InvalidData {
-                            format!("Cannot open binary file as text: {}", path.display())
-                        } else {
-                            format!("Failed to open file: {err}")
-                        };
-                        self.log_buffer.set_text(&self.status_text);
-                        self.show_log();
-                    }
-                }
-
-                self.close_loading_dialog();
-            }
             AppCmdMsg::CompileLogChunk { generation, text } => {
                 if generation != self.compile_gen {
                     return;
@@ -1498,6 +1513,8 @@ impl Component for App {
                 if self.git_busy || generation != self.git_refresh_gen {
                     return;
                 }
+                let preserved_error = self.git_preserved_error.take();
+                self.source_control.set_status_ready(true);
                 match result {
                     Ok(status) => {
                         let has_remote = status.remote_url.is_some();
@@ -1508,6 +1525,9 @@ impl Component for App {
                             project.as_deref(),
                             warning.as_deref(),
                         );
+                        if let Some(err) = preserved_error {
+                            self.source_control.set_error(&err);
+                        }
                         if !has_remote {
                             self.git_need_fetch = false;
                         } else if !fetched && self.git_need_fetch && self.source_control_visible {
@@ -1519,7 +1539,8 @@ impl Component for App {
                         let project = self.git_project_dir();
                         self.source_control
                             .set_status(&self.git_status, project.as_deref(), None);
-                        self.source_control.set_error(&err);
+                        let reported = preserved_error.unwrap_or(err);
+                        self.source_control.set_error(&reported);
                     }
                 }
             }
@@ -1537,6 +1558,7 @@ impl Component for App {
                     Ok(status) => {
                         self.git_status = status;
                         self.git_need_fetch = false;
+                        self.source_control.set_status_ready(true);
                         self.source_control
                             .set_status(&self.git_status, project.as_deref(), None);
                         self.source_control.set_busy(false, "");
@@ -1555,17 +1577,29 @@ impl Component for App {
                                 self.status_text = "Pushed changes to origin".to_string();
                             }
                         }
+                        if matches!(kind, GitTaskKind::Connect | GitTaskKind::Pull) {
+                            self.reload_file_after_git(&sender, kind.label());
+                        }
                     }
                     Err(err) => {
                         if kind == GitTaskKind::Connect {
                             self.git_auth = None;
                         }
+                        self.source_control.set_status_ready(true);
                         self.source_control
                             .set_status(&self.git_status, project.as_deref(), None);
                         self.source_control.set_busy(false, "");
                         self.source_control.set_error(&err);
                         self.status_text = format!("Git {} failed", kind.label());
                         self.append_log(&format!("\nGit {} failed:\n{err}\n", kind.label()));
+                        if project.is_some() {
+                            // A failed push/pull/connect may still have changed
+                            // the repository (e.g. a local commit), so refresh
+                            // the status while keeping the operation error.
+                            self.git_preserved_error = None;
+                            self.refresh_git_status(&sender, false);
+                            self.git_preserved_error = Some(err);
+                        }
                     }
                 }
             }
@@ -1634,6 +1668,123 @@ impl App {
         if let Some(view) = &self.source_view {
             view.grab_focus();
         }
+    }
+
+    fn process_file_load_tick(&mut self, generation: u64, sender: &ComponentSender<Self>) {
+        let Some(mut loader) = self.file_loader.take() else {
+            return;
+        };
+        let started = Instant::now();
+        let mut finished = false;
+        let mut failure = None;
+
+        for _ in 0..FILE_LOAD_MAX_STEPS_PER_TICK {
+            match loader.next_step() {
+                Ok(FileLoadStep::Continue) => {}
+                Ok(FileLoadStep::Validated) => self.begin_file_load(),
+                Ok(FileLoadStep::Chunk(text)) => {
+                    if self.file_load_restore_highlighting.is_some() {
+                        let mut end = self.buffer.end_iter();
+                        self.buffer.insert(&mut end, &text);
+                    }
+                }
+                Ok(FileLoadStep::Finished) => {
+                    finished = true;
+                    break;
+                }
+                Err(err) => {
+                    failure = Some(err);
+                    break;
+                }
+            }
+            if started.elapsed() >= Duration::from_millis(FILE_LOAD_TICK_BUDGET_MS) {
+                break;
+            }
+        }
+
+        let path = loader.path().to_path_buf();
+        if let Some(err) = failure {
+            let was_loading = self.file_load_restore_highlighting.is_some();
+            self.finish_file_load();
+            if was_loading {
+                self.clear_buffer_irreversibly();
+            }
+            self.pending_open = None;
+            self.report_file_open_error(&path, err);
+            self.close_loading_dialog();
+            return;
+        }
+
+        if finished {
+            self.finish_file_open(&path);
+            return;
+        }
+
+        self.file_loader = Some(loader);
+        schedule_file_load_tick(sender.clone(), generation);
+    }
+
+    fn finish_file_open(&mut self, path: &Path) {
+        self.pending_open = None;
+        self.file_loader = None;
+        self.finish_file_load();
+        self.compile_gen = self.compile_gen.wrapping_add(1);
+        self.is_compiling = false;
+        self.buffer.set_modified(false);
+        self.current_file = Some(path.to_path_buf());
+        self.is_dirty = false;
+        self.close_dirty.set(false);
+        self.status_text = format!("Opened {}", path.display());
+
+        if self.file_tree.current_root().is_none()
+            && let Some(parent) = path.parent()
+        {
+            self.file_tree.set_root_dir(parent.to_path_buf());
+        }
+        let path = path.to_path_buf();
+        self.file_tree.set_active_file(Some(path.clone()));
+
+        let pdf_path = path.with_extension("pdf");
+        if pdf_path.exists() {
+            self.pdf_preview.emit(PdfPreviewMsg::Load(pdf_path));
+        }
+        self.close_loading_dialog();
+        self.focus_editor();
+    }
+
+    fn report_file_open_error(&mut self, path: &Path, err: std::io::Error) {
+        self.status_text = if err.kind() == std::io::ErrorKind::InvalidData {
+            format!("Cannot open binary file as text: {}", path.display())
+        } else {
+            format!("Failed to open file: {err}")
+        };
+        self.log_buffer.set_text(&self.status_text);
+        self.show_log();
+    }
+
+    fn begin_file_load(&mut self) {
+        if self.file_load_restore_highlighting.is_some() {
+            return;
+        }
+        let highlighting_enabled = self.buffer.is_highlight_syntax();
+        self.buffer.set_highlight_syntax(false);
+        self.buffer.begin_irreversible_action();
+        self.buffer.set_text("");
+        self.file_load_restore_highlighting = Some(highlighting_enabled);
+    }
+
+    fn finish_file_load(&mut self) {
+        if let Some(highlighting_enabled) = self.file_load_restore_highlighting.take() {
+            self.buffer.end_irreversible_action();
+            self.buffer.set_highlight_syntax(highlighting_enabled);
+        }
+    }
+
+    fn clear_buffer_irreversibly(&mut self) {
+        self.buffer.begin_irreversible_action();
+        self.buffer.set_text("");
+        self.buffer.end_irreversible_action();
+        self.buffer.set_modified(false);
     }
 
     fn append_log(&self, text: &str) {
@@ -1756,6 +1907,7 @@ impl App {
             &mut self.source_control_anim,
         );
         self.git_need_fetch = true;
+        self.source_control.set_status_ready(false);
         self.refresh_git_status(sender, false);
     }
 
@@ -1790,6 +1942,7 @@ impl App {
         }
         let Some(dir) = self.git_project_dir() else {
             self.git_status = GitStatus::default();
+            self.source_control.set_status_ready(true);
             self.source_control.set_status(&self.git_status, None, None);
             return;
         };
@@ -1831,6 +1984,23 @@ impl App {
                 },
             }
         });
+    }
+
+    fn reload_file_after_git(&mut self, sender: &ComponentSender<Self>, operation: &str) {
+        let Some(path) = self.current_file.clone() else {
+            return;
+        };
+        if !path.is_file() || self.pending_open.is_some() {
+            return;
+        }
+        if self.is_dirty {
+            let message =
+                format!("Current file has unsaved changes and was not reloaded after {operation}.");
+            self.status_text = message.clone();
+            self.append_log(&format!("\n{message}\n"));
+            return;
+        }
+        sender.input(AppMsg::FileOpened(path));
     }
 
     fn start_connect(&mut self, request: GitConnectRequest, sender: &ComponentSender<Self>) {

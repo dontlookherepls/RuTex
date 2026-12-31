@@ -821,6 +821,17 @@ impl SimpleComponent for PdfPreview {
 
 impl PdfPreview {
     fn load_pdf(&mut self, path: PathBuf) -> usize {
+        let same_path = self.current_path.as_ref() == Some(&path);
+        {
+            let mut state = self.state.borrow_mut();
+            // Drop the previous document before opening the next one so two
+            // PDFs are never resident at the same time.
+            state.doc = None;
+            if !same_path {
+                state.page_sizes.clear();
+                state.invalidate_cache();
+            }
+        }
         let uri = gio::File::for_path(&path).uri();
         match poppler::Document::from_file(&uri, None) {
             Ok(doc) => {
@@ -833,7 +844,6 @@ impl PdfPreview {
                 }
 
                 let mut state = self.state.borrow_mut();
-                let same_path = self.current_path.as_ref() == Some(&path);
                 state.doc = Some(doc);
                 state.page_sizes = page_sizes;
                 state.zoom = self.zoom;

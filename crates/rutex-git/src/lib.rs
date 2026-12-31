@@ -70,7 +70,7 @@ impl ChangeKind {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChangedFile {
     /// Path relative to the repository root.
     pub path: PathBuf,
@@ -237,6 +237,21 @@ fn current_branch(root: &Path) -> Option<String> {
     } else {
         None
     }
+}
+
+fn local_branch_exists(root: &Path, branch: &str) -> bool {
+    run_git(
+        root,
+        &[
+            "show-ref",
+            "--verify",
+            "--quiet",
+            &format!("refs/heads/{branch}"),
+        ],
+        None,
+    )
+    .map(|out| out.status.success())
+    .unwrap_or(false)
 }
 
 fn redact_url(url: &str) -> String {
@@ -538,7 +553,11 @@ pub fn connect(dir: &Path, url: &str, branch: &str, auth: Option<&GitAuth>) -> R
     if !has_commits {
         if remote_exists {
             let remote_start = format!("origin/{branch}");
-            let checkout = run_git(&repo_dir, &["checkout", "-B", branch, &remote_start], None)?;
+            let checkout = if local_branch_exists(&repo_dir, branch) {
+                run_git(&repo_dir, &["checkout", branch], None)?
+            } else {
+                run_git(&repo_dir, &["checkout", "-b", branch, &remote_start], None)?
+            };
             if !checkout.status.success() {
                 // The folder already contains local files that collide with the
                 // remote branch (untracked-file checkout protection). Adopt the
@@ -562,21 +581,29 @@ pub fn connect(dir: &Path, url: &str, branch: &str, auth: Option<&GitAuth>) -> R
                 None,
             );
         }
-    } else if remote_exists {
+    } else {
         if current_branch(&repo_dir).as_deref() != Some(branch) {
-            run_git_ok(&repo_dir, &["checkout", branch], None).or_else(|_| {
+            if local_branch_exists(&repo_dir, branch) {
+                // Never force-reset an existing local branch; fail instead of
+                // discarding commits if it cannot be checked out safely.
+                run_git_ok(&repo_dir, &["checkout", branch], None)?;
+            } else if remote_exists {
                 run_git_ok(
                     &repo_dir,
-                    &["checkout", "-B", branch, &format!("origin/{branch}")],
+                    &["checkout", "-b", branch, &format!("origin/{branch}")],
                     None,
-                )
-            })?;
+                )?;
+            } else {
+                run_git_ok(&repo_dir, &["checkout", "-b", branch], None)?;
+            }
         }
-        let _ = run_git(
-            &repo_dir,
-            &["branch", "--set-upstream-to", &format!("origin/{branch}")],
-            None,
-        );
+        if remote_exists {
+            run_git_ok(
+                &repo_dir,
+                &["branch", "--set-upstream-to", &format!("origin/{branch}")],
+                None,
+            )?;
+        }
     }
 
     // When publishing a brand-new repository, keep LaTeX build artifacts out
@@ -601,7 +628,12 @@ pub fn disconnect(dir: &Path) -> Result<GitStatus> {
         return Ok(GitStatus::default());
     }
     let root = repo_root(dir)?;
-    let _ = run_git(&root, &["remote", "remove", "origin"], None);
+    let has_origin = run_git(&root, &["remote", "get-url", "origin"], None)?
+        .status
+        .success();
+    if has_origin {
+        run_git_ok(&root, &["remote", "remove", "origin"], None)?;
+    }
     let _ = run_git(&root, &["branch", "--unset-upstream"], None);
     status(&root)
 }
@@ -712,8 +744,12 @@ pub fn push(dir: &Path, auth: Option<&GitAuth>) -> Result<GitStatus> {
 
     run_git_ok(&root, &["add", "-A"], None)?;
     let staged = run_git(&root, &["diff", "--cached", "--quiet"], None)?;
-    if !staged.status.success() {
-        run_git_ok(&root, &["commit", "-m", "Update from RuTex"], None)?;
+    match staged.status.code() {
+        Some(0) => {}
+        Some(1) => {
+            run_git_ok(&root, &["commit", "-m", "Update from RuTex"], None)?;
+        }
+        _ => return Err(GitError(describe_failure(&staged))),
     }
 
     let has_upstream = run_git(
