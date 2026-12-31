@@ -42,8 +42,15 @@ pub fn restrict_file_permissions(path: &Path) {
     let _ = path;
 }
 
-pub fn content_path() -> Option<PathBuf> {
-    prepare().map(|(content, _)| content)
+pub fn write_snapshot_text(text: &str, original_path: Option<&Path>) -> bool {
+    let Some((content_path, _)) = prepare() else {
+        return false;
+    };
+    if crate::file_ops::write_text_atomically(&content_path, text, Some(0o600)).is_err() {
+        return false;
+    }
+    restrict_file_permissions(&content_path);
+    write_meta(original_path).is_ok()
 }
 
 pub fn write_meta(original_path: Option<&Path>) -> std::io::Result<()> {

@@ -1,11 +1,12 @@
 use super::helpers::*;
 use super::*;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
+use super::writer::WriteWorker;
 use crate::diagnostics::parse_latex_diagnostic_with_fallback;
 use crate::file_load::PendingFileLoad;
 use crate::file_tree::FileTree;
@@ -389,9 +390,12 @@ impl Component for App {
         });
 
         let last_cursor = Rc::new(Cell::new(cursor_line_col(&buffer)));
+        let content_revision = Rc::new(Cell::new(0u64));
         let change_sender = sender.clone();
         let change_cursor = Rc::clone(&last_cursor);
+        let change_revision = Rc::clone(&content_revision);
         buffer.connect_changed(move |buf| {
+            change_revision.set(change_revision.get().wrapping_add(1));
             let pos = cursor_line_col(buf);
             if change_cursor.replace(pos) != pos {
                 change_sender.input(AppMsg::CursorMoved(pos.0, pos.1));
@@ -729,6 +733,10 @@ impl Component for App {
             log_anim: None,
             compile_after_save: false,
             compile_cancel: None,
+            write_worker: Rc::new(RefCell::new(WriteWorker::new())),
+            pending_saves: Default::default(),
+            content_revision,
+            auto_save_in_flight: false,
             auto_save_source: None,
             pending_jump: None,
             restore_cursor_for: if initial_settings.last_file.is_empty() {
@@ -975,9 +983,7 @@ impl Component for App {
                 }
                 "save" => {
                     if let Some(path) = self.current_file.clone() {
-                        if self.save_to_path(path) {
-                            self.run_pending_action(action, &sender, root);
-                        }
+                        self.request_explicit_save(path, false, Some(action), false, None, &sender);
                     } else {
                         self.pending_action = Some(action);
                         sender.input(AppMsg::SaveAsDialog);
@@ -1032,16 +1038,11 @@ impl Component for App {
                 if !self.is_dirty || self.pending_open.is_some() {
                     return;
                 }
-                if self.is_compiling {
+                if self.is_compiling || self.auto_save_in_flight {
                     sender.input(AppMsg::ScheduleAutoSave);
                     return;
                 }
-                if let Some(path) = self.current_file.clone() {
-                    let _ = self.write_recovery_snapshot(Some(&path));
-                    self.auto_save_to_path(path);
-                } else if self.write_recovery_snapshot(None) {
-                    self.status_text = tr("Recovery snapshot saved");
-                }
+                self.start_auto_save(&sender);
             }
             AppMsg::OpenLogLine(line) => {
                 if let Some(diagnostic) =
@@ -1063,7 +1064,7 @@ impl Component for App {
                 original_path,
             } => {
                 if recover {
-                    self.recover_document(&content_path, original_path);
+                    self.recover_document(content_path, original_path, &sender);
                 } else {
                     recovery::clear();
                     self.restore_session_file(&sender);
@@ -1268,7 +1269,7 @@ impl Component for App {
             }
             AppMsg::Save => {
                 if let Some(path) = self.current_file.clone() {
-                    self.save_to_path(path);
+                    self.request_explicit_save(path, false, None, false, None, &sender);
                 } else {
                     sender.input(AppMsg::SaveAsDialog);
                 }
@@ -1308,20 +1309,13 @@ impl Component for App {
                 self.compile_after_save = false;
             }
             AppMsg::FileSaved(path) => {
-                let saved = self.save_to_path(path.clone());
-                if saved {
-                    self.remember_recent_file(&path, &sender);
-                }
                 let pending = self.pending_action.take();
-                if saved && self.compile_after_save {
-                    self.compile_after_save = false;
-                    sender.input(AppMsg::Compile);
-                } else {
-                    self.compile_after_save = false;
-                }
-                if saved && let Some(action) = pending {
-                    self.run_pending_action(action, &sender, root);
-                }
+                let compile_after = self.compile_after_save;
+                self.compile_after_save = false;
+                self.request_explicit_save(path, true, pending, compile_after, None, &sender);
+            }
+            AppMsg::WriteFinished(outcome) => {
+                self.handle_write_finished(outcome, &sender, root);
             }
             AppMsg::Compile => {
                 let Some(tex_file) = self.current_file.clone() else {
@@ -1339,6 +1333,10 @@ impl Component for App {
                     return;
                 }
 
+                if self.is_dirty {
+                    self.request_explicit_save(tex_file, false, None, true, None, &sender);
+                    return;
+                }
                 self.start_compile(tex_file, &sender);
             }
             AppMsg::ToggleSourceControl => {
@@ -1505,6 +1503,16 @@ impl Component for App {
                 }
                 Err(err) => {
                     self.status_text = format!("SyncTeX: {err}");
+                }
+            },
+            AppCmdMsg::RecoveryLoaded {
+                original_path,
+                result,
+            } => match result {
+                Ok(contents) => self.apply_recovered_document(contents, original_path),
+                Err(err) => {
+                    recovery::clear();
+                    self.status_text = format!("{}: {err}", tr("Failed to recover document"));
                 }
             },
             AppCmdMsg::GitRefreshFinished {

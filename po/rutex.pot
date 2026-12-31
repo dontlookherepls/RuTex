@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: RuTex 0.1.9-alpha\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 20:38+0000\n"
+"POT-Creation-Date: 2026-12-31 20:52+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -141,7 +141,7 @@ msgstr ""
 
 #: crates/rutex-app/src/source_control.rs:118
 #: crates/rutex-app/src/source_control.rs:419
-#: crates/rutex-app/src/file_tree.rs:238
+#: crates/rutex-app/src/file_tree.rs:261
 msgid "No folder open"
 msgstr ""
 
@@ -299,7 +299,7 @@ msgstr ""
 #: crates/rutex-app/src/source_control.rs:691
 #: crates/rutex-app/src/source_control.rs:701
 #: crates/rutex-app/src/source_control.rs:706
-#: crates/rutex-app/src/file_tree.rs:706
+#: crates/rutex-app/src/file_tree.rs:864
 msgid "files"
 msgstr ""
 
@@ -327,230 +327,235 @@ msgstr ""
 msgid "Commit"
 msgstr ""
 
-#: crates/rutex-app/src/file_tree.rs:66 crates/rutex-app/src/file_tree.rs:236
+#: crates/rutex-app/src/file_tree.rs:86 crates/rutex-app/src/file_tree.rs:259
 msgid "No folder selected"
 msgstr ""
 
-#: crates/rutex-app/src/file_tree.rs:75
+#: crates/rutex-app/src/file_tree.rs:95
 msgid "Refresh Folder"
 msgstr ""
 
-#: crates/rutex-app/src/file_tree.rs:82 crates/rutex-app/src/file_tree.rs:165
+#: crates/rutex-app/src/file_tree.rs:102 crates/rutex-app/src/file_tree.rs:187
 msgid "Hide PDF Files"
 msgstr ""
 
-#: crates/rutex-app/src/file_tree.rs:89
+#: crates/rutex-app/src/file_tree.rs:109
 msgid "Open Folder"
 msgstr ""
 
-#: crates/rutex-app/src/file_tree.rs:105
+#: crates/rutex-app/src/file_tree.rs:125
 msgid "Filter files…"
 msgstr ""
 
-#: crates/rutex-app/src/file_tree.rs:123
-#: crates/rutex-app/src/app/component.rs:713
+#: crates/rutex-app/src/file_tree.rs:143
+#: crates/rutex-app/src/app/component.rs:717
 msgid "Ready"
 msgstr ""
 
-#: crates/rutex-app/src/file_tree.rs:167
+#: crates/rutex-app/src/file_tree.rs:189
 msgid "Show PDF Files"
 msgstr ""
 
-#: crates/rutex-app/src/file_tree.rs:269
+#: crates/rutex-app/src/file_tree.rs:288
+msgid "Scanning…"
+msgstr ""
+
+#: crates/rutex-app/src/file_tree.rs:348
 msgid "No matching files"
 msgstr ""
 
-#: crates/rutex-app/src/file_tree.rs:274
+#: crates/rutex-app/src/file_tree.rs:353
 msgid "0 matches"
 msgstr ""
 
-#: crates/rutex-app/src/file_tree.rs:281
+#: crates/rutex-app/src/file_tree.rs:360
 msgid "1 match"
 msgstr ""
 
-#: crates/rutex-app/src/file_tree.rs:283
+#: crates/rutex-app/src/file_tree.rs:362
 msgid "matches"
 msgstr ""
 
-#: crates/rutex-app/src/file_tree.rs:309
+#: crates/rutex-app/src/file_tree.rs:387
 msgid "No Folder Open"
 msgstr ""
 
-#: crates/rutex-app/src/file_tree.rs:312
+#: crates/rutex-app/src/file_tree.rs:390
 msgid "Open a folder to browse its files."
 msgstr ""
 
-#: crates/rutex-app/src/file_tree.rs:318
+#: crates/rutex-app/src/file_tree.rs:396
 msgid "Open Folder…"
 msgstr ""
 
-#: crates/rutex-app/src/file_tree.rs:376
+#: crates/rutex-app/src/file_tree.rs:419
 msgid "Empty folder"
 msgstr ""
 
-#: crates/rutex-app/src/file_tree.rs:700
+#: crates/rutex-app/src/file_tree.rs:858
 msgid "1 folder"
 msgstr ""
 
-#: crates/rutex-app/src/file_tree.rs:701
+#: crates/rutex-app/src/file_tree.rs:859
 msgid "folders"
 msgstr ""
 
-#: crates/rutex-app/src/file_tree.rs:705
+#: crates/rutex-app/src/file_tree.rs:863
 msgid "1 file"
 msgstr ""
 
-#: crates/rutex-app/src/file_tree.rs:712
+#: crates/rutex-app/src/file_tree.rs:870
 msgid "Empty"
 msgstr ""
 
-#: crates/rutex-app/src/app/compile.rs:64
+#: crates/rutex-app/src/app/compile.rs:60
 msgid "Compiling with latexmk…"
 msgstr ""
 
-#: crates/rutex-app/src/app/compile.rs:96
-#: crates/rutex-app/src/app/component.rs:1435
+#: crates/rutex-app/src/app/compile.rs:92
+#: crates/rutex-app/src/app/component.rs:1433
 msgid "Compilation cancelled"
 msgstr ""
 
-#: crates/rutex-app/src/app/compile.rs:103
+#: crates/rutex-app/src/app/compile.rs:99
 msgid "Compilation succeeded"
 msgstr ""
 
-#: crates/rutex-app/src/app/compile.rs:110
+#: crates/rutex-app/src/app/compile.rs:106
 msgid "latexmk failed (exit code)"
 msgstr ""
 
-#: crates/rutex-app/src/app/compile.rs:117
+#: crates/rutex-app/src/app/compile.rs:113
 msgid "Compile error"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:53
+#: crates/rutex-app/src/app/component.rs:54
 msgid "Main Menu"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:173
+#: crates/rutex-app/src/app/component.rs:174
 msgid "Terminal"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:182
+#: crates/rutex-app/src/app/component.rs:183
 msgid "Close Terminal"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:216
+#: crates/rutex-app/src/app/component.rs:217
 msgid "Toggle Project Files (Ctrl+Shift+E)"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:242
+#: crates/rutex-app/src/app/component.rs:243
 msgid "folder"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:250
+#: crates/rutex-app/src/app/component.rs:251
 msgid "Toggle Git / Source Control (Ctrl+Shift+G)"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:298
+#: crates/rutex-app/src/app/component.rs:299
 msgid "Ln"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:300
+#: crates/rutex-app/src/app/component.rs:301
 msgid "Col"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:311
+#: crates/rutex-app/src/app/component.rs:312
 msgid "Toggle Terminal"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:321
+#: crates/rutex-app/src/app/component.rs:322
 msgid "Cancel compilation"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:323
+#: crates/rutex-app/src/app/component.rs:324
 msgid "Compile (Ctrl+B / F5)"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:350
+#: crates/rutex-app/src/app/component.rs:351
 msgid "cancel"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:352
+#: crates/rutex-app/src/app/component.rs:353
 msgid "compile"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1043
-msgid "Recovery snapshot saved"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:1078
+#: crates/rutex-app/src/app/component.rs:1079
 msgid "File not found"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1110
+#: crates/rutex-app/src/app/component.rs:1111
 msgid "Open Project Folder"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1236
+#: crates/rutex-app/src/app/component.rs:1237
 msgid "Opening file…"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1279
+#: crates/rutex-app/src/app/component.rs:1280
 msgid "Save LaTeX Document"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1329
+#: crates/rutex-app/src/app/component.rs:1323
 msgid "Save file before compiling…"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1337
+#: crates/rutex-app/src/app/component.rs:1331
 msgid "Cancelling compilation…"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1369
+#: crates/rutex-app/src/app/component.rs:1367
 msgid "Disconnecting…"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1374
+#: crates/rutex-app/src/app/component.rs:1372
 msgid "Pulling changes…"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1378
-#: crates/rutex-app/src/app/component.rs:1387
+#: crates/rutex-app/src/app/component.rs:1376
+#: crates/rutex-app/src/app/component.rs:1385
+#: crates/rutex-app/src/app/files.rs:387
 msgid "Pushing changes…"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1439
+#: crates/rutex-app/src/app/component.rs:1437
 msgid "Compilation failed"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1458
+#: crates/rutex-app/src/app/component.rs:1456
 msgid "Compilation Succeeded"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1460
+#: crates/rutex-app/src/app/component.rs:1458
 msgid "Compilation Failed"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1570
+#: crates/rutex-app/src/app/component.rs:1515
+msgid "Failed to recover document"
+msgstr ""
+
+#: crates/rutex-app/src/app/component.rs:1578
 msgid "Connected to Git repository"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1574
+#: crates/rutex-app/src/app/component.rs:1582
 msgid "Disconnected from Git remote"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1577
+#: crates/rutex-app/src/app/component.rs:1585
 msgid "Pulled changes from origin"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1580
+#: crates/rutex-app/src/app/component.rs:1588
 msgid "Pushed changes to origin"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1597
+#: crates/rutex-app/src/app/component.rs:1605
 msgid "Git"
 msgstr ""
 
-#: crates/rutex-app/src/app/component.rs:1597
+#: crates/rutex-app/src/app/component.rs:1605
 msgid "failed"
 msgstr ""
 
@@ -725,44 +730,57 @@ msgstr ""
 msgid "Recover"
 msgstr ""
 
-#: crates/rutex-app/src/app/files.rs:94
+#: crates/rutex-app/src/app/files.rs:93
 msgid "Opened file"
 msgstr ""
 
-#: crates/rutex-app/src/app/files.rs:126
+#: crates/rutex-app/src/app/files.rs:125
 msgid "Cannot open binary file as text"
 msgstr ""
 
-#: crates/rutex-app/src/app/files.rs:128
+#: crates/rutex-app/src/app/files.rs:127
 msgid "Failed to open file"
 msgstr ""
 
-#: crates/rutex-app/src/app/files.rs:195
+#: crates/rutex-app/src/app/files.rs:194
 msgid "Recent Files"
 msgstr ""
 
-#: crates/rutex-app/src/app/files.rs:240
+#: crates/rutex-app/src/app/files.rs:272
 msgid "File changed on disk; recovery snapshot saved"
 msgstr ""
 
-#: crates/rutex-app/src/app/files.rs:248
-msgid "Auto-saved"
+#: crates/rutex-app/src/app/files.rs:288 crates/rutex-app/src/app/files.rs:324
+#: crates/rutex-app/src/app/files.rs:396
+msgid "Failed to save file"
 msgstr ""
 
-#: crates/rutex-app/src/app/files.rs:288
-msgid "Recovered unsaved document"
+#: crates/rutex-app/src/app/files.rs:337
+msgid "Saving…"
 msgstr ""
 
-#: crates/rutex-app/src/app/files.rs:344
-msgid "Diagnostic file not found"
-msgstr ""
-
-#: crates/rutex-app/src/app/files.rs:394
+#: crates/rutex-app/src/app/files.rs:364
 msgid "Saved"
 msgstr ""
 
-#: crates/rutex-app/src/app/files.rs:407
-msgid "Failed to save file"
+#: crates/rutex-app/src/app/files.rs:422
+msgid "Auto-saved"
+msgstr ""
+
+#: crates/rutex-app/src/app/files.rs:428
+msgid "Auto-save failed; recovery snapshot saved"
+msgstr ""
+
+#: crates/rutex-app/src/app/files.rs:445
+msgid "Recovery snapshot saved"
+msgstr ""
+
+#: crates/rutex-app/src/app/files.rs:491
+msgid "Recovered unsaved document"
+msgstr ""
+
+#: crates/rutex-app/src/app/files.rs:547
+msgid "Diagnostic file not found"
 msgstr ""
 
 #: crates/rutex-app/src/app/git.rs:126
@@ -781,7 +799,7 @@ msgstr ""
 msgid "Connecting to repository…"
 msgstr ""
 
-#: crates/rutex-app/src/app/git.rs:209
+#: crates/rutex-app/src/app/git.rs:210
 msgid "Could not save the current file before pushing."
 msgstr ""
 

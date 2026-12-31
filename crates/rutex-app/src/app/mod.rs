@@ -5,8 +5,10 @@ mod files;
 mod git;
 pub(crate) mod helpers;
 mod synctex_actions;
+mod writer;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::SystemTime;
@@ -25,6 +27,7 @@ use crate::source_control::{GitConnectRequest, SourceControl};
 use crate::synctex::{SyncTexEdit, SyncTexView};
 use rutex_compiler::CompileCancel;
 use rutex_git::{GitAuth, GitStatus};
+use writer::{WriteOutcome, WriteWorker};
 
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const PANEL_ANIMATION_MS: u32 = 220;
@@ -97,6 +100,20 @@ pub(crate) enum ActivePane {
     Pdf,
 }
 
+struct PendingExplicitSave {
+    revision: u64,
+    remember_recent: bool,
+    pending_action: Option<PendingAction>,
+    compile_after_save: bool,
+    push_after_save: Option<String>,
+}
+
+enum PendingSaveKind {
+    Explicit(PendingExplicitSave),
+    AutoSave,
+    Recovery { revision: u64, notify_status: bool },
+}
+
 pub(crate) struct App {
     buffer: sourceview5::Buffer,
     source_view: Option<sourceview5::View>,
@@ -134,6 +151,10 @@ pub(crate) struct App {
     log_anim: Option<adw::TimedAnimation>,
     compile_after_save: bool,
     compile_cancel: Option<CompileCancel>,
+    write_worker: Rc<RefCell<WriteWorker>>,
+    pending_saves: HashMap<u64, PendingSaveKind>,
+    content_revision: Rc<Cell<u64>>,
+    auto_save_in_flight: bool,
     auto_save_source: Option<glib::SourceId>,
     pending_jump: Option<Diagnostic>,
     restore_cursor_for: Option<(PathBuf, usize, usize)>,
@@ -207,6 +228,10 @@ pub(crate) enum AppCmdMsg {
     SyncTexInverseFinished {
         result: Result<SyncTexEdit, String>,
     },
+    RecoveryLoaded {
+        original_path: Option<PathBuf>,
+        result: Result<String, String>,
+    },
 }
 
 #[derive(Debug)]
@@ -241,6 +266,7 @@ pub(crate) enum AppMsg {
     SaveAsDialog,
     SaveAsCancelled,
     FileSaved(PathBuf),
+    WriteFinished(WriteOutcome),
     ModifiedChanged(bool),
     CloseRequested,
     UnsavedResponse {

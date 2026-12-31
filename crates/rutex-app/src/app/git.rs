@@ -203,10 +203,12 @@ impl App {
         if kind == GitTaskKind::Push
             && self.is_dirty
             && let Some(path) = self.current_file.clone()
-            && !self.save_to_path(path)
         {
-            self.source_control
-                .set_error(&tr("Could not save the current file before pushing."));
+            let message = commit_message.clone().unwrap_or_default();
+            if !self.request_explicit_save(path, false, None, false, Some(message), sender) {
+                self.source_control
+                    .set_error(&tr("Could not save the current file before pushing."));
+            }
             return;
         }
 

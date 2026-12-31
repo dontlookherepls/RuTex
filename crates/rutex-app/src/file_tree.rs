@@ -3,6 +3,10 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, TryRecvError};
+use std::thread;
 use std::time::Duration;
 
 use relm4::gtk;
@@ -17,6 +21,20 @@ const SEARCH_DEBOUNCE_MS: u64 = 160;
 const GUIDE_CELL_WIDTH: i32 = 18;
 const TREE_ROW_HEIGHT: i32 = 28;
 const TREE_ICON_SIZE: i32 = 18;
+const SCAN_POLL_INTERVAL_MS: u64 = 16;
+const SEARCH_RESULT_LIMIT: usize = 200;
+
+#[derive(Clone)]
+struct ScannedEntry {
+    path: PathBuf,
+    is_dir: bool,
+    children: Option<Vec<ScannedEntry>>,
+}
+
+enum ScanResult {
+    Tree(Vec<ScannedEntry>),
+    Search(Vec<PathBuf>),
+}
 
 #[derive(Clone)]
 pub struct FileTree {
@@ -29,6 +47,8 @@ pub struct FileTree {
     open_folder_btn: gtk::Button,
     refresh_btn: gtk::Button,
     search_source: Rc<RefCell<Option<glib::SourceId>>>,
+    scan_generation: Rc<Cell<u64>>,
+    scan_cancel: Rc<RefCell<Option<Arc<AtomicBool>>>>,
     root_dir: Rc<RefCell<Option<PathBuf>>>,
     active_file: Rc<RefCell<Option<PathBuf>>>,
     expanded_dirs: Rc<RefCell<HashSet<PathBuf>>>,
@@ -143,6 +163,8 @@ impl FileTree {
             open_folder_btn,
             refresh_btn: refresh_btn.clone(),
             search_source: Rc::clone(&search_source),
+            scan_generation: Rc::new(Cell::new(0)),
+            scan_cancel: Rc::new(RefCell::new(None)),
             root_dir,
             active_file,
             expanded_dirs,
@@ -208,6 +230,9 @@ impl FileTree {
             previous.remove();
         }
         self.search_entry.set_text("");
+        if let Some(previous) = self.search_source.borrow_mut().take() {
+            previous.remove();
+        }
         self.refresh();
     }
 
@@ -229,6 +254,7 @@ impl FileTree {
     }
 
     pub fn refresh(&self) {
+        self.cancel_scan();
         self.clear_list();
         self.expanded_dirs.borrow_mut().retain(|p| p.is_dir());
         let dir = self.root_dir.borrow().clone();
@@ -256,33 +282,88 @@ impl FileTree {
             .set_tooltip_text(Some(&dir.display().to_string()));
 
         let query = self.search_entry.text().trim().to_ascii_lowercase();
-        if query.is_empty() {
-            let (dir_count, file_count) = self.populate_dir(&self.list_box, &dir, 0);
-            self.footer_label
-                .set_label(&format_counts(dir_count, file_count));
-        } else {
-            let mut matches = Vec::new();
-            let show_pdf = self.show_pdf_files.get();
-            collect_matching_files(&dir, &query, show_pdf, &mut matches, 200);
-            matches.sort_by_key(|path| file_sort_key(path));
-            if matches.is_empty() {
-                let empty = gtk::Label::new(Some(&tr("No matching files")));
-                empty.add_css_class("dim-label");
-                empty.add_css_class("caption");
-                empty.set_margin_top(20);
-                self.list_box.append(&empty);
-                self.footer_label.set_label(&tr("0 matches"));
+        let show_pdf = self.show_pdf_files.get();
+        let expanded = self.expanded_dirs.borrow().clone();
+        let generation = self.scan_generation.get().wrapping_add(1);
+        self.scan_generation.set(generation);
+        let cancel = Arc::new(AtomicBool::new(false));
+        *self.scan_cancel.borrow_mut() = Some(Arc::clone(&cancel));
+        self.footer_label.set_label(&tr("Scanning…"));
+
+        let (tx, rx) = mpsc::channel();
+        let scan_dir = dir.clone();
+        thread::spawn(move || {
+            let result = if query.is_empty() {
+                ScanResult::Tree(scan_directory(
+                    &scan_dir, show_pdf, &expanded, true, &cancel,
+                ))
             } else {
-                let count = matches.len();
-                for path in matches {
-                    self.append_file_row(&self.list_box, path, 0);
+                let mut matches = Vec::new();
+                collect_matching_files(
+                    &scan_dir,
+                    &query,
+                    show_pdf,
+                    &cancel,
+                    &mut matches,
+                    SEARCH_RESULT_LIMIT,
+                );
+                matches.sort_by_key(|path| file_sort_key(path));
+                ScanResult::Search(matches)
+            };
+            let _ = tx.send(result);
+        });
+
+        let tree = self.clone();
+        glib::timeout_add_local(
+            Duration::from_millis(SCAN_POLL_INTERVAL_MS),
+            move || match rx.try_recv() {
+                Ok(result) => {
+                    if tree.scan_generation.get() != generation {
+                        return glib::ControlFlow::Break;
+                    }
+                    match result {
+                        ScanResult::Tree(entries) => {
+                            let (dir_count, file_count) =
+                                tree.populate_scanned_entries(&tree.list_box, entries, 0);
+                            tree.footer_label
+                                .set_label(&format_counts(dir_count, file_count));
+                        }
+                        ScanResult::Search(matches) => {
+                            tree.render_search_matches(matches);
+                        }
+                    }
+                    glib::ControlFlow::Break
                 }
-                self.footer_label.set_label(&if count == 1 {
-                    tr("1 match")
-                } else {
-                    format!("{count} {}", tr("matches"))
-                });
+                Err(TryRecvError::Empty) => glib::ControlFlow::Continue,
+                Err(TryRecvError::Disconnected) => glib::ControlFlow::Break,
+            },
+        );
+    }
+
+    fn cancel_scan(&self) {
+        if let Some(cancel) = self.scan_cancel.borrow_mut().take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn render_search_matches(&self, matches: Vec<PathBuf>) {
+        if matches.is_empty() {
+            let empty = gtk::Label::new(Some(&tr("No matching files")));
+            empty.add_css_class("dim-label");
+            empty.add_css_class("caption");
+            empty.set_margin_top(20);
+            self.list_box.append(&empty);
+            self.footer_label.set_label(&tr("0 matches"));
+        } else {
+            let count = matches.len();
+            for path in matches {
+                self.append_file_row(&self.list_box, path, 0);
             }
+            self.footer_label.set_label(&if count == 1 {
+                tr("1 match")
+            } else {
+                format!("{count} {}", tr("matches"))
+            });
         }
     }
 
@@ -331,48 +412,13 @@ impl FileTree {
         self.list_box.append(&empty);
     }
 
-    fn populate_dir(&self, container: &gtk::Box, dir: &Path, depth: i32) -> (usize, usize) {
-        let Ok(read_dir) = fs::read_dir(dir) else {
-            return (0, 0);
-        };
-
-        let mut dirs: Vec<PathBuf> = Vec::new();
-        let mut files: Vec<PathBuf> = Vec::new();
-        let show_pdf = self.show_pdf_files.get();
-
-        for entry in read_dir.flatten() {
-            let path = entry.path();
-            let name = entry.file_name();
-            let name_str = name.to_string_lossy();
-            let is_dir = entry
-                .file_type()
-                .map(|ft| ft.is_dir())
-                .unwrap_or_else(|_| path.is_dir());
-            // Keep dotfiles like `.gitignore` visible, but never show Git's
-            // internal metadata directory, `.gitkeep` placeholders, or PDFs
-            // while the PDF toggle is off.
-            if is_dir && name_str == ".git" {
-                continue;
-            }
-            if !is_dir && (is_hidden_tree_file(&name_str) || (!show_pdf && is_pdf(&path))) {
-                continue;
-            }
-            if is_dir {
-                dirs.push(path);
-            } else if !is_generated_artifact(&path) {
-                files.push(path);
-            }
-        }
-
-        let sort_key = |p: &PathBuf| {
-            p.file_name()
-                .map(|n| n.to_string_lossy().to_lowercase())
-                .unwrap_or_default()
-        };
-        dirs.sort_by_key(sort_key);
-        files.sort_by_key(|path| file_sort_key(path));
-
-        if dirs.is_empty() && files.is_empty() {
+    fn populate_scanned_entries(
+        &self,
+        container: &gtk::Box,
+        entries: Vec<ScannedEntry>,
+        depth: i32,
+    ) -> (usize, usize) {
+        if entries.is_empty() {
             let empty = gtk::Label::new(Some(&tr("Empty folder")));
             empty.add_css_class("dim-label");
             empty.add_css_class("caption");
@@ -382,21 +428,53 @@ impl FileTree {
             container.append(&empty);
             return (0, 0);
         }
-
-        let dir_count = dirs.len();
-        let file_count = files.len();
-
-        for subdir in dirs {
-            self.append_folder_row(container, subdir, depth);
+        let dir_count = entries.iter().filter(|entry| entry.is_dir).count();
+        let file_count = entries.iter().filter(|entry| !entry.is_dir).count();
+        for entry in entries {
+            if entry.is_dir {
+                self.append_folder_row(container, entry.path, depth, entry.children);
+            } else {
+                self.append_file_row(container, entry.path, depth);
+            }
         }
-        for file in files {
-            self.append_file_row(container, file, depth);
-        }
-
         (dir_count, file_count)
     }
 
-    fn append_folder_row(&self, container: &gtk::Box, dir: PathBuf, depth: i32) {
+    fn load_children_async(&self, container: gtk::Box, dir: PathBuf, depth: i32) {
+        let show_pdf = self.show_pdf_files.get();
+        let (tx, rx) = mpsc::channel();
+        let scan_dir = dir.clone();
+        thread::spawn(move || {
+            let entries = scan_directory(
+                &scan_dir,
+                show_pdf,
+                &HashSet::new(),
+                false,
+                &AtomicBool::new(false),
+            );
+            let _ = tx.send(entries);
+        });
+        let tree = self.clone();
+        glib::timeout_add_local(
+            Duration::from_millis(SCAN_POLL_INTERVAL_MS),
+            move || match rx.try_recv() {
+                Ok(entries) => {
+                    let _ = tree.populate_scanned_entries(&container, entries, depth);
+                    glib::ControlFlow::Break
+                }
+                Err(TryRecvError::Empty) => glib::ControlFlow::Continue,
+                Err(TryRecvError::Disconnected) => glib::ControlFlow::Break,
+            },
+        );
+    }
+
+    fn append_folder_row(
+        &self,
+        container: &gtk::Box,
+        dir: PathBuf,
+        depth: i32,
+        preloaded: Option<Vec<ScannedEntry>>,
+    ) {
         let name = dir
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -460,7 +538,11 @@ impl FileTree {
 
         let loaded = Rc::new(RefCell::new(is_expanded));
         if is_expanded {
-            self.populate_dir(&children_box, &dir, depth + 1);
+            if let Some(entries) = preloaded {
+                let _ = self.populate_scanned_entries(&children_box, entries, depth + 1);
+            } else {
+                self.load_children_async(children_box.clone(), dir.clone(), depth + 1);
+            }
             revealer.set_reveal_child(true);
         } else {
             revealer.set_reveal_child(false);
@@ -479,7 +561,11 @@ impl FileTree {
                 expanded_dirs.borrow_mut().insert(dir_clone.clone());
                 if !*loaded.borrow() {
                     *loaded.borrow_mut() = true;
-                    tree_clone.populate_dir(&children_clone, &dir_clone, depth + 1);
+                    tree_clone.load_children_async(
+                        children_clone.clone(),
+                        dir_clone.clone(),
+                        depth + 1,
+                    );
                 }
                 folder_icon_clone.set_visible_child_name("open");
             } else {
@@ -557,14 +643,89 @@ fn append_indent_guides(row: &gtk::Box, depth: i32) {
     }
 }
 
+fn scan_directory(
+    dir: &Path,
+    show_pdf: bool,
+    expanded: &HashSet<PathBuf>,
+    include_expanded: bool,
+    cancel: &AtomicBool,
+) -> Vec<ScannedEntry> {
+    if cancel.load(Ordering::Relaxed) {
+        return Vec::new();
+    }
+    let Ok(read_dir) = fs::read_dir(dir) else {
+        return Vec::new();
+    };
+
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut files: Vec<PathBuf> = Vec::new();
+    for entry in read_dir.flatten() {
+        if cancel.load(Ordering::Relaxed) {
+            return Vec::new();
+        }
+        let path = entry.path();
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        let is_dir = entry
+            .file_type()
+            .map(|ft| ft.is_dir())
+            .unwrap_or_else(|_| path.is_dir());
+        // Keep dotfiles like `.gitignore` visible, but never show Git's
+        // internal metadata directory, `.gitkeep` placeholders, or PDFs
+        // while the PDF toggle is off.
+        if is_dir && name_str == ".git" {
+            continue;
+        }
+        if !is_dir && (is_hidden_tree_file(&name_str) || (!show_pdf && is_pdf(&path))) {
+            continue;
+        }
+        if is_dir {
+            dirs.push(path);
+        } else if !is_generated_artifact(&path) {
+            files.push(path);
+        }
+    }
+
+    let sort_key = |p: &PathBuf| {
+        p.file_name()
+            .map(|n| n.to_string_lossy().to_lowercase())
+            .unwrap_or_default()
+    };
+    dirs.sort_by_key(sort_key);
+    files.sort_by_key(|path| file_sort_key(path));
+
+    let mut entries = Vec::with_capacity(dirs.len() + files.len());
+    for subdir in dirs {
+        let children = if include_expanded && expanded.contains(&subdir) {
+            Some(scan_directory(&subdir, show_pdf, expanded, true, cancel))
+        } else {
+            None
+        };
+        entries.push(ScannedEntry {
+            path: subdir,
+            is_dir: true,
+            children,
+        });
+    }
+    for file in files {
+        entries.push(ScannedEntry {
+            path: file,
+            is_dir: false,
+            children: None,
+        });
+    }
+    entries
+}
+
 fn collect_matching_files(
     dir: &Path,
     query: &str,
     show_pdf: bool,
+    cancel: &AtomicBool,
     out: &mut Vec<PathBuf>,
     limit: usize,
 ) {
-    if out.len() >= limit {
+    if out.len() >= limit || cancel.load(Ordering::Relaxed) {
         return;
     }
     let Ok(read_dir) = fs::read_dir(dir) else {
@@ -584,7 +745,7 @@ fn collect_matching_files(
         )
     });
     for entry in entries {
-        if out.len() >= limit {
+        if out.len() >= limit || cancel.load(Ordering::Relaxed) {
             return;
         }
         let path = entry.path();
@@ -596,7 +757,7 @@ fn collect_matching_files(
             .unwrap_or_else(|_| path.is_dir());
         if is_dir {
             if name_str != ".git" {
-                collect_matching_files(&path, query, show_pdf, out, limit);
+                collect_matching_files(&path, query, show_pdf, cancel, out, limit);
             }
         } else if !is_generated_artifact(&path)
             && !is_hidden_tree_file(&name_str)
@@ -783,5 +944,77 @@ mod tests {
         assert!(is_generated_artifact(Path::new("main.fdb_latexmk")));
         assert!(!is_generated_artifact(Path::new("main.tex")));
         assert!(!is_generated_artifact(Path::new("main.pdf")));
+    }
+
+    #[test]
+    fn scan_directory_sorts_and_includes_expanded_children() {
+        let base =
+            std::env::temp_dir().join(format!("rutex-file-tree-scan-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("sub")).unwrap();
+        fs::create_dir_all(base.join(".git")).unwrap();
+        fs::write(base.join("zeta.tex"), "z").unwrap();
+        fs::write(base.join("alfa.tex"), "a").unwrap();
+        fs::write(base.join("main.aux"), "aux").unwrap();
+        fs::write(base.join("sub").join("inside.tex"), "i").unwrap();
+        fs::write(base.join(".git").join("config"), "git").unwrap();
+
+        let mut expanded = HashSet::new();
+        expanded.insert(base.join("sub"));
+        let entries = scan_directory(&base, true, &expanded, true, &AtomicBool::new(false));
+        let names: Vec<_> = entries
+            .iter()
+            .map(|entry| {
+                entry
+                    .path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(names, vec!["sub", "alfa.tex", "zeta.tex"]);
+        assert!(entries[0].is_dir);
+        assert_eq!(
+            entries[0]
+                .children
+                .as_ref()
+                .unwrap()
+                .iter()
+                .map(|entry| entry
+                    .path
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned())
+                .collect::<Vec<_>>(),
+            vec!["inside.tex"]
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn search_scan_is_deterministic_and_skips_git_metadata() {
+        let base =
+            std::env::temp_dir().join(format!("rutex-file-tree-search-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(base.join("chapters")).unwrap();
+        fs::create_dir_all(base.join(".git")).unwrap();
+        fs::write(base.join("main.tex"), "m").unwrap();
+        fs::write(base.join("chapters").join("intro.tex"), "i").unwrap();
+        fs::write(base.join(".git").join("intro.tex"), "hidden").unwrap();
+        fs::write(base.join("intro.aux"), "aux").unwrap();
+
+        let mut matches = Vec::new();
+        collect_matching_files(
+            &base,
+            "intro",
+            true,
+            &AtomicBool::new(false),
+            &mut matches,
+            10,
+        );
+        assert_eq!(matches, vec![base.join("chapters").join("intro.tex")]);
+        let _ = fs::remove_dir_all(&base);
     }
 }

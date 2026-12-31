@@ -52,10 +52,6 @@ impl App {
     }
 
     pub(super) fn start_compile(&mut self, tex_file: PathBuf, sender: &ComponentSender<Self>) {
-        if self.is_dirty && !self.save_to_path(tex_file.clone()) {
-            return;
-        }
-
         self.compile_gen = self.compile_gen.wrapping_add(1);
         let generation = self.compile_gen;
         self.is_compiling = true;

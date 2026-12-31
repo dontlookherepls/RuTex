@@ -5,14 +5,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+use super::writer::{WriteOutcome, WriteRequest};
 use crate::diagnostics::Diagnostic;
 use crate::file_load::FileLoadStep;
-use crate::file_ops::{write_buffer_to_file, write_buffer_to_recovery_file};
 use crate::i18n::tr;
 use crate::menu::{menu_file_row, menu_separator};
 use crate::open_queue::drain_open_files;
 use crate::pdf_preview::PdfPreviewMsg;
-use crate::recovery;
 use crate::settings;
 use relm4::adw::prelude::*;
 use relm4::{ComponentController, ComponentSender, adw, gtk};
@@ -232,42 +231,246 @@ impl App {
         self.refresh_recent_menu(sender);
     }
 
-    pub(super) fn auto_save_to_path(&mut self, path: PathBuf) {
-        if let (Some(known), Some(current)) = (self.file_mtime, read_file_mtime(&path))
-            && file_mtime_is_newer(current, known)
-        {
-            let _ = self.write_recovery_snapshot(Some(&path));
-            self.status_text = tr("File changed on disk; recovery snapshot saved");
-            return;
-        }
-        if write_buffer_to_file(&self.buffer, &path).is_ok() {
-            self.buffer.set_modified(false);
-            self.is_dirty = false;
-            self.close_dirty.set(false);
-            self.file_mtime = read_file_mtime(&path);
-            self.status_text = tr("Auto-saved");
-            recovery::clear();
+    fn buffer_snapshot(&self) -> String {
+        let start = self.buffer.start_iter();
+        let end = self.buffer.end_iter();
+        self.buffer.text(&start, &end, true).to_string()
+    }
+
+    fn submit_write_request(
+        &mut self,
+        request: WriteRequest,
+        sender: &ComponentSender<Self>,
+    ) -> Option<u64> {
+        let id = self.write_worker.borrow().submit(request)?;
+        self.write_worker.borrow().schedule_poll(sender.clone());
+        Some(id)
+    }
+
+    pub(super) fn start_auto_save(&mut self, sender: &ComponentSender<Self>) {
+        let revision = self.content_revision.get();
+        if let Some(path) = self.current_file.clone() {
+            if let (Some(known), Some(current)) = (self.file_mtime, read_file_mtime(&path))
+                && file_mtime_is_newer(current, known)
+            {
+                let text = self.buffer_snapshot();
+                if let Some(id) = self.submit_write_request(
+                    WriteRequest::Recovery {
+                        original_path: Some(path),
+                        text,
+                    },
+                    sender,
+                ) {
+                    self.pending_saves.insert(
+                        id,
+                        PendingSaveKind::Recovery {
+                            revision,
+                            notify_status: false,
+                        },
+                    );
+                    self.auto_save_in_flight = true;
+                    self.status_text = tr("File changed on disk; recovery snapshot saved");
+                }
+                return;
+            }
+            let text = self.buffer_snapshot();
+            if let Some(id) = self.submit_write_request(
+                WriteRequest::AutoSave {
+                    path,
+                    text,
+                    revision,
+                },
+                sender,
+            ) {
+                self.pending_saves.insert(id, PendingSaveKind::AutoSave);
+                self.auto_save_in_flight = true;
+            } else {
+                self.status_text = tr("Failed to save file");
+            }
         } else {
-            let _ = self.write_recovery_snapshot(Some(&path));
+            let text = self.buffer_snapshot();
+            if let Some(id) = self.submit_write_request(
+                WriteRequest::Recovery {
+                    original_path: None,
+                    text,
+                },
+                sender,
+            ) {
+                self.pending_saves.insert(
+                    id,
+                    PendingSaveKind::Recovery {
+                        revision,
+                        notify_status: true,
+                    },
+                );
+                self.auto_save_in_flight = true;
+            }
         }
     }
 
-    pub(super) fn write_recovery_snapshot(&self, original_path: Option<&Path>) -> bool {
-        let Some(content_path) = recovery::content_path() else {
+    pub(super) fn request_explicit_save(
+        &mut self,
+        path: PathBuf,
+        remember_recent: bool,
+        pending_action: Option<PendingAction>,
+        compile_after_save: bool,
+        push_after_save: Option<String>,
+        sender: &ComponentSender<Self>,
+    ) -> bool {
+        let revision = self.content_revision.get();
+        let text = self.buffer_snapshot();
+        let Some(id) = self.submit_write_request(WriteRequest::Explicit { path, text }, sender)
+        else {
+            self.status_text = tr("Failed to save file");
             return false;
         };
-        if write_buffer_to_recovery_file(&self.buffer, &content_path).is_err() {
-            return false;
-        }
-        recovery::restrict_file_permissions(&content_path);
-        recovery::write_meta(original_path).is_ok()
+        self.pending_saves.insert(
+            id,
+            PendingSaveKind::Explicit(PendingExplicitSave {
+                revision,
+                remember_recent,
+                pending_action,
+                compile_after_save,
+                push_after_save,
+            }),
+        );
+        self.status_text = tr("Saving…");
+        true
     }
 
-    pub(super) fn recover_document(&mut self, content_path: &Path, original_path: Option<PathBuf>) {
-        let Ok(contents) = fs::read_to_string(content_path) else {
-            recovery::clear();
-            return;
-        };
+    pub(super) fn handle_write_finished(
+        &mut self,
+        outcome: WriteOutcome,
+        sender: &ComponentSender<Self>,
+        root: &adw::ApplicationWindow,
+    ) {
+        match outcome {
+            WriteOutcome::Explicit { id, path, result } => {
+                let Some(PendingSaveKind::Explicit(context)) = self.pending_saves.remove(&id)
+                else {
+                    return;
+                };
+                match result {
+                    Ok(modified) => {
+                        let file_changed = self.current_file.as_ref() != Some(&path);
+                        self.current_file = Some(path.clone());
+                        self.file_mtime = modified;
+                        let revision_matches = self.content_revision.get() == context.revision;
+                        if revision_matches {
+                            self.buffer.set_modified(false);
+                            self.is_dirty = false;
+                            self.close_dirty.set(false);
+                        }
+                        self.status_text = tr("Saved");
+                        if context.remember_recent {
+                            self.remember_recent_file(&path, sender);
+                        }
+                        if file_changed {
+                            if self.file_tree.current_root().is_none()
+                                && let Some(parent) = path.parent()
+                            {
+                                self.file_tree.set_root_dir(parent.to_path_buf());
+                            }
+                            self.file_tree.set_active_file(Some(path.clone()));
+                        }
+                        if revision_matches {
+                            if context.compile_after_save {
+                                self.start_compile(path.clone(), sender);
+                            }
+                            if let Some(action) = context.pending_action {
+                                self.run_pending_action(action, sender, root);
+                            }
+                            if let Some(message) = context.push_after_save {
+                                self.start_git_op(
+                                    GitTaskKind::Push,
+                                    sender,
+                                    &tr("Pushing changes…"),
+                                    Some(message),
+                                );
+                            }
+                        } else if self.is_dirty {
+                            sender.input(AppMsg::ScheduleAutoSave);
+                        }
+                    }
+                    Err(err) => {
+                        self.status_text = format!("{}: {err}", tr("Failed to save file"));
+                    }
+                }
+            }
+            WriteOutcome::AutoSave {
+                id,
+                path,
+                revision,
+                result,
+            } => {
+                if !matches!(
+                    self.pending_saves.remove(&id),
+                    Some(PendingSaveKind::AutoSave)
+                ) {
+                    return;
+                }
+                self.auto_save_in_flight = false;
+                match result {
+                    Ok(modified) => {
+                        if self.current_file.as_ref() == Some(&path)
+                            && self.content_revision.get() == revision
+                        {
+                            self.buffer.set_modified(false);
+                            self.is_dirty = false;
+                            self.close_dirty.set(false);
+                            self.file_mtime = modified;
+                            self.status_text = tr("Auto-saved");
+                        } else if self.is_dirty {
+                            sender.input(AppMsg::ScheduleAutoSave);
+                        }
+                    }
+                    Err(_) => {
+                        self.status_text = tr("Auto-save failed; recovery snapshot saved");
+                        if self.content_revision.get() != revision {
+                            sender.input(AppMsg::ScheduleAutoSave);
+                        }
+                    }
+                }
+            }
+            WriteOutcome::Recovery { id, success } => {
+                let Some(PendingSaveKind::Recovery {
+                    revision,
+                    notify_status,
+                }) = self.pending_saves.remove(&id)
+                else {
+                    return;
+                };
+                self.auto_save_in_flight = false;
+                if success && notify_status {
+                    self.status_text = tr("Recovery snapshot saved");
+                }
+                if self.content_revision.get() != revision && self.is_dirty {
+                    sender.input(AppMsg::ScheduleAutoSave);
+                }
+            }
+        }
+    }
+
+    pub(super) fn recover_document(
+        &mut self,
+        content_path: PathBuf,
+        original_path: Option<PathBuf>,
+        sender: &ComponentSender<Self>,
+    ) {
+        sender.spawn_oneshot_command(move || {
+            let result = fs::read_to_string(&content_path).map_err(|err| err.to_string());
+            AppCmdMsg::RecoveryLoaded {
+                original_path,
+                result,
+            }
+        });
+    }
+
+    pub(super) fn apply_recovered_document(
+        &mut self,
+        contents: String,
+        original_path: Option<PathBuf>,
+    ) {
         self.clear_buffer_irreversibly();
         self.buffer.begin_irreversible_action();
         self.buffer.set_text(&contents);
@@ -380,33 +583,5 @@ impl App {
             view.scroll_to_iter(&mut iter, 0.1, false, 0.0, 0.0);
         }
         self.focus_editor();
-    }
-
-    pub(super) fn save_to_path(&mut self, path: PathBuf) -> bool {
-        match write_buffer_to_file(&self.buffer, &path) {
-            Ok(()) => {
-                let file_changed = self.current_file.as_ref() != Some(&path);
-                self.buffer.set_modified(false);
-                self.current_file = Some(path.clone());
-                self.file_mtime = read_file_mtime(&path);
-                self.is_dirty = false;
-                self.close_dirty.set(false);
-                self.status_text = tr("Saved");
-                recovery::clear();
-                if file_changed {
-                    if self.file_tree.current_root().is_none()
-                        && let Some(parent) = path.parent()
-                    {
-                        self.file_tree.set_root_dir(parent.to_path_buf());
-                    }
-                    self.file_tree.set_active_file(Some(path));
-                }
-                true
-            }
-            Err(err) => {
-                self.status_text = format!("{}: {err}", tr("Failed to save file"));
-                false
-            }
-        }
     }
 }

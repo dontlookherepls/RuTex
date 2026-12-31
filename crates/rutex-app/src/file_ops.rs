@@ -4,10 +4,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use sourceview5::prelude::*;
-
-const SAVE_CHUNK_CHARS: i32 = 64 * 1024;
-
 fn temporary_sibling(parent: &Path, file_name: &str) -> PathBuf {
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let nonce = SystemTime::now()
@@ -91,37 +87,8 @@ fn write_file_atomically_with_mode(
     result
 }
 
-pub fn write_buffer_to_file(buffer: &sourceview5::Buffer, path: &Path) -> std::io::Result<()> {
-    write_buffer_to_file_with_mode(buffer, path, None)
-}
-
-pub fn write_buffer_to_recovery_file(
-    buffer: &sourceview5::Buffer,
-    path: &Path,
-) -> std::io::Result<()> {
-    write_buffer_to_file_with_mode(buffer, path, Some(0o600))
-}
-
-fn write_buffer_to_file_with_mode(
-    buffer: &sourceview5::Buffer,
-    path: &Path,
-    mode: Option<u32>,
-) -> std::io::Result<()> {
-    // Stream to a temporary sibling file and atomically rename it into place so
-    // an interrupted save never truncates an existing document.
-    write_file_atomically_with_mode(path, mode, |file| {
-        let end_offset = buffer.end_iter().offset();
-        let mut offset = buffer.start_iter().offset();
-        while offset < end_offset {
-            let next_offset = (offset + SAVE_CHUNK_CHARS).min(end_offset);
-            let start = buffer.iter_at_offset(offset);
-            let end = buffer.iter_at_offset(next_offset);
-            let chunk = buffer.text(&start, &end, true);
-            file.write_all(chunk.as_bytes())?;
-            offset = next_offset;
-        }
-        Ok(())
-    })
+pub fn write_text_atomically(path: &Path, text: &str, mode: Option<u32>) -> std::io::Result<()> {
+    write_file_atomically_with_mode(path, mode, |file| file.write_all(text.as_bytes()))
 }
 
 #[cfg(test)]
@@ -145,6 +112,18 @@ mod tests {
         write_file_atomically(&path, |file| file.write_all(b"new content")).unwrap();
 
         assert_eq!(fs::read_to_string(&path).unwrap(), "new content");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn atomic_text_write_replaces_contents() {
+        let dir = temp_dir("text");
+        let path = dir.join("document.tex");
+        fs::write(&path, "old").unwrap();
+
+        write_text_atomically(&path, "new text", None).unwrap();
+
+        assert_eq!(fs::read_to_string(&path).unwrap(), "new text");
         let _ = fs::remove_dir_all(&dir);
     }
 
