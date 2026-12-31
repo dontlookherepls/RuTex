@@ -41,6 +41,7 @@ const FILE_LOAD_MAX_STEPS_PER_TICK: usize = 16;
 const FILE_LOAD_TICK_BUDGET_MS: u64 = 6;
 const SIDEBAR_WIDTH: i32 = 300;
 const SIDEBAR_EDGE_MARGIN: i32 = 10;
+const PANED_HANDLE_WIDTH: i32 = 6;
 
 const SAMPLE_DOCUMENT: &str = r#"\documentclass{article}
 \usepackage[utf8]{inputenc}
@@ -543,9 +544,10 @@ impl Component for App {
                 #[wrap(Some)]
                 set_content = &gtk::Overlay {
                     #[wrap(Some)]
+                    #[name = "editor_paned"]
                     set_child = &gtk::Paned::new(gtk::Orientation::Horizontal) {
                         set_wide_handle: true,
-                        set_position: 560,
+                        set_position: 542,
                         set_hexpand: true,
                         set_vexpand: true,
                         set_margin_all: 8,
@@ -1100,6 +1102,39 @@ impl Component for App {
         let widgets = view_output!();
         model.source_view = Some(widgets.source_view.clone());
 
+        let paned = widgets.editor_paned.clone();
+        let paned_initialized = Rc::new(Cell::new(false));
+        let notify_initialized = Rc::clone(&paned_initialized);
+        paned.connect_notify_local(Some("width"), move |paned, _| {
+            if notify_initialized.get() {
+                return;
+            }
+            let width = paned.width();
+            if width <= 0 {
+                return;
+            }
+            notify_initialized.set(true);
+            let position = ((width - PANED_HANDLE_WIDTH).max(0) + 1) / 2;
+            paned.set_position(position);
+        });
+        let map_initialized = Rc::clone(&paned_initialized);
+        paned.connect_map(move |paned| {
+            let paned = paned.clone();
+            let initialized = Rc::clone(&map_initialized);
+            glib::idle_add_local_once(move || {
+                if initialized.get() {
+                    return;
+                }
+                let width = paned.width();
+                if width <= 0 {
+                    return;
+                }
+                initialized.set(true);
+                let position = ((width - PANED_HANDLE_WIDTH).max(0) + 1) / 2;
+                paned.set_position(position);
+            });
+        });
+
         let compact_panel = adw::Breakpoint::new(
             adw::BreakpointCondition::parse("max-width: 720sp")
                 .expect("valid breakpoint condition"),
@@ -1475,7 +1510,7 @@ impl Component for App {
                     .copyright("© 2026 RuTex Contributors")
                     .license_type(gtk::License::Gpl30)
                     .release_notes_version(APP_VERSION)
-                    .release_notes("<p>Moved the Folder View toggle to the bottom bar, restyled the Folder View as a floating rounded panel, and made the PDF zoom percentage fit the page to width.</p>")
+                    .release_notes("<p>Moved the Folder View toggle to the bottom bar, restyled the Folder View as a floating rounded panel, made the PDF zoom percentage fit the page to width, and split the editor and PDF preview evenly on startup.</p>")
                     .build();
                 dialog.present(Some(root));
             }

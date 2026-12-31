@@ -23,7 +23,7 @@
   <releases>
     <release version="0.1.5-alpha" date="2026-12-31" type="development">
       <description>
-        <p>Moved the Folder View toggle to the bottom bar, restyled the Folder View as a floating rounded panel, and made the PDF zoom percentage fit the page to width.</p>
+        <p>Moved the Folder View toggle to the bottom bar, restyled the Folder View as a floating rounded panel, made the PDF zoom percentage fit the page to width, and split the editor and PDF preview evenly on startup.</p>
       </description>
     </release>
     <release version="0.1.4-alpha" date="2026-12-31" type="development">
