@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -10,7 +10,8 @@ use relm4::gtk::prelude::*;
 const TREE_ANIMATION_MS: u32 = 220;
 const FOLDER_ICON_ANIMATION_MS: u32 = 170;
 const GUIDE_CELL_WIDTH: i32 = 18;
-const TREE_ROW_HEIGHT: i32 = 26;
+const TREE_ROW_HEIGHT: i32 = 28;
+const TREE_ICON_SIZE: i32 = 18;
 
 #[derive(Clone)]
 pub struct FileTree {
@@ -19,12 +20,14 @@ pub struct FileTree {
     path_label: gtk::Label,
     search_entry: gtk::SearchEntry,
     footer_label: gtk::Label,
+    pdf_toggle_btn: gtk::ToggleButton,
     open_folder_btn: gtk::Button,
     refresh_btn: gtk::Button,
     root_dir: Rc<RefCell<Option<PathBuf>>>,
     active_file: Rc<RefCell<Option<PathBuf>>>,
     expanded_dirs: Rc<RefCell<HashSet<PathBuf>>>,
     file_buttons: Rc<RefCell<HashMap<PathBuf, gtk::Button>>>,
+    show_pdf_files: Rc<Cell<bool>>,
     on_open_file: Rc<dyn Fn(PathBuf)>,
     on_open_folder: Rc<dyn Fn()>,
 }
@@ -67,6 +70,14 @@ impl FileTree {
         refresh_btn.add_css_class("circular");
         refresh_btn.set_valign(gtk::Align::Center);
 
+        let pdf_toggle_btn = gtk::ToggleButton::new();
+        pdf_toggle_btn.set_icon_name("application-pdf-symbolic");
+        pdf_toggle_btn.set_tooltip_text(Some("Hide PDF Files"));
+        pdf_toggle_btn.add_css_class("flat");
+        pdf_toggle_btn.add_css_class("circular");
+        pdf_toggle_btn.set_valign(gtk::Align::Center);
+        pdf_toggle_btn.set_active(true);
+
         let open_folder_btn = gtk::Button::from_icon_name("folder-open-symbolic");
         open_folder_btn.set_tooltip_text(Some("Open Folder"));
         open_folder_btn.add_css_class("flat");
@@ -79,6 +90,7 @@ impl FileTree {
 
         header.append(&folder_icon);
         header.append(&path_label);
+        header.append(&pdf_toggle_btn);
         header.append(&refresh_btn);
         header.append(&open_folder_btn);
 
@@ -112,18 +124,21 @@ impl FileTree {
         root_widget.append(&scrolled);
         root_widget.append(&footer);
 
+        let show_pdf_files = Rc::new(Cell::new(true));
         let tree = Self {
             root_widget,
             list_box,
             path_label,
             search_entry: search_entry.clone(),
             footer_label,
+            pdf_toggle_btn: pdf_toggle_btn.clone(),
             open_folder_btn,
             refresh_btn: refresh_btn.clone(),
             root_dir,
             active_file,
             expanded_dirs,
             file_buttons,
+            show_pdf_files: Rc::clone(&show_pdf_files),
             on_open_file,
             on_open_folder,
         };
@@ -131,6 +146,18 @@ impl FileTree {
         let refresh_tree = tree.clone();
         refresh_btn.connect_clicked(move |_| {
             refresh_tree.refresh();
+        });
+
+        let toggle_tree = tree.clone();
+        pdf_toggle_btn.connect_toggled(move |btn| {
+            let show = btn.is_active();
+            toggle_tree.show_pdf_files.set(show);
+            btn.set_tooltip_text(Some(if show {
+                "Hide PDF Files"
+            } else {
+                "Show PDF Files"
+            }));
+            toggle_tree.refresh();
         });
 
         let filter_tree = tree.clone();
@@ -186,6 +213,7 @@ impl FileTree {
             self.path_label.set_tooltip_text(None);
             self.footer_label.set_label("No folder open");
             self.search_entry.set_visible(false);
+            self.pdf_toggle_btn.set_visible(false);
             self.open_folder_btn.set_visible(false);
             self.refresh_btn.set_visible(false);
             self.show_empty_state();
@@ -193,6 +221,7 @@ impl FileTree {
         };
 
         self.search_entry.set_visible(true);
+        self.pdf_toggle_btn.set_visible(true);
         self.open_folder_btn.set_visible(true);
         self.refresh_btn.set_visible(true);
 
@@ -209,8 +238,9 @@ impl FileTree {
                 .set_label(&format_counts(dir_count, file_count));
         } else {
             let mut matches = Vec::new();
-            collect_matching_files(&dir, &query, &mut matches, 200);
-            matches.sort_by_key(|p| p.to_string_lossy().to_lowercase());
+            let show_pdf = self.show_pdf_files.get();
+            collect_matching_files(&dir, &query, show_pdf, &mut matches, 200);
+            matches.sort_by_key(|path| file_sort_key(path));
             if matches.is_empty() {
                 let empty = gtk::Label::new(Some("No matching files"));
                 empty.add_css_class("dim-label");
@@ -284,6 +314,7 @@ impl FileTree {
 
         let mut dirs: Vec<PathBuf> = Vec::new();
         let mut files: Vec<PathBuf> = Vec::new();
+        let show_pdf = self.show_pdf_files.get();
 
         for entry in read_dir.flatten() {
             let path = entry.path();
@@ -293,9 +324,13 @@ impl FileTree {
                 .file_type()
                 .map(|ft| ft.is_dir())
                 .unwrap_or_else(|_| path.is_dir());
-            // Keep dotfiles like `.gitignore` visible, but never descend into
-            // Git's internal metadata directory.
+            // Keep dotfiles like `.gitignore` visible, but never show Git's
+            // internal metadata directory, `.gitkeep` placeholders, or PDFs
+            // while the PDF toggle is off.
             if is_dir && name_str == ".git" {
+                continue;
+            }
+            if !is_dir && (is_hidden_tree_file(&name_str) || (!show_pdf && is_pdf(&path))) {
                 continue;
             }
             if is_dir {
@@ -311,7 +346,7 @@ impl FileTree {
                 .unwrap_or_default()
         };
         dirs.sort_by_key(sort_key);
-        files.sort_by_key(sort_key);
+        files.sort_by_key(|path| file_sort_key(path));
 
         if dirs.is_empty() && files.is_empty() {
             let empty = gtk::Label::new(Some("Empty folder"));
@@ -362,14 +397,14 @@ impl FileTree {
         folder_icon.set_transition_duration(FOLDER_ICON_ANIMATION_MS);
         folder_icon.set_hhomogeneous(true);
         folder_icon.set_vhomogeneous(true);
-        folder_icon.set_size_request(16, 16);
+        folder_icon.set_size_request(TREE_ICON_SIZE, TREE_ICON_SIZE);
         folder_icon.set_valign(gtk::Align::Center);
 
         let closed_icon = gtk::Image::from_icon_name("folder-symbolic");
-        closed_icon.set_pixel_size(16);
+        closed_icon.set_pixel_size(TREE_ICON_SIZE);
         closed_icon.add_css_class("file-tree-folder-icon");
         let open_icon = gtk::Image::from_icon_name("folder-open-symbolic");
-        open_icon.set_pixel_size(16);
+        open_icon.set_pixel_size(TREE_ICON_SIZE);
         open_icon.add_css_class("file-tree-folder-icon");
         folder_icon.add_named(&closed_icon, Some("closed"));
         folder_icon.add_named(&open_icon, Some("open"));
@@ -451,7 +486,7 @@ impl FileTree {
 
         let icon = gtk::Image::from_icon_name(icon_for_file(&path));
         icon.add_css_class("file-tree-icon");
-        icon.set_pixel_size(16);
+        icon.set_pixel_size(TREE_ICON_SIZE);
 
         let label = gtk::Label::new(Some(&name));
         label.add_css_class("file-tree-label");
@@ -490,20 +525,17 @@ fn append_indent_guides(row: &gtk::Box, depth: i32) {
         cell.set_width_request(GUIDE_CELL_WIDTH);
         cell.set_height_request(TREE_ROW_HEIGHT);
         cell.set_valign(gtk::Align::Fill);
-
-        let line = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        line.add_css_class("file-tree-guide");
-        line.set_width_request(1);
-        line.set_height_request(TREE_ROW_HEIGHT);
-        line.set_halign(gtk::Align::Center);
-        line.set_valign(gtk::Align::Fill);
-
-        cell.append(&line);
         row.append(&cell);
     }
 }
 
-fn collect_matching_files(dir: &Path, query: &str, out: &mut Vec<PathBuf>, limit: usize) {
+fn collect_matching_files(
+    dir: &Path,
+    query: &str,
+    show_pdf: bool,
+    out: &mut Vec<PathBuf>,
+    limit: usize,
+) {
     if out.len() >= limit {
         return;
     }
@@ -523,12 +555,44 @@ fn collect_matching_files(dir: &Path, query: &str, out: &mut Vec<PathBuf>, limit
             .unwrap_or_else(|_| path.is_dir());
         if is_dir {
             if name_str != ".git" {
-                collect_matching_files(&path, query, out, limit);
+                collect_matching_files(&path, query, show_pdf, out, limit);
             }
-        } else if !is_generated_artifact(&path) && name_str.to_ascii_lowercase().contains(query) {
+        } else if !is_generated_artifact(&path)
+            && !is_hidden_tree_file(&name_str)
+            && (show_pdf || !is_pdf(&path))
+            && name_str.to_ascii_lowercase().contains(query)
+        {
             out.push(path);
         }
     }
+}
+
+fn is_hidden_tree_file(name: &str) -> bool {
+    name.eq_ignore_ascii_case(".gitkeep")
+}
+
+fn is_pdf(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+}
+
+fn file_sort_key(path: &Path) -> (u8, String) {
+    let rank = match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("tex" | "latex" | "ltx") => 0,
+        Some("pdf") => 1,
+        _ => 2,
+    };
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    (rank, name)
 }
 
 fn is_generated_artifact(path: &Path) -> bool {
@@ -629,5 +693,46 @@ fn icon_for_file(path: &Path) -> &'static str {
         }
         Some("sty" | "cls" | "bst") => "text-x-script-symbolic",
         _ => "text-x-generic-symbolic",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gitkeep_is_hidden_case_insensitively() {
+        assert!(is_hidden_tree_file(".gitkeep"));
+        assert!(is_hidden_tree_file(".GITKEEP"));
+        assert!(!is_hidden_tree_file(".gitignore"));
+    }
+
+    #[test]
+    fn pdf_detection_is_case_insensitive() {
+        assert!(is_pdf(Path::new("Manuale.pdf")));
+        assert!(is_pdf(Path::new("Manuale.PDF")));
+        assert!(!is_pdf(Path::new("Manuale.tex")));
+    }
+
+    #[test]
+    fn tex_files_sort_before_pdfs_and_other_files() {
+        let mut files = vec![
+            PathBuf::from("notes.txt"),
+            PathBuf::from("Manuale.pdf"),
+            PathBuf::from("Zeta.tex"),
+            PathBuf::from("alfa.tex"),
+            PathBuf::from("Appendice.PDF"),
+        ];
+        files.sort_by_key(|path| file_sort_key(path));
+        assert_eq!(
+            files,
+            vec![
+                PathBuf::from("alfa.tex"),
+                PathBuf::from("Zeta.tex"),
+                PathBuf::from("Appendice.PDF"),
+                PathBuf::from("Manuale.pdf"),
+                PathBuf::from("notes.txt"),
+            ]
+        );
     }
 }

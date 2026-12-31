@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<style-scheme id="rutex-beige" name="RuTex Beige" parent-scheme="classic" version="1.0">
+  <author>RuTex Contributors</author>
+  <description>Warm beige editor theme with azure LaTeX commands.</description>
+  <style name="text" foreground="#2c2620" background="#f5efe2"/>
+  <style name="selection" foreground="#1f1a15" background="#dfd2b8"/>
+  <style name="cursor" foreground="#2c2620"/>
+  <style name="current-line" background="#ece3d2"/>
+  <style name="latex:command" foreground="#0b6bcb"/>
+  <style name="latex:common-commands" foreground="#0b6bcb"/>
+  <style name="latex:include" foreground="#0b6bcb"/>
+</style-scheme>

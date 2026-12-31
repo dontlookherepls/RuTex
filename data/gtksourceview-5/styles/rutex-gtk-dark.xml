@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<style-scheme id="rutex-gtk-dark" name="RuTex GTK Dark" parent-scheme="Adwaita-dark" version="1.0">
+  <author>RuTex Contributors</author>
+  <description>GTK dark theme colors with azure LaTeX commands.</description>
+  <style name="latex:command" foreground="#62a0ea"/>
+  <style name="latex:common-commands" foreground="#62a0ea"/>
+  <style name="latex:include" foreground="#62a0ea"/>
+</style-scheme>

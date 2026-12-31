@@ -40,6 +40,9 @@ const SAVE_CHUNK_CHARS: i32 = 64 * 1024;
 const MAX_LOG_CHARS: i32 = 200_000;
 const FILE_LOAD_MAX_STEPS_PER_TICK: usize = 16;
 const FILE_LOAD_TICK_BUDGET_MS: u64 = 6;
+const SIDEBAR_MIN_WIDTH: f64 = 220.0;
+const SIDEBAR_MAX_WIDTH: f64 = 440.0;
+const SIDEBAR_WIDTH_FRACTION: f64 = 0.27;
 
 const SAMPLE_DOCUMENT: &str = r#"\documentclass{article}
 \usepackage[utf8]{inputenc}
@@ -92,6 +95,7 @@ struct App {
     sidebar_box: gtk::Box,
     word_wrap: bool,
     beige_editor: bool,
+    beige_menu_item: gio::MenuItem,
     log_visible: bool,
     log_anim: Option<adw::TimedAnimation>,
     compile_after_save: bool,
@@ -167,6 +171,7 @@ enum AppMsg {
     ToggleSidebar,
     SetWordWrap(bool),
     SetBeigeEditor(bool),
+    EditorThemeChanged,
     CursorMoved(usize, usize),
     FileOpened(PathBuf),
     FileLoadTick(u64),
@@ -513,13 +518,15 @@ impl Component for App {
                 #[wrap(Some)]
                 set_content = &gtk::Overlay {
                     #[wrap(Some)]
+                    #[name = "split_view"]
                     set_child = &adw::OverlaySplitView::new() {
                         #[watch]
                         set_show_sidebar: model.sidebar_visible,
                         set_sidebar: Some(&model.sidebar_box),
-                        set_min_sidebar_width: 220.0,
-                        set_max_sidebar_width: 440.0,
-                        set_sidebar_width_fraction: 0.27,
+                        set_collapsed: true,
+                        set_min_sidebar_width: SIDEBAR_MIN_WIDTH,
+                        set_max_sidebar_width: SIDEBAR_MAX_WIDTH,
+                        set_sidebar_width_fraction: SIDEBAR_WIDTH_FRACTION,
                         set_enable_show_gesture: true,
                         set_enable_hide_gesture: true,
                         set_hexpand: true,
@@ -749,6 +756,12 @@ impl Component for App {
         buffer.set_highlight_matching_brackets(true);
         buffer.set_text(SAMPLE_DOCUMENT);
         buffer.set_modified(false);
+        apply_editor_style_scheme(&buffer, false, adw::StyleManager::default().is_dark());
+
+        let theme_sender = sender.clone();
+        adw::StyleManager::default().connect_dark_notify(move |_| {
+            theme_sender.input(AppMsg::EditorThemeChanged);
+        });
 
         let last_cursor = Rc::new(Cell::new(cursor_line_col(&buffer)));
         let change_sender = sender.clone();
@@ -828,7 +841,9 @@ impl Component for App {
 
         let pdf_section = gio::Menu::new();
         pdf_section.append(Some("Word Wrap"), Some("win.word-wrap"));
-        pdf_section.append(Some("Beige Editor Mode"), Some("win.beige-editor"));
+        let beige_menu_item =
+            gio::MenuItem::new(Some("Enable editor theme"), Some("win.beige-editor"));
+        pdf_section.append_item(&beige_menu_item);
         pdf_section.append(Some("Reload PDF"), Some("win.reload-pdf"));
         pdf_section.append(Some("Open PDF Externally"), Some("win.open-pdf"));
         pdf_section.append(Some("Show PDF in Folder"), Some("win.show-folder"));
@@ -971,11 +986,20 @@ impl Component for App {
             }
         });
 
+        let resize_handle = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        resize_handle.set_width_request(5);
+        resize_handle.set_hexpand(false);
+        resize_handle.set_vexpand(true);
+        resize_handle.set_cursor_from_name(Some("col-resize"));
+        resize_handle.set_tooltip_text(Some("Drag to resize Folder View"));
+        resize_handle.add_css_class("sidebar-resize-handle");
+
         let sidebar_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         sidebar_box.set_overflow(gtk::Overflow::Hidden);
         sidebar_box.set_hexpand(false);
         sidebar_box.set_vexpand(true);
         sidebar_box.append(file_tree.widget());
+        sidebar_box.append(&resize_handle);
 
         let mut model = App {
             buffer,
@@ -1001,6 +1025,7 @@ impl Component for App {
             sidebar_box,
             word_wrap: true,
             beige_editor: false,
+            beige_menu_item,
             log_visible: false,
             log_anim: None,
             compile_after_save: false,
@@ -1026,6 +1051,32 @@ impl Component for App {
         let git_button = make_git_button();
         let widgets = view_output!();
         model.source_view = Some(widgets.source_view.clone());
+
+        let drag_start_fraction = Rc::new(Cell::new(SIDEBAR_WIDTH_FRACTION));
+        let resize_gesture = gtk::GestureDrag::new();
+        let begin_split = widgets.split_view.clone();
+        let begin_fraction = Rc::clone(&drag_start_fraction);
+        let begin_handle = resize_handle.clone();
+        resize_gesture.connect_drag_begin(move |_, _, _| {
+            begin_fraction.set(begin_split.sidebar_width_fraction());
+            begin_handle.add_css_class("sidebar-resize-dragging");
+        });
+        let update_split = widgets.split_view.clone();
+        let update_fraction = Rc::clone(&drag_start_fraction);
+        resize_gesture.connect_drag_update(move |_, offset_x, _| {
+            let total = f64::from(update_split.width());
+            if total <= 0.0 {
+                return;
+            }
+            let start_width = update_fraction.get() * total;
+            let width = (start_width + offset_x).clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH);
+            update_split.set_sidebar_width_fraction(width / total);
+        });
+        let end_handle = resize_handle.clone();
+        resize_gesture.connect_drag_end(move |_, _, _| {
+            end_handle.remove_css_class("sidebar-resize-dragging");
+        });
+        resize_handle.add_controller(resize_gesture);
 
         let compact_panel = adw::Breakpoint::new(
             adw::BreakpointCondition::parse("max-width: 720sp")
@@ -1167,16 +1218,15 @@ impl Component for App {
             }
             AppMsg::SetBeigeEditor(active) => {
                 self.beige_editor = active;
-                let schemes = sourceview5::StyleSchemeManager::default();
-                if active {
-                    let light_scheme = schemes
-                        .scheme("classic")
-                        .or_else(|| schemes.scheme("Adwaita"))
-                        .or_else(|| schemes.scheme("tango"));
-                    self.buffer.set_style_scheme(light_scheme.as_ref());
+                self.beige_menu_item.set_label(Some(if active {
+                    "Disable editor theme"
                 } else {
-                    self.buffer.set_style_scheme(None);
-                }
+                    "Enable editor theme"
+                }));
+                self.apply_editor_style_scheme();
+            }
+            AppMsg::EditorThemeChanged => {
+                self.apply_editor_style_scheme();
             }
             AppMsg::CursorMoved(line, col) => {
                 self.cursor_line = line;
@@ -1477,6 +1527,10 @@ impl Component for App {
                     self.append_log(&format!("{message}\n"));
                 }
 
+                if !success {
+                    self.show_log();
+                }
+
                 if let Some(pdf_path) = pdf_path {
                     self.pdf_preview.emit(PdfPreviewMsg::Load(pdf_path));
                 }
@@ -1758,8 +1812,6 @@ impl App {
         } else {
             format!("Failed to open file: {err}")
         };
-        self.log_buffer.set_text(&self.status_text);
-        self.show_log();
     }
 
     fn begin_file_load(&mut self) {
@@ -1817,7 +1869,6 @@ impl App {
         self.is_compiling = true;
         self.status_text = "Compiling with latexmk…".to_string();
         self.log_buffer.set_text("");
-        self.show_log();
 
         let options = CompileOptions::new(tex_file);
         sender.command(move |out, _shutdown| async move {
@@ -2181,6 +2232,14 @@ impl App {
         animate_panel(&self.log_droplet, true, 12, &mut self.log_anim);
     }
 
+    fn apply_editor_style_scheme(&self) {
+        apply_editor_style_scheme(
+            &self.buffer,
+            self.beige_editor,
+            adw::StyleManager::default().is_dark(),
+        );
+    }
+
     fn hide_log(&mut self) {
         if !self.log_visible && !self.log_droplet.is_visible() {
             return;
@@ -2285,17 +2344,56 @@ impl App {
             }
             Err(err) => {
                 self.status_text = format!("Failed to save file: {err}");
-                self.log_buffer.set_text(&self.status_text);
-                self.show_log();
                 false
             }
         }
     }
 }
 
+fn load_editor_style_schemes() {
+    let manager = sourceview5::StyleSchemeManager::default();
+    let dev_styles =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../data/gtksourceview-5/styles");
+    if dev_styles.is_dir() {
+        manager.prepend_search_path(dev_styles.to_string_lossy().as_ref());
+    }
+    let installed_styles = std::env::current_exe().ok().and_then(|exe| {
+        let bin_dir = exe.parent()?;
+        let prefix = bin_dir.parent()?;
+        let styles = prefix.join("share/gtksourceview-5/styles");
+        styles.is_dir().then_some(styles)
+    });
+    if let Some(installed_styles) = installed_styles {
+        manager.prepend_search_path(installed_styles.to_string_lossy().as_ref());
+    }
+}
+
+fn apply_editor_style_scheme(buffer: &sourceview5::Buffer, beige: bool, dark: bool) {
+    let schemes = sourceview5::StyleSchemeManager::default();
+    let scheme = if beige {
+        schemes
+            .scheme("rutex-beige")
+            .or_else(|| schemes.scheme("classic"))
+            .or_else(|| schemes.scheme("Adwaita"))
+    } else if dark {
+        schemes
+            .scheme("rutex-gtk-dark")
+            .or_else(|| schemes.scheme("Adwaita-dark"))
+            .or_else(|| schemes.scheme("Adwaita"))
+    } else {
+        schemes
+            .scheme("rutex-gtk-light")
+            .or_else(|| schemes.scheme("Adwaita"))
+    };
+    buffer.set_style_scheme(scheme.as_ref());
+}
+
 fn main() {
     let app = RelmApp::new("org.rutex.RuTex");
-    relm4::main_adw_application().connect_startup(|_| load_app_css());
+    relm4::main_adw_application().connect_startup(|_| {
+        load_app_css();
+        load_editor_style_schemes();
+    });
     gtk::Window::set_default_icon_name("org.rutex.RuTex");
     app.run::<App>(());
 }

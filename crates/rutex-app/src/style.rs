@@ -148,6 +148,10 @@ headerbar {
     transform-origin: bottom left;
 }
 
+.git-droplet {
+    border-radius: 10px 10px 10px 4px;
+}
+
 .rutex-sidebar {
     background-color: @sidebar_bg_color;
     color: @sidebar_fg_color;
@@ -186,11 +190,11 @@ headerbar {
 }
 
 .file-tree-row {
-    min-height: 26px;
+    min-height: 28px;
     padding: 0;
     border-radius: 6px;
     background-color: transparent;
-    transition: background-color 150ms ease, box-shadow 150ms ease;
+    transition: background-color 150ms ease;
 }
 
 .file-tree-row:hover {
@@ -207,16 +211,11 @@ headerbar {
 
 .file-tree-active {
     background-color: alpha(@accent_bg_color, 0.17);
-    box-shadow: inset 2px 0 @accent_bg_color;
     font-weight: 600;
 }
 
 .file-tree-active:hover {
     background-color: alpha(@accent_bg_color, 0.22);
-}
-
-.file-tree-guide {
-    background-color: alpha(@sidebar_fg_color, 0.17);
 }
 
 .file-tree-folder-icon {
@@ -226,6 +225,17 @@ headerbar {
 
 .file-tree-icon {
     color: alpha(@sidebar_fg_color, 0.72);
+}
+
+.sidebar-resize-handle {
+    min-width: 5px;
+    background-color: alpha(@borders, 0.45);
+    transition: background-color 140ms ease;
+}
+
+.sidebar-resize-handle:hover,
+.sidebar-resize-handle.sidebar-resize-dragging {
+    background-color: alpha(@accent_bg_color, 0.55);
 }
 
 .file-tree-footer {

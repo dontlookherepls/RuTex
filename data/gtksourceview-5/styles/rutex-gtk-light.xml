@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<style-scheme id="rutex-gtk-light" name="RuTex GTK Light" parent-scheme="Adwaita" version="1.0">
+  <author>RuTex Contributors</author>
+  <description>GTK theme colors with azure LaTeX commands.</description>
+  <style name="latex:command" foreground="#1c71d8"/>
+  <style name="latex:common-commands" foreground="#1c71d8"/>
+  <style name="latex:include" foreground="#1c71d8"/>
+</style-scheme>

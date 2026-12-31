@@ -79,6 +79,12 @@
               $out/share/metainfo/org.rutex.RuTex.metainfo.xml
             install -Dm644 data/icons/hicolor/scalable/apps/org.rutex.RuTex.svg \
               $out/share/icons/hicolor/scalable/apps/org.rutex.RuTex.svg
+            install -Dm644 data/gtksourceview-5/styles/rutex-gtk-light.xml \
+              $out/share/gtksourceview-5/styles/rutex-gtk-light.xml
+            install -Dm644 data/gtksourceview-5/styles/rutex-gtk-dark.xml \
+              $out/share/gtksourceview-5/styles/rutex-gtk-dark.xml
+            install -Dm644 data/gtksourceview-5/styles/rutex-beige.xml \
+              $out/share/gtksourceview-5/styles/rutex-beige.xml
             install -Dm644 LICENSE $out/share/licenses/rutex/LICENSE
           '';
 
