@@ -21,7 +21,7 @@
     <display_length compare="ge">360</display_length>
   </requires>
   <releases>
-    <release version="0.1.4-alpha" date="2026-12-31" type="development">
+    <release version="0.1.3-alpha" date="2026-12-31" type="development">
       <description>
         <p>Improved Git source control reliability, streaming file loads and PDF memory handling, and added a Nautilus-style animated project sidebar.</p>
       </description>

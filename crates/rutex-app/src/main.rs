@@ -30,7 +30,7 @@ use source_control::{GitConnectRequest, SourceControl};
 use sourceview5::prelude::*;
 use style::load_app_css;
 
-const APP_VERSION: &str = "alpha 0.1.4";
+const APP_VERSION: &str = "alpha 0.1.3";
 const PANEL_ANIMATION_MS: u32 = 220;
 const SIDEBAR_ICON_ANIMATION_MS: u32 = 170;
 const OPEN_LOADING_DELAY_MS: u64 = 300;
