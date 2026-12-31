@@ -4,8 +4,8 @@ use relm4::ComponentSender;
 use relm4::adw::prelude::*;
 use relm4::gtk;
 
+use crate::app::{App, AppMsg};
 use crate::i18n::tr;
-use crate::{App, AppMsg};
 
 const SAVE_AS_MENU_SHORTCUT: &str = "Ctrl + Shift + S";
 

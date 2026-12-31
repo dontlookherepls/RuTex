@@ -1,0 +1,240 @@
+use super::helpers::*;
+use super::*;
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use crate::i18n::tr;
+use crate::source_control::GitConnectRequest;
+use relm4::ComponentSender;
+use relm4::adw::prelude::*;
+
+impl App {
+    pub(super) fn git_project_dir(&self) -> Option<PathBuf> {
+        self.file_tree.current_root().or_else(|| {
+            self.current_file
+                .as_ref()
+                .and_then(|path| path.parent().map(Path::to_path_buf))
+        })
+    }
+
+    pub(super) fn show_source_control(&mut self, sender: &ComponentSender<Self>) {
+        if self.sidebar_visible {
+            self.hide_sidebar();
+        }
+        self.source_control_visible = true;
+        animate_panel(
+            self.source_control.widget(),
+            true,
+            14,
+            &mut self.source_control_anim,
+        );
+        self.git_need_fetch = true;
+        self.source_control.set_status_ready(false);
+        self.refresh_git_status(sender, false);
+    }
+
+    pub(super) fn hide_source_control(&mut self) {
+        if !self.source_control_visible && !self.source_control.widget().is_visible() {
+            return;
+        }
+        self.source_control_visible = false;
+        animate_panel(
+            self.source_control.widget(),
+            false,
+            14,
+            &mut self.source_control_anim,
+        );
+    }
+
+    pub(super) fn schedule_git_refresh(&mut self, sender: &ComponentSender<Self>) {
+        if !self.source_control_visible {
+            return;
+        }
+        self.git_debounce_gen = self.git_debounce_gen.wrapping_add(1);
+        let generation = self.git_debounce_gen;
+        let refresh_sender = sender.clone();
+        glib::timeout_add_local_once(Duration::from_millis(600), move || {
+            refresh_sender.input(AppMsg::GitDebouncedRefresh(generation));
+        });
+    }
+
+    pub(super) fn refresh_git_status(&mut self, sender: &ComponentSender<Self>, fetch: bool) {
+        if self.git_busy {
+            return;
+        }
+        let Some(dir) = self.git_project_dir() else {
+            self.git_status = GitStatus::default();
+            self.source_control.set_status_ready(true);
+            self.source_control.set_status(&self.git_status, None, None);
+            return;
+        };
+        self.git_refresh_gen = self.git_refresh_gen.wrapping_add(1);
+        let generation = self.git_refresh_gen;
+        let auth = self.git_auth.clone();
+        sender.spawn_oneshot_command(move || {
+            let mut warning = None;
+            if fetch {
+                match rutex_git::status(&dir) {
+                    Ok(current) if current.remote_url.is_some() => {
+                        if let Err(err) = rutex_git::fetch(&dir, auth.as_ref()) {
+                            warning = Some(err.to_string());
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(err) => {
+                        return AppCmdMsg::GitRefreshFinished {
+                            generation,
+                            fetched: fetch,
+                            result: Err(err.to_string()),
+                            warning: None,
+                        };
+                    }
+                }
+            }
+            match rutex_git::status(&dir) {
+                Ok(status) => AppCmdMsg::GitRefreshFinished {
+                    generation,
+                    fetched: fetch,
+                    result: Ok(status),
+                    warning,
+                },
+                Err(err) => AppCmdMsg::GitRefreshFinished {
+                    generation,
+                    fetched: fetch,
+                    result: Err(err.to_string()),
+                    warning: None,
+                },
+            }
+        });
+    }
+
+    pub(super) fn reload_file_after_git(
+        &mut self,
+        sender: &ComponentSender<Self>,
+        operation: &str,
+    ) {
+        let Some(path) = self.current_file.clone() else {
+            return;
+        };
+        if !path.is_file() || self.pending_open.is_some() {
+            return;
+        }
+        if self.is_dirty {
+            let message = format!(
+                "{} {operation}.",
+                tr("Current file has unsaved changes and was not reloaded after")
+            );
+            self.status_text = message.clone();
+            self.append_log(&format!("\n{message}\n"));
+            return;
+        }
+        sender.input(AppMsg::FileOpened(path));
+    }
+
+    pub(super) fn start_connect(
+        &mut self,
+        request: GitConnectRequest,
+        sender: &ComponentSender<Self>,
+    ) {
+        if self.git_busy {
+            return;
+        }
+        let Some(dir) = self.git_project_dir() else {
+            let project = self.git_project_dir();
+            self.source_control
+                .set_status(&self.git_status, project.as_deref(), None);
+            self.source_control
+                .set_error(&tr("Open a project folder first."));
+            return;
+        };
+        let url = request.url.trim().to_string();
+        if url.is_empty() {
+            self.source_control
+                .set_error(&tr("Repository URL is required."));
+            return;
+        }
+        let branch = request.branch.trim().to_string();
+        let username = request.username.trim().to_string();
+        let token = request.token.trim().to_string();
+        self.git_auth = if token.is_empty() {
+            None
+        } else {
+            Some(GitAuth { username, token })
+        };
+        self.git_busy = true;
+        self.git_need_fetch = false;
+        self.git_refresh_gen = self.git_refresh_gen.wrapping_add(1);
+        self.source_control
+            .set_busy(true, &tr("Connecting to repository…"));
+
+        self.git_op_gen = self.git_op_gen.wrapping_add(1);
+        let generation = self.git_op_gen;
+        let auth = self.git_auth.clone();
+        sender.spawn_oneshot_command(move || {
+            let result = rutex_git::connect(&dir, &url, &branch, auth.as_ref())
+                .map_err(|err| err.to_string());
+            AppCmdMsg::GitOpFinished {
+                generation,
+                kind: GitTaskKind::Connect,
+                result,
+            }
+        });
+    }
+
+    pub(super) fn start_git_op(
+        &mut self,
+        kind: GitTaskKind,
+        sender: &ComponentSender<Self>,
+        label: &str,
+        commit_message: Option<String>,
+    ) {
+        if self.git_busy {
+            return;
+        }
+        let Some(dir) = self.git_project_dir() else {
+            let project = self.git_project_dir();
+            self.source_control
+                .set_status(&self.git_status, project.as_deref(), None);
+            self.source_control
+                .set_error(&tr("Open a project folder first."));
+            return;
+        };
+        if kind == GitTaskKind::Push
+            && self.is_dirty
+            && let Some(path) = self.current_file.clone()
+            && !self.save_to_path(path)
+        {
+            self.source_control
+                .set_error(&tr("Could not save the current file before pushing."));
+            return;
+        }
+
+        self.git_busy = true;
+        self.git_need_fetch = false;
+        self.git_refresh_gen = self.git_refresh_gen.wrapping_add(1);
+        self.source_control.set_busy(true, label);
+
+        self.git_op_gen = self.git_op_gen.wrapping_add(1);
+        let generation = self.git_op_gen;
+        let auth = self.git_auth.clone();
+        sender.spawn_oneshot_command(move || {
+            let result = match kind {
+                GitTaskKind::Disconnect => rutex_git::disconnect(&dir),
+                GitTaskKind::Pull => rutex_git::pull(&dir, auth.as_ref()),
+                GitTaskKind::Push => rutex_git::push_with_message(
+                    &dir,
+                    auth.as_ref(),
+                    commit_message.as_deref().unwrap_or("Update from RuTex"),
+                ),
+                GitTaskKind::Connect => unreachable!(),
+            }
+            .map_err(|err| err.to_string());
+            AppCmdMsg::GitOpFinished {
+                generation,
+                kind,
+                result,
+            }
+        });
+    }
+}

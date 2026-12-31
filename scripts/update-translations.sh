@@ -8,6 +8,7 @@ sources=(
   crates/rutex-app/src/pdf_preview.rs
   crates/rutex-app/src/source_control.rs
   crates/rutex-app/src/file_tree.rs
+  crates/rutex-app/src/app/*.rs
 )
 
 xgettext \

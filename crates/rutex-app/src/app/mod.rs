@@ -1,0 +1,270 @@
+mod compile;
+mod component;
+mod dialogs;
+mod files;
+mod git;
+pub(crate) mod helpers;
+mod synctex_actions;
+
+use std::cell::Cell;
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::time::SystemTime;
+
+use relm4::Controller;
+use relm4::adw;
+use relm4::adw::prelude::*;
+use relm4::gtk::{self, gio, glib};
+
+use crate::diagnostics::Diagnostic;
+use crate::file_load::PendingFileLoad;
+use crate::file_tree::FileTree;
+use crate::pdf_preview::{PdfPreview, PdfPreviewOutput};
+use crate::settings::SettingsStore;
+use crate::source_control::{GitConnectRequest, SourceControl};
+use crate::synctex::{SyncTexEdit, SyncTexView};
+use rutex_compiler::CompileCancel;
+use rutex_git::{GitAuth, GitStatus};
+
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+const PANEL_ANIMATION_MS: u32 = 220;
+const OPEN_LOADING_DELAY_MS: u64 = 300;
+const LOG_FLUSH_INTERVAL_MS: u64 = 40;
+const LOG_FLUSH_MAX_BYTES: usize = 4096;
+const AUTO_SAVE_DELAY_MS: u64 = 900;
+const MAX_LOG_CHARS: i32 = 200_000;
+const FILE_LOAD_MAX_STEPS_PER_TICK: usize = 16;
+const FILE_LOAD_TICK_BUDGET_MS: u64 = 6;
+const SIDEBAR_WIDTH: i32 = 300;
+const SIDEBAR_EDGE_MARGIN: i32 = 10;
+const PANED_HANDLE_WIDTH: i32 = 6;
+
+const SAMPLE_DOCUMENT: &str = r#"\documentclass{article}
+\usepackage[utf8]{inputenc}
+
+\title{Welcome to RuTex}
+\author{Your Name}
+
+\begin{document}
+\maketitle
+
+\section{Introduction}
+Start editing your LaTeX document here and press \textbf{Compile} to run \texttt{latexmk}.
+
+\end{document}
+"#;
+
+struct LoadingDialog {
+    dialog: adw::Dialog,
+    pulse_source: glib::SourceId,
+}
+
+enum ActiveModal {
+    Settings(adw::Dialog),
+    About(adw::AboutDialog),
+}
+
+impl ActiveModal {
+    fn is_visible(&self) -> bool {
+        match self {
+            Self::Settings(dialog) => dialog.is_visible(),
+            Self::About(dialog) => dialog.is_visible(),
+        }
+    }
+
+    fn close(&self) {
+        match self {
+            Self::Settings(dialog) => {
+                dialog.force_close();
+            }
+            Self::About(dialog) => {
+                dialog.force_close();
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum PendingAction {
+    OpenDialog,
+    OpenFile(PathBuf),
+    CloseWindow,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ActivePane {
+    Editor,
+    Pdf,
+}
+
+pub(crate) struct App {
+    buffer: sourceview5::Buffer,
+    source_view: Option<sourceview5::View>,
+    active_pane: ActivePane,
+    log_buffer: gtk::TextBuffer,
+    log_end_mark: gtk::TextMark,
+    log_view: gtk::TextView,
+    log_droplet: gtk::Box,
+    caret_layer: gtk::Fixed,
+    file_tree: FileTree,
+    pdf_preview: Controller<PdfPreview>,
+    current_file: Option<PathBuf>,
+    file_mtime: Option<SystemTime>,
+    is_dirty: bool,
+    close_dirty: Rc<Cell<bool>>,
+    allow_close: Rc<Cell<bool>>,
+    is_compiling: bool,
+    compile_gen: u64,
+    status_text: String,
+    pdf_page_count: usize,
+    cursor_line: usize,
+    cursor_col: usize,
+    sidebar_visible: bool,
+    sidebar_box: gtk::Box,
+    sidebar_anim: Option<adw::TimedAnimation>,
+    word_wrap: bool,
+    dark_editor: bool,
+    match_theme: bool,
+    settings: SettingsStore,
+    recent_menu_box: gtk::Box,
+    word_wrap_action: gio::SimpleAction,
+    dark_editor_action: gio::SimpleAction,
+    match_theme_action: gio::SimpleAction,
+    log_visible: bool,
+    log_anim: Option<adw::TimedAnimation>,
+    compile_after_save: bool,
+    compile_cancel: Option<CompileCancel>,
+    auto_save_source: Option<glib::SourceId>,
+    pending_jump: Option<Diagnostic>,
+    restore_cursor_for: Option<(PathBuf, usize, usize)>,
+    pending_action: Option<PendingAction>,
+    open_generation: u64,
+    pending_open: Option<u64>,
+    file_loader: Option<PendingFileLoad>,
+    file_load_restore_highlighting: Option<bool>,
+    loading_dialog: Option<LoadingDialog>,
+    active_modal: Option<ActiveModal>,
+    source_control: SourceControl,
+    source_control_visible: bool,
+    source_control_anim: Option<adw::TimedAnimation>,
+    git_busy: bool,
+    git_auth: Option<GitAuth>,
+    git_status: GitStatus,
+    git_op_gen: u64,
+    git_refresh_gen: u64,
+    git_debounce_gen: u64,
+    git_need_fetch: bool,
+    git_preserved_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GitTaskKind {
+    Connect,
+    Disconnect,
+    Pull,
+    Push,
+}
+
+impl GitTaskKind {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Connect => "connect",
+            Self::Disconnect => "disconnect",
+            Self::Pull => "pull",
+            Self::Push => "push",
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum AppCmdMsg {
+    CompileLogChunk {
+        generation: u64,
+        text: String,
+    },
+    CompileFinished {
+        generation: u64,
+        success: bool,
+        cancelled: bool,
+        message: String,
+        pdf_path: Option<PathBuf>,
+    },
+    GitRefreshFinished {
+        generation: u64,
+        fetched: bool,
+        result: Result<GitStatus, String>,
+        warning: Option<String>,
+    },
+    GitOpFinished {
+        generation: u64,
+        kind: GitTaskKind,
+        result: Result<GitStatus, String>,
+    },
+    SyncTexForwardFinished {
+        pdf_path: PathBuf,
+        result: Result<SyncTexView, String>,
+    },
+    SyncTexInverseFinished {
+        result: Result<SyncTexEdit, String>,
+    },
+}
+
+#[derive(Debug)]
+pub(crate) enum AppMsg {
+    OpenDialog,
+    OpenFolderDialog,
+    FolderOpened(PathBuf),
+    TreeFileClicked(PathBuf),
+    ToggleSidebar,
+    OpenRecent(PathBuf),
+    OpenLogLine(String),
+    StartupRestore,
+    RecoveryResponse {
+        recover: bool,
+        content_path: PathBuf,
+        original_path: Option<PathBuf>,
+    },
+    SyncTexForward,
+    SetWordWrap(bool),
+    SetDarkEditor(bool),
+    SetActivePane(ActivePane),
+    ScheduleAutoSave,
+    AutoSave,
+    ShowSettings,
+    DismissModals,
+    EditorThemeChanged,
+    CursorMoved(usize, usize),
+    FileOpened(PathBuf),
+    FileLoadTick(u64),
+    ShowLoading(u64, PathBuf),
+    Save,
+    SaveAsDialog,
+    SaveAsCancelled,
+    FileSaved(PathBuf),
+    ModifiedChanged(bool),
+    CloseRequested,
+    UnsavedResponse {
+        action: PendingAction,
+        choice: String,
+    },
+    Compile,
+    ToggleLog,
+    EscapePressed,
+    OpenPdfExternal,
+    ShowPdfInFolder,
+    ReloadPdf,
+    SetThemeMatch(bool),
+    PdfPreviewOutput(PdfPreviewOutput),
+    ToggleSourceControl,
+    ShowAbout,
+    GitConnectRequested,
+    GitConnectConfirmed(GitConnectRequest),
+    GitDisconnectRequested,
+    GitDisconnectConfirmed,
+    GitPullRequested,
+    GitPushRequested,
+    GitPushConfirmed(String),
+    GitRefreshRequested,
+    GitFileClicked(PathBuf),
+    GitDebouncedRefresh(u64),
+}
