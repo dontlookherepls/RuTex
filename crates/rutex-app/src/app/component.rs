@@ -790,6 +790,8 @@ impl Component for App {
             git_op_gen: 0,
             git_refresh_gen: 0,
             git_debounce_gen: 0,
+            git_refresh_source: None,
+            git_refresh_pending: false,
             git_need_fetch: false,
             git_preserved_error: None,
         };
@@ -1186,7 +1188,8 @@ impl Component for App {
                 self.git_preserved_error = None;
                 self.git_op_gen = self.git_op_gen.wrapping_add(1);
                 self.git_refresh_gen = self.git_refresh_gen.wrapping_add(1);
-                self.git_debounce_gen = self.git_debounce_gen.wrapping_add(1);
+                self.cancel_git_debounce();
+                self.git_refresh_pending = false;
                 self.git_status = GitStatus::default();
                 let project = self.git_project_dir();
                 self.source_control.set_busy(false, "");
@@ -1456,11 +1459,11 @@ impl Component for App {
                 sender.input(AppMsg::TreeFileClicked(path));
             }
             AppMsg::GitDebouncedRefresh(generation) => {
-                if generation == self.git_debounce_gen
-                    && self.source_control_visible
-                    && !self.git_busy
-                {
-                    self.refresh_git_status(&sender, false);
+                if generation == self.git_debounce_gen {
+                    self.git_refresh_source = None;
+                    if self.source_control_visible {
+                        self.refresh_git_status(&sender, false);
+                    }
                 }
             }
         }
@@ -1628,11 +1631,14 @@ impl Component for App {
                 }
                 self.git_busy = false;
                 self.git_cancel = None;
+                let queued_refresh = std::mem::take(&mut self.git_refresh_pending);
                 let project = self.git_project_dir();
                 match result {
                     Ok(status) => {
                         self.git_status = status;
-                        self.git_need_fetch = false;
+                        if !queued_refresh {
+                            self.git_need_fetch = false;
+                        }
                         self.source_control.set_status_ready(true);
                         self.source_control
                             .set_status(&self.git_status, project.as_deref(), None);
@@ -1698,6 +1704,12 @@ impl Component for App {
                             }
                         }
                     }
+                }
+                if queued_refresh
+                    && self.source_control_visible
+                    && self.git_refresh_cancel.is_none()
+                {
+                    self.refresh_git_status(&sender, false);
                 }
             }
         }

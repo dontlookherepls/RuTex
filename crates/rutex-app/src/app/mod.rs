@@ -156,6 +156,8 @@ pub(crate) struct App {
     git_op_gen: u64,
     git_refresh_gen: u64,
     git_debounce_gen: u64,
+    git_refresh_source: Option<glib::SourceId>,
+    git_refresh_pending: bool,
     git_need_fetch: bool,
     git_preserved_error: Option<String>,
 }

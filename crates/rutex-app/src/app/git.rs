@@ -80,23 +80,38 @@ impl App {
             return;
         }
         self.source_control_visible = false;
+        if let Some(source) = self.git_refresh_source.take() {
+            source.remove();
+        }
         animate_revealer(&self.source_control_revealer, false);
+    }
+
+    pub(super) fn cancel_git_debounce(&mut self) {
+        if let Some(source) = self.git_refresh_source.take() {
+            source.remove();
+        }
+        self.git_debounce_gen = self.git_debounce_gen.wrapping_add(1);
     }
 
     pub(super) fn schedule_git_refresh(&mut self, sender: &ComponentSender<Self>) {
         if !self.source_control_visible {
             return;
         }
+        if let Some(source) = self.git_refresh_source.take() {
+            source.remove();
+        }
         self.git_debounce_gen = self.git_debounce_gen.wrapping_add(1);
         let generation = self.git_debounce_gen;
         let refresh_sender = sender.clone();
-        glib::timeout_add_local_once(Duration::from_millis(600), move || {
+        let source = glib::timeout_add_local_once(Duration::from_millis(600), move || {
             refresh_sender.input(AppMsg::GitDebouncedRefresh(generation));
         });
+        self.git_refresh_source = Some(source);
     }
 
     pub(super) fn refresh_git_status(&mut self, sender: &ComponentSender<Self>, fetch: bool) {
         if self.git_busy {
+            self.git_refresh_pending = true;
             return;
         }
         if let Some(cancel) = self.git_refresh_cancel.take() {

@@ -1,12 +1,18 @@
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use relm4::gtk;
+use relm4::gtk::glib;
 use relm4::gtk::prelude::*;
 use rutex_git::{ChangeKind, ChangedFile, GitStatus};
 
 use crate::i18n::{tr, tr_plural_count};
+
+const CHANGES_RENDER_BATCH_SIZE: usize = 24;
+const CHANGES_RENDER_BUDGET_MS: u64 = 4;
 
 type ChangesCache = (Option<PathBuf>, Vec<ChangedFile>);
 
@@ -69,6 +75,7 @@ pub struct SourceControl {
     changes_badge: gtk::Label,
     changes_list: gtk::Box,
     changes_cache: Rc<RefCell<Option<ChangesCache>>>,
+    changes_render_generation: Rc<Cell<u64>>,
 
     project_dir: Rc<RefCell<Option<PathBuf>>>,
     last_status: Rc<RefCell<GitStatus>>,
@@ -349,6 +356,7 @@ impl SourceControl {
             changes_badge,
             changes_list,
             changes_cache: Rc::new(RefCell::new(None)),
+            changes_render_generation: Rc::new(Cell::new(0)),
             project_dir: Rc::new(RefCell::new(None)),
             last_status: Rc::new(RefCell::new(GitStatus::default())),
             last_warning: Rc::new(RefCell::new(None)),
@@ -664,7 +672,12 @@ impl SourceControl {
                 }
             };
             if needs_rebuild {
+                self.changes_render_generation
+                    .set(self.changes_render_generation.get().wrapping_add(1));
+                let generation = self.changes_render_generation.get();
                 clear_box(&self.changes_list);
+                *self.changes_cache.borrow_mut() =
+                    Some((status.root.clone(), status.changes.clone()));
                 if status.changes.is_empty() {
                     let empty = gtk::Label::new(Some(&tr("No local changes")));
                     empty.add_css_class("dim-label");
@@ -673,46 +686,100 @@ impl SourceControl {
                     empty.set_margin_top(8);
                     empty.set_margin_start(4);
                     self.changes_list.append(&empty);
-                } else {
-                    let root = status.root.clone();
+                } else if status.changes.len() <= CHANGES_RENDER_BATCH_SIZE {
                     for change in &status.changes {
-                        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-                        row.set_hexpand(true);
-
-                        let name = change.path.to_string_lossy().into_owned();
-                        let label = gtk::Label::new(Some(&name));
-                        label.set_halign(gtk::Align::Start);
-                        label.set_hexpand(true);
-                        label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-                        label.set_tooltip_text(Some(&name));
-
-                        let badge = gtk::Label::new(Some(change.kind.badge()));
-                        badge.add_css_class("git-change-badge");
-                        badge.add_css_class(change.kind.css_class());
-                        badge.set_valign(gtk::Align::Center);
-
-                        row.append(&label);
-                        row.append(&badge);
-
-                        let btn = gtk::Button::new();
-                        btn.add_css_class("flat");
-                        btn.add_css_class("git-change-row");
-                        btn.set_child(Some(&row));
-
-                        if let Some(root) = &root {
-                            let callback = Rc::clone(&self.on_open_file);
-                            let path = root.join(&change.path);
-                            btn.connect_clicked(move |_| callback(path.clone()));
-                        }
-
-                        self.changes_list.append(&btn);
+                        append_change_row(
+                            &self.changes_list,
+                            status.root.as_deref(),
+                            change,
+                            &self.on_open_file,
+                        );
                     }
+                } else {
+                    render_changes_chunked(
+                        self.clone(),
+                        status.root.clone(),
+                        status.changes.clone(),
+                        generation,
+                    );
                 }
-                *self.changes_cache.borrow_mut() =
-                    Some((status.root.clone(), status.changes.clone()));
             }
+        } else {
+            self.changes_render_generation
+                .set(self.changes_render_generation.get().wrapping_add(1));
+            *self.changes_cache.borrow_mut() = None;
         }
     }
+}
+
+fn append_change_row(
+    container: &gtk::Box,
+    root: Option<&Path>,
+    change: &ChangedFile,
+    on_open_file: &Rc<dyn Fn(PathBuf)>,
+) {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    row.set_hexpand(true);
+
+    let name = change.path.to_string_lossy().into_owned();
+    let label = gtk::Label::new(Some(&name));
+    label.set_halign(gtk::Align::Start);
+    label.set_hexpand(true);
+    label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+    label.set_tooltip_text(Some(&name));
+
+    let badge = gtk::Label::new(Some(change.kind.badge()));
+    badge.add_css_class("git-change-badge");
+    badge.add_css_class(change.kind.css_class());
+    badge.set_valign(gtk::Align::Center);
+
+    row.append(&label);
+    row.append(&badge);
+
+    let btn = gtk::Button::new();
+    btn.add_css_class("flat");
+    btn.add_css_class("git-change-row");
+    btn.set_child(Some(&row));
+
+    if let Some(root) = root {
+        let callback = Rc::clone(on_open_file);
+        let path = root.join(&change.path);
+        btn.connect_clicked(move |_| callback(path.clone()));
+    }
+
+    container.append(&btn);
+}
+
+fn render_changes_chunked(
+    panel: SourceControl,
+    root: Option<PathBuf>,
+    changes: Vec<ChangedFile>,
+    generation: u64,
+) {
+    let queue = Rc::new(RefCell::new(VecDeque::from(changes)));
+    let container = panel.changes_list.clone();
+    glib::idle_add_local(move || {
+        if panel.changes_render_generation.get() != generation {
+            return glib::ControlFlow::Break;
+        }
+        let started = Instant::now();
+        let mut processed = 0;
+        while processed < CHANGES_RENDER_BATCH_SIZE
+            && started.elapsed() < Duration::from_millis(CHANGES_RENDER_BUDGET_MS)
+        {
+            let next = { queue.borrow_mut().pop_front() };
+            let Some(change) = next else {
+                break;
+            };
+            append_change_row(&container, root.as_deref(), &change, &panel.on_open_file);
+            processed += 1;
+        }
+        if queue.borrow().is_empty() {
+            glib::ControlFlow::Break
+        } else {
+            glib::ControlFlow::Continue
+        }
+    });
 }
 
 fn push_button_label(commits: usize, files: usize) -> String {

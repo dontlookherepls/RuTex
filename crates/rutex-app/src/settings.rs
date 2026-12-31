@@ -2,6 +2,8 @@ use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use relm4::gtk::glib;
@@ -180,10 +182,56 @@ impl AppSettings {
     }
 }
 
+struct SettingsWriter {
+    tx: RefCell<Option<Sender<String>>>,
+    handle: RefCell<Option<JoinHandle<()>>>,
+}
+
+impl SettingsWriter {
+    fn spawn(path: Option<PathBuf>) -> Rc<Self> {
+        let (tx, rx) = mpsc::channel::<String>();
+        let handle = thread::Builder::new()
+            .name("rutex-settings-writer".to_string())
+            .spawn(move || settings_writer_loop(rx, path))
+            .ok();
+        Rc::new(Self {
+            tx: RefCell::new(Some(tx)),
+            handle: RefCell::new(handle),
+        })
+    }
+
+    fn submit(&self, text: String) {
+        if let Some(tx) = self.tx.borrow().as_ref() {
+            let _ = tx.send(text);
+        }
+    }
+}
+
+impl Drop for SettingsWriter {
+    fn drop(&mut self) {
+        self.tx.borrow_mut().take();
+        if let Some(handle) = self.handle.borrow_mut().take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+fn settings_writer_loop(rx: Receiver<String>, path: Option<PathBuf>) {
+    while let Ok(mut text) = rx.recv() {
+        while let Ok(newer) = rx.try_recv() {
+            text = newer;
+        }
+        if let Some(path) = &path {
+            write_settings_text_to(path, &text);
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct SettingsStore {
     inner: Rc<RefCell<AppSettings>>,
     save_source: Rc<RefCell<Option<glib::SourceId>>>,
+    writer: Rc<SettingsWriter>,
 }
 
 impl SettingsStore {
@@ -193,12 +241,14 @@ impl SettingsStore {
             persist::cleanup_stale_temps(parent, persist::STALE_TEMP_AGE);
         }
         let settings = path
+            .as_ref()
             .and_then(|path| fs::read_to_string(path).ok())
             .map(|text| AppSettings::parse(&text, default_dark_editor))
             .unwrap_or_else(|| AppSettings::default_with_dark(default_dark_editor));
         Self {
             inner: Rc::new(RefCell::new(settings)),
             save_source: Rc::new(RefCell::new(None)),
+            writer: SettingsWriter::spawn(path),
         }
     }
 
@@ -214,7 +264,7 @@ impl SettingsStore {
         if let Some(source) = self.save_source.borrow_mut().take() {
             source.remove();
         }
-        write_settings(&self.inner.borrow());
+        self.writer.submit(self.inner.borrow().serialize());
     }
 
     pub fn schedule_save(&self) {
@@ -222,11 +272,12 @@ impl SettingsStore {
             source.remove();
         }
         let inner = Rc::clone(&self.inner);
+        let writer = Rc::clone(&self.writer);
         let source_slot = Rc::clone(&self.save_source);
         let source =
             glib::timeout_add_local_once(Duration::from_millis(SAVE_DEBOUNCE_MS), move || {
                 source_slot.borrow_mut().take();
-                write_settings(&inner.borrow());
+                writer.submit(inner.borrow().serialize());
             });
         *self.save_source.borrow_mut() = Some(source);
     }
@@ -239,21 +290,19 @@ fn config_path() -> Option<PathBuf> {
     Some(base.join(SETTINGS_DIR).join(SETTINGS_FILE))
 }
 
-fn write_settings(settings: &AppSettings) {
-    let Some(path) = config_path() else {
-        return;
-    };
-    write_settings_to(&path, settings);
+#[cfg(test)]
+fn write_settings_to(path: &Path, settings: &AppSettings) {
+    write_settings_text_to(path, &settings.serialize());
 }
 
-fn write_settings_to(path: &Path, settings: &AppSettings) {
+fn write_settings_text_to(path: &Path, text: &str) {
     let Some(parent) = path.parent() else {
         return;
     };
     if fs::create_dir_all(parent).is_err() {
         return;
     }
-    let _ = persist::write_text_atomic(path, &settings.serialize(), Some(0o600));
+    let _ = persist::write_text_atomic(path, text, Some(0o600));
 }
 
 #[cfg(test)]
@@ -279,6 +328,19 @@ mod tests {
                 0o600
             );
         }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn background_writer_flushes_latest_state_on_drop() {
+        let dir = std::env::temp_dir().join(format!("rutex-settings-bg-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("settings.conf");
+        let writer = SettingsWriter::spawn(Some(path.clone()));
+        writer.submit("first\n".to_string());
+        writer.submit("second\n".to_string());
+        drop(writer);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "second\n");
         let _ = fs::remove_dir_all(&dir);
     }
 
