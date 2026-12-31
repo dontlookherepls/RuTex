@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: RuTex 0.1.7-alpha\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-31 18:55+0100\n"
+"POT-Creation-Date: 2026-12-31 19:42+0100\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -17,201 +17,255 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#: crates/rutex-app/src/main.rs:595
+#: crates/rutex-app/src/main.rs:299
+msgid "LaTeX Files (*.tex)"
+msgstr ""
+
+#: crates/rutex-app/src/main.rs:306
+#: crates/rutex-app/src/selection_toolbar.rs:432
+msgid "All Files"
+msgstr ""
+
+#: crates/rutex-app/src/main.rs:599
 msgid "Main Menu"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:715
+#: crates/rutex-app/src/main.rs:719
 msgid "Terminal"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:724
+#: crates/rutex-app/src/main.rs:728
 msgid "Close Terminal"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:758
+#: crates/rutex-app/src/main.rs:762
 msgid "Toggle Project Files (Ctrl+Shift+E)"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:784
+#: crates/rutex-app/src/main.rs:788
 msgid "folder"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:792
+#: crates/rutex-app/src/main.rs:796
 msgid "Toggle Git / Source Control (Ctrl+Shift+G)"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:847
+#: crates/rutex-app/src/main.rs:851
 msgid "Toggle Terminal"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:857
+#: crates/rutex-app/src/main.rs:861
 msgid "Cancel compilation"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:859
+#: crates/rutex-app/src/main.rs:863
 msgid "Compile (Ctrl+B / F5)"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:1568
+#: crates/rutex-app/src/main.rs:1248
+msgid "Ready"
+msgstr ""
+
+#: crates/rutex-app/src/main.rs:1572
 msgid "Recovery snapshot saved"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:1603
+#: crates/rutex-app/src/main.rs:1607
 msgid "File not found"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:1635
+#: crates/rutex-app/src/main.rs:1639
 msgid "Open Project Folder"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:1761
+#: crates/rutex-app/src/main.rs:1765
 msgid "Opening file…"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:1804
+#: crates/rutex-app/src/main.rs:1808
 msgid "Save LaTeX Document"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:1848
+#: crates/rutex-app/src/main.rs:1852
 msgid "Save file before compiling…"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:1856
+#: crates/rutex-app/src/main.rs:1860
 msgid "Cancelling compilation…"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:1937 crates/rutex-app/src/main.rs:2389
+#: crates/rutex-app/src/main.rs:1941 crates/rutex-app/src/main.rs:2393
 msgid "Compilation cancelled"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:1941
+#: crates/rutex-app/src/main.rs:1945
 msgid "Compilation failed"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:2145
+#: crates/rutex-app/src/main.rs:2131
+msgid "Opening File…"
+msgstr ""
+
+#: crates/rutex-app/src/main.rs:2149
 msgid "Opening File"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:2244
+#: crates/rutex-app/src/main.rs:2248
 msgid "Opened file"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:2357
+#: crates/rutex-app/src/main.rs:2361
 msgid "Compiling with latexmk…"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:2396
+#: crates/rutex-app/src/main.rs:2400
 msgid "Compilation succeeded"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:2745
-msgid "Editor"
+#: crates/rutex-app/src/main.rs:2689
+msgid "Connect Git Repository"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:2746
-msgid "Configure how LaTeX text is displayed in the editor."
+#: crates/rutex-app/src/main.rs:2690
+msgid ""
+"Enter the URL of your repository. For private repositories over HTTPS, add "
+"your username and a personal access token or app password."
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:2751
-msgid "Enable dark editor"
-msgstr ""
-
-#: crates/rutex-app/src/main.rs:2752
-msgid "Use the dark editor color scheme."
-msgstr ""
-
-#: crates/rutex-app/src/main.rs:2759
-msgid "Word wrap"
-msgstr ""
-
-#: crates/rutex-app/src/main.rs:2760
-msgid "Wrap long lines to fit the editor pane."
-msgstr ""
-
-#: crates/rutex-app/src/main.rs:2766
-msgid "Appearance"
-msgstr ""
-
-#: crates/rutex-app/src/main.rs:2767
-msgid "Match the PDF preview to the system theme."
-msgstr ""
-
-#: crates/rutex-app/src/main.rs:2772
-msgid "Match GTK colors"
-msgstr ""
-
-#: crates/rutex-app/src/main.rs:2773
-msgid "Tint the PDF preview using the current GTK theme colors."
-msgstr ""
-
-#: crates/rutex-app/src/main.rs:2784 crates/rutex-app/src/main.rs:2796
-#: crates/rutex-app/src/main.rs:3289
-msgid "Settings"
-msgstr ""
-
-#: crates/rutex-app/src/main.rs:2883
-msgid "Open LaTeX Document"
-msgstr ""
-
-#: crates/rutex-app/src/main.rs:2916
-msgid "Save Changes?"
-msgstr ""
-
-#: crates/rutex-app/src/main.rs:2924
+#: crates/rutex-app/src/main.rs:2695 crates/rutex-app/src/main.rs:2726
+#: crates/rutex-app/src/main.rs:2926
 msgid "Cancel"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:2925 crates/rutex-app/src/main.rs:3076
+#: crates/rutex-app/src/main.rs:2696
+msgid "Connect"
+msgstr ""
+
+#: crates/rutex-app/src/main.rs:2721
+msgid "Disconnect Repository?"
+msgstr ""
+
+#: crates/rutex-app/src/main.rs:2722
+msgid ""
+"This removes the origin remote from the project. Your local files and commit "
+"history are kept."
+msgstr ""
+
+#: crates/rutex-app/src/main.rs:2727
+msgid "Disconnect"
+msgstr ""
+
+#: crates/rutex-app/src/main.rs:2749
+msgid "Editor"
+msgstr ""
+
+#: crates/rutex-app/src/main.rs:2750
+msgid "Configure how LaTeX text is displayed in the editor."
+msgstr ""
+
+#: crates/rutex-app/src/main.rs:2755
+msgid "Enable dark editor"
+msgstr ""
+
+#: crates/rutex-app/src/main.rs:2756
+msgid "Use the dark editor color scheme."
+msgstr ""
+
+#: crates/rutex-app/src/main.rs:2763
+msgid "Word wrap"
+msgstr ""
+
+#: crates/rutex-app/src/main.rs:2764
+msgid "Wrap long lines to fit the editor pane."
+msgstr ""
+
+#: crates/rutex-app/src/main.rs:2770
+msgid "Appearance"
+msgstr ""
+
+#: crates/rutex-app/src/main.rs:2771
+msgid "Match the PDF preview to the system theme."
+msgstr ""
+
+#: crates/rutex-app/src/main.rs:2776
+msgid "Match GTK colors"
+msgstr ""
+
+#: crates/rutex-app/src/main.rs:2777
+msgid "Tint the PDF preview using the current GTK theme colors."
+msgstr ""
+
+#: crates/rutex-app/src/main.rs:2788 crates/rutex-app/src/main.rs:2800
+#: crates/rutex-app/src/main.rs:3306
+msgid "Settings"
+msgstr ""
+
+#: crates/rutex-app/src/main.rs:2887
+msgid "Open LaTeX Document"
+msgstr ""
+
+#: crates/rutex-app/src/main.rs:2920
+msgid "Save Changes?"
+msgstr ""
+
+#: crates/rutex-app/src/main.rs:2921
+msgid "Unsaved changes in "
+msgstr ""
+
+#: crates/rutex-app/src/main.rs:2927 crates/rutex-app/src/main.rs:3093
 msgid "Discard"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:2926
+#: crates/rutex-app/src/main.rs:2928
 msgid "Save"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:2965
+#: crates/rutex-app/src/main.rs:2980
 msgid "Recent Files"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:3006
+#: crates/rutex-app/src/main.rs:3022
 msgid "Save the document before using SyncTeX"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:3011
+#: crates/rutex-app/src/main.rs:3027
 msgid "Compile the document before using SyncTeX"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:3038
+#: crates/rutex-app/src/main.rs:3054
 msgid "Auto-saved"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:3066
+#: crates/rutex-app/src/main.rs:3083
 msgid "Untitled.tex"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:3068
+#: crates/rutex-app/src/main.rs:3085
 msgid "Recover unsaved document?"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:3071
+#: crates/rutex-app/src/main.rs:3088
 msgid "An unsaved recovery snapshot was found for"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:3077
+#: crates/rutex-app/src/main.rs:3094
 msgid "Recover"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:3114
+#: crates/rutex-app/src/main.rs:3131
 msgid "Recovered unsaved document"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:3166
+#: crates/rutex-app/src/main.rs:3183
 msgid "Diagnostic file not found"
 msgstr ""
 
-#: crates/rutex-app/src/main.rs:3212
+#: crates/rutex-app/src/main.rs:3229
 msgid "Saved"
+msgstr ""
+
+#: crates/rutex-app/src/main.rs:3242
+msgid "Failed to save file"
 msgstr ""
 
 #: crates/rutex-app/src/selection_toolbar.rs:150
@@ -262,22 +316,18 @@ msgstr ""
 msgid "Image Files"
 msgstr ""
 
-#: crates/rutex-app/src/selection_toolbar.rs:432
-msgid "All Files"
-msgstr ""
-
-#: crates/rutex-app/src/pdf_preview.rs:851
+#: crates/rutex-app/src/pdf_preview.rs:852
 msgid "Ctrl+Click to jump to source (SyncTeX)"
 msgstr ""
 
-#: crates/rutex-app/src/pdf_preview.rs:869
+#: crates/rutex-app/src/pdf_preview.rs:870
 msgid "Zoom Out"
 msgstr ""
 
-#: crates/rutex-app/src/pdf_preview.rs:879
+#: crates/rutex-app/src/pdf_preview.rs:880
 msgid "Fit PDF to Width"
 msgstr ""
 
-#: crates/rutex-app/src/pdf_preview.rs:886
+#: crates/rutex-app/src/pdf_preview.rs:887
 msgid "Zoom In"
 msgstr ""

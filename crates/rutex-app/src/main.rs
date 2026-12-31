@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use diagnostics::{Diagnostic, parse_latex_diagnostic_with_fallback};
 use file_load::{FileLoadStep, PendingFileLoad};
-use file_ops::write_buffer_to_file;
+use file_ops::{write_buffer_to_file, write_buffer_to_recovery_file};
 use file_tree::FileTree;
 use i18n::tr;
 use menu::{build_primary_menu, menu_file_row, menu_separator};
@@ -296,14 +296,14 @@ fn tex_file_filters() -> gio::ListStore {
     let filters = gio::ListStore::new::<gtk::FileFilter>();
 
     let tex_filter = gtk::FileFilter::new();
-    tex_filter.set_name(Some("LaTeX Files (*.tex)"));
+    tex_filter.set_name(Some(&tr("LaTeX Files (*.tex)")));
     tex_filter.add_pattern("*.tex");
     tex_filter.add_pattern("*.latex");
     tex_filter.add_pattern("*.ltx");
     filters.append(&tex_filter);
 
     let all_filter = gtk::FileFilter::new();
-    all_filter.set_name(Some("All Files"));
+    all_filter.set_name(Some(&tr("All Files")));
     all_filter.add_pattern("*");
     filters.append(&all_filter);
 
@@ -350,7 +350,11 @@ fn cursor_synctex_position(buffer: &sourceview5::Buffer) -> (usize, usize) {
     let mut line_start = iter;
     line_start.set_line_offset(0);
     let prefix = buffer.text(&line_start, &iter, true);
-    (line, prefix.len() + 1)
+    (line, synctex_column_from_prefix(&prefix))
+}
+
+fn synctex_column_from_prefix(prefix: &str) -> usize {
+    prefix.len() + 1
 }
 
 fn cursor_line_col(buffer: &sourceview5::Buffer) -> (usize, usize) {
@@ -1241,7 +1245,7 @@ impl Component for App {
             allow_close,
             is_compiling: false,
             compile_gen: 0,
-            status_text: "Ready".to_string(),
+            status_text: tr("Ready"),
             pdf_page_count: 0,
             cursor_line,
             cursor_col,
@@ -1495,7 +1499,6 @@ impl Component for App {
                     self.buffer.set_modified(false);
                     self.is_dirty = false;
                     self.close_dirty.set(false);
-                    self.pending_jump = None;
                     recovery::clear();
                     self.run_pending_action(action, &sender, root);
                 }
@@ -1563,6 +1566,7 @@ impl Component for App {
                     return;
                 }
                 if let Some(path) = self.current_file.clone() {
+                    let _ = self.write_recovery_snapshot(Some(&path));
                     self.auto_save_to_path(path);
                 } else if self.write_recovery_snapshot(None) {
                     self.status_text = tr("Recovery snapshot saved");
@@ -2124,7 +2128,7 @@ impl App {
         content.set_margin_start(24);
         content.set_margin_end(24);
 
-        let title = gtk::Label::new(Some("Opening File…"));
+        let title = gtk::Label::new(Some(&tr("Opening File…")));
         title.add_css_class("title-4");
         title.set_halign(gtk::Align::Start);
 
@@ -2682,14 +2686,14 @@ impl App {
         form.append(&entry_field("Access token (optional)", &token_entry));
 
         let dialog = adw::AlertDialog::builder()
-            .heading("Connect Git Repository")
-            .body("Enter the URL of your repository. For private repositories over HTTPS, add your username and a personal access token or app password.")
+            .heading(tr("Connect Git Repository"))
+            .body(tr("Enter the URL of your repository. For private repositories over HTTPS, add your username and a personal access token or app password."))
             .extra_child(&form)
             .close_response("cancel")
             .default_response("connect")
             .build();
-        dialog.add_response("cancel", "Cancel");
-        dialog.add_response("connect", "Connect");
+        dialog.add_response("cancel", &tr("Cancel"));
+        dialog.add_response("connect", &tr("Connect"));
         dialog.set_response_appearance("connect", adw::ResponseAppearance::Suggested);
         dialog.set_response_enabled("connect", false);
 
@@ -2714,13 +2718,13 @@ impl App {
 
     fn confirm_disconnect(&self, sender: &ComponentSender<Self>, root: &adw::ApplicationWindow) {
         let dialog = adw::AlertDialog::builder()
-            .heading("Disconnect Repository?")
-            .body("This removes the origin remote from the project. Your local files and commit history are kept.")
+            .heading(tr("Disconnect Repository?"))
+            .body(tr("This removes the origin remote from the project. Your local files and commit history are kept."))
             .close_response("cancel")
             .default_response("cancel")
             .build();
-        dialog.add_response("cancel", "Cancel");
-        dialog.add_response("disconnect", "Disconnect");
+        dialog.add_response("cancel", &tr("Cancel"));
+        dialog.add_response("disconnect", &tr("Disconnect"));
         dialog.set_response_appearance("disconnect", adw::ResponseAppearance::Destructive);
 
         let response_sender = sender.clone();
@@ -2914,9 +2918,7 @@ impl App {
 
         let dialog = adw::AlertDialog::builder()
             .heading(tr("Save Changes?"))
-            .body(format!(
-                "“{doc_name}” has unsaved changes. If you don't save, your changes will be lost."
-            ))
+            .body(format!("{}{}", tr("Unsaved changes in "), doc_name))
             .close_response("cancel")
             .default_response("save")
             .build();
@@ -2958,10 +2960,23 @@ impl App {
             self.recent_menu_box.remove(&child);
         }
         let recent_files = self.settings.get().recent_files;
-        if recent_files.is_empty() {
+        let mut existing: Vec<String> = recent_files
+            .iter()
+            .filter(|path| Path::new(path).is_file())
+            .cloned()
+            .collect();
+        if existing.len() != recent_files.len() {
+            self.settings.update(|settings| {
+                settings.recent_files = existing.clone();
+            });
+            self.settings.schedule_save();
+        }
+        existing.truncate(settings::MAX_RECENT_FILES);
+        if existing.is_empty() {
             self.recent_menu_box.set_visible(false);
             return;
         }
+        let recent_files = existing;
         let heading = gtk::Label::new(Some(&tr("Recent Files")));
         heading.add_css_class("dim-label");
         heading.add_css_class("caption");
@@ -2984,8 +2999,9 @@ impl App {
     }
 
     fn remember_recent_file(&mut self, path: &Path, sender: &ComponentSender<Self>) {
-        let path_string = path.to_string_lossy().into_owned();
-        let folder = path
+        let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let path_string = canonical.to_string_lossy().into_owned();
+        let folder = canonical
             .parent()
             .map(|parent| parent.to_string_lossy().into_owned());
         self.settings.update(|settings| {
@@ -3046,9 +3062,10 @@ impl App {
         let Some(content_path) = recovery::content_path() else {
             return false;
         };
-        if write_buffer_to_file(&self.buffer, &content_path).is_err() {
+        if write_buffer_to_recovery_file(&self.buffer, &content_path).is_err() {
             return false;
         }
+        recovery::restrict_file_permissions(&content_path);
         recovery::write_meta(original_path).is_ok()
     }
 
@@ -3222,7 +3239,7 @@ impl App {
                 true
             }
             Err(err) => {
-                self.status_text = format!("Failed to save file: {err}");
+                self.status_text = format!("{}: {err}", tr("Failed to save file"));
                 false
             }
         }
@@ -3300,4 +3317,15 @@ fn main() {
     });
     gtk::Window::set_default_icon_name("org.rutex.RuTex");
     app.run::<App>(());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn synctex_column_uses_utf8_bytes_and_handles_tabs() {
+        assert_eq!(synctex_column_from_prefix(""), 1);
+        assert_eq!(synctex_column_from_prefix("\té"), 4);
+    }
 }

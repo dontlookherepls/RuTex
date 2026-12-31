@@ -24,7 +24,22 @@ fn recovery_dir() -> Option<PathBuf> {
 pub fn prepare() -> Option<(PathBuf, PathBuf)> {
     let dir = recovery_dir()?;
     fs::create_dir_all(&dir).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+    }
     Some((dir.join(CONTENT_FILE), dir.join(META_FILE)))
+}
+
+pub fn restrict_file_permissions(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    let _ = path;
 }
 
 pub fn content_path() -> Option<PathBuf> {
@@ -39,11 +54,25 @@ pub fn write_meta(original_path: Option<&Path>) -> std::io::Result<()> {
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_default();
     let temp = meta_path.with_extension("txt.tmp");
-    fs::write(&temp, text)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    {
+        use std::io::Write as _;
+        let mut file = options.open(&temp)?;
+        file.write_all(text.as_bytes())?;
+        file.flush()?;
+    }
+    restrict_file_permissions(&temp);
     if let Err(err) = fs::rename(&temp, &meta_path) {
         let _ = fs::remove_file(&temp);
         return Err(err);
     }
+    restrict_file_permissions(&meta_path);
     Ok(())
 }
 
@@ -70,7 +99,7 @@ pub fn pending() -> Option<PendingRecovery> {
             (fs::metadata(&content_path), fs::metadata(original))
         && let (Ok(recovery_time), Ok(original_time)) =
             (recovery_meta.modified(), original_meta.modified())
-        && original_is_newer_or_equal(original_time, recovery_time)
+        && original_is_newer(original_time, recovery_time)
     {
         clear();
         return None;
@@ -81,13 +110,29 @@ pub fn pending() -> Option<PendingRecovery> {
     })
 }
 
-fn original_is_newer_or_equal(original: SystemTime, recovery: SystemTime) -> bool {
-    original.duration_since(recovery).is_ok()
+fn original_is_newer(original: SystemTime, recovery: SystemTime) -> bool {
+    original > recovery
 }
 
 pub fn clear() {
     if let Some(dir) = recovery_dir() {
         let _ = fs::remove_file(dir.join(CONTENT_FILE));
         let _ = fs::remove_file(dir.join(META_FILE));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn original_newer_than_recovery_invalidates_stale_snapshot() {
+        let recovery = SystemTime::UNIX_EPOCH + Duration::from_secs(100);
+        let newer = recovery + Duration::from_secs(5);
+        let older = recovery - Duration::from_secs(5);
+        assert!(!original_is_newer(recovery, recovery));
+        assert!(original_is_newer(newer, recovery));
+        assert!(!original_is_newer(older, recovery));
     }
 }

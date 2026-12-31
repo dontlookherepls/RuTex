@@ -49,11 +49,31 @@ The flake also configures the cache automatically; pass `--accept-flake-config` 
 
 `nix flake update` and a rebuild install new versions.
 
+## Features
+
+- LaTeX editor with syntax highlighting, smooth cursor, selection toolbar and clickable diagnostics.
+- PDF preview rendered off the UI thread, with synced scroll position and SyncTeX forward/inverse search.
+- Cancellable `latexmk` builds in isolated temporary directories.
+- Automatic saving, atomic writes and crash-recovery snapshots.
+- Persistent settings, last session/file/folder, window size and recent files.
+- Italian translation via gettext (`po/it.po`).
+
 ## Development
 
 ```sh
 nix develop
-cargo run
+cargo run --release
+```
+
+Useful checks:
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --locked --all-targets -- -D warnings
+cargo test --workspace --locked --all-targets
+./scripts/check-i18n.sh
+./scripts/check-idle-cpu.sh
+./scripts/update-translations.sh
 ```
 
 ## License

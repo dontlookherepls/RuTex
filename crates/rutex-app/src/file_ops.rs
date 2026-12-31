@@ -6,8 +6,17 @@ use sourceview5::prelude::*;
 
 const SAVE_CHUNK_CHARS: i32 = 64 * 1024;
 
+#[cfg(test)]
 pub fn write_file_atomically(
     path: &Path,
+    write: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    write_file_atomically_with_mode(path, None, write)
+}
+
+fn write_file_atomically_with_mode(
+    path: &Path,
+    mode: Option<u32>,
     write: impl FnOnce(&mut fs::File) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
     let parent = path
@@ -21,11 +30,26 @@ pub fn write_file_atomically(
     let temp_path = parent.join(format!(".{file_name}.{}.tmp", std::process::id()));
 
     let result = (|| -> std::io::Result<()> {
-        let mut file = fs::File::create(&temp_path)?;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        if let Some(mode) = mode {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(mode);
+        }
+        let mut file = options.open(&temp_path)?;
         write(&mut file)?;
         file.flush()?;
         drop(file);
-        if let Ok(metadata) = fs::metadata(path) {
+        if let Some(mode) = mode {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = fs::set_permissions(&temp_path, fs::Permissions::from_mode(mode));
+            }
+            #[cfg(not(unix))]
+            let _ = mode;
+        } else if let Ok(metadata) = fs::metadata(path) {
             let _ = fs::set_permissions(&temp_path, metadata.permissions());
         }
         fs::rename(&temp_path, path)
@@ -38,9 +62,24 @@ pub fn write_file_atomically(
 }
 
 pub fn write_buffer_to_file(buffer: &sourceview5::Buffer, path: &Path) -> std::io::Result<()> {
+    write_buffer_to_file_with_mode(buffer, path, None)
+}
+
+pub fn write_buffer_to_recovery_file(
+    buffer: &sourceview5::Buffer,
+    path: &Path,
+) -> std::io::Result<()> {
+    write_buffer_to_file_with_mode(buffer, path, Some(0o600))
+}
+
+fn write_buffer_to_file_with_mode(
+    buffer: &sourceview5::Buffer,
+    path: &Path,
+    mode: Option<u32>,
+) -> std::io::Result<()> {
     // Stream to a temporary sibling file and atomically rename it into place so
     // an interrupted save never truncates an existing document.
-    write_file_atomically(path, |file| {
+    write_file_atomically_with_mode(path, mode, |file| {
         let end_offset = buffer.end_iter().offset();
         let mut offset = buffer.start_iter().offset();
         while offset < end_offset {

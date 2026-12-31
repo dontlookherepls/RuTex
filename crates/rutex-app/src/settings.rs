@@ -22,6 +22,7 @@ pub struct AppSettings {
     pub word_wrap: bool,
     pub match_theme: bool,
     pub pdf_zoom: f64,
+    pub pdf_fit_width: bool,
     pub paned_position: i32,
     pub window_width: i32,
     pub window_height: i32,
@@ -40,6 +41,7 @@ impl AppSettings {
             word_wrap: true,
             match_theme: true,
             pdf_zoom: DEFAULT_PDF_ZOOM,
+            pdf_fit_width: true,
             paned_position: 0,
             window_width: 1100,
             window_height: 720,
@@ -84,6 +86,11 @@ impl AppSettings {
                         && parsed.is_finite()
                     {
                         settings.pdf_zoom = parsed.clamp(MIN_PDF_ZOOM, MAX_PDF_ZOOM);
+                    }
+                }
+                "pdf_fit_width" => {
+                    if let Ok(parsed) = value.parse::<bool>() {
+                        settings.pdf_fit_width = parsed;
                     }
                 }
                 "paned_position" => {
@@ -147,11 +154,12 @@ impl AppSettings {
 
     pub fn serialize(&self) -> String {
         let mut text = format!(
-            "dark_editor={}\nword_wrap={}\nmatch_theme={}\npdf_zoom={:.4}\npaned_position={}\nwindow_width={}\nwindow_height={}\nwindow_maximized={}\nlast_cursor_line={}\nlast_cursor_col={}\nlast_file={}\nlast_folder={}\n",
+            "dark_editor={}\nword_wrap={}\nmatch_theme={}\npdf_zoom={:.4}\npdf_fit_width={}\npaned_position={}\nwindow_width={}\nwindow_height={}\nwindow_maximized={}\nlast_cursor_line={}\nlast_cursor_col={}\nlast_file={}\nlast_folder={}\n",
             self.dark_editor,
             self.word_wrap,
             self.match_theme,
             self.pdf_zoom.clamp(MIN_PDF_ZOOM, MAX_PDF_ZOOM),
+            self.pdf_fit_width,
             self.paned_position.max(0),
             self.window_width.max(320),
             self.window_height.max(240),
@@ -263,6 +271,7 @@ mod tests {
             word_wrap: false,
             match_theme: false,
             pdf_zoom: 1.75,
+            pdf_fit_width: false,
             paned_position: 420,
             window_width: 1400,
             window_height: 900,
@@ -278,6 +287,7 @@ mod tests {
         assert_eq!(parsed.word_wrap, settings.word_wrap);
         assert_eq!(parsed.match_theme, settings.match_theme);
         assert!((parsed.pdf_zoom - settings.pdf_zoom).abs() < 0.001);
+        assert_eq!(parsed.pdf_fit_width, settings.pdf_fit_width);
         assert_eq!(parsed.paned_position, settings.paned_position);
         assert_eq!(parsed.window_width, settings.window_width);
         assert_eq!(parsed.window_height, settings.window_height);

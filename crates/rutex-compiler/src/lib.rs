@@ -81,14 +81,47 @@ pub enum CompileError {
     Finalize(String),
 }
 
-fn temp_build_dir() -> io::Result<PathBuf> {
-    let nonce = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .unwrap_or_default();
-    let dir = std::env::temp_dir().join(format!("rutex-build-{}-{nonce}", std::process::id()));
-    fs::create_dir_all(&dir)?;
-    Ok(dir)
+struct TempBuildDir {
+    path: PathBuf,
+}
+
+impl TempBuildDir {
+    fn create() -> io::Result<Self> {
+        let base_nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or_default();
+        for attempt in 0..32u32 {
+            let nonce = base_nonce.wrapping_add(u128::from(attempt));
+            let path =
+                std::env::temp_dir().join(format!("rutex-build-{}-{nonce}", std::process::id()));
+            let mut builder = fs::DirBuilder::new();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            match builder.create(&path) {
+                Ok(()) => return Ok(Self { path }),
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(err) => return Err(err),
+            }
+        }
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "could not create unique temporary build directory",
+        ))
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for TempBuildDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
 }
 
 fn copy_file_atomic(source: &Path, destination: &Path) -> io::Result<()> {
@@ -136,10 +169,19 @@ where
         .file_name()
         .unwrap_or_else(|| options.tex_file.as_os_str());
 
-    let (build_dir, cleanup_build_dir) = match &options.output_dir {
-        Some(dir) if dir.is_absolute() => (dir.clone(), false),
-        Some(dir) => (work_dir.join(dir), false),
-        None => (temp_build_dir()?, true),
+    let temp_build_dir = if options.output_dir.is_none() {
+        Some(TempBuildDir::create()?)
+    } else {
+        None
+    };
+    let cleanup_build_dir = temp_build_dir.is_some();
+    let build_dir = match &options.output_dir {
+        Some(dir) if dir.is_absolute() => dir.clone(),
+        Some(dir) => work_dir.join(dir),
+        None => temp_build_dir
+            .as_ref()
+            .map(|guard| guard.path().to_path_buf())
+            .unwrap_or_default(),
     };
 
     let mut cmd = Command::new("latexmk");
@@ -162,15 +204,7 @@ where
     #[cfg(unix)]
     cmd.process_group(0);
 
-    let mut child = match cmd.spawn() {
-        Ok(child) => child,
-        Err(err) => {
-            if cleanup_build_dir {
-                let _ = fs::remove_dir_all(&build_dir);
-            }
-            return Err(CompileError::Spawn(err));
-        }
-    };
+    let mut child = cmd.spawn()?;
 
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
@@ -229,15 +263,13 @@ where
     if cancelled || cancel.is_cancelled() {
         #[cfg(unix)]
         if let Some(pid) = child.id() {
-            unsafe {
-                kill(-(pid as i32), 9);
+            let result = unsafe { kill(-(pid as i32), 9) };
+            if result != 0 {
+                eprintln!("rutex-compiler: failed to kill process group {pid}");
             }
         }
         let _ = child.kill().await;
         let _ = child.wait().await;
-        if cleanup_build_dir {
-            let _ = fs::remove_dir_all(&build_dir);
-        }
         return Ok(CompileResult {
             success: false,
             cancelled: true,
@@ -250,9 +282,6 @@ where
     let status = match child.wait().await {
         Ok(status) => status,
         Err(err) => {
-            if cleanup_build_dir {
-                let _ = fs::remove_dir_all(&build_dir);
-            }
             return Err(CompileError::Spawn(err));
         }
     };
@@ -305,9 +334,7 @@ where
         }
     }
 
-    if cleanup_build_dir {
-        let _ = fs::remove_dir_all(&build_dir);
-    }
+    drop(temp_build_dir);
     if let Some(err) = finalize_error {
         return Err(CompileError::Finalize(err));
     }
@@ -371,14 +398,31 @@ mod tests {
     }
 
     #[test]
+    fn temp_build_dir_is_private_and_removed_on_drop() {
+        let path = {
+            let guard = TempBuildDir::create().unwrap();
+            let path = guard.path().to_path_buf();
+            assert!(path.is_dir());
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+                assert_eq!(mode, 0o700);
+            }
+            path
+        };
+        assert!(!path.exists());
+    }
+
+    #[test]
     fn copy_file_atomic_replaces_destination() {
-        let dir = temp_build_dir().unwrap();
+        let guard = TempBuildDir::create().unwrap();
+        let dir = guard.path();
         let source = dir.join("source.pdf");
         let destination = dir.join("dest.pdf");
         fs::write(&source, b"new").unwrap();
         fs::write(&destination, b"old").unwrap();
         copy_file_atomic(&source, &destination).unwrap();
         assert_eq!(fs::read(&destination).unwrap(), b"new");
-        let _ = fs::remove_dir_all(&dir);
     }
 }

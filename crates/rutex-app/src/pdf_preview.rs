@@ -471,8 +471,9 @@ fn render_page_pixels(
     let zoom = f64::from_bits(key.zoom_bits);
     let mut render_scale = zoom * key.scale_factor.max(1) as f64;
     let pixels = page_w * render_scale * page_h * render_scale;
-    if pixels > MAX_RENDER_PIXELS {
-        render_scale *= (MAX_RENDER_PIXELS / pixels).sqrt();
+    let render_budget = MAX_RENDER_PIXELS / f64::from(key.scale_factor.max(1)).sqrt();
+    if pixels > render_budget {
+        render_scale *= (render_budget / pixels).sqrt();
     }
 
     let surf_w = (page_w * render_scale).ceil().max(1.0) as i32;
@@ -1173,13 +1174,19 @@ impl SimpleComponent for PdfPreview {
                 self.scroll_to_synctex(page, x, y);
             }
             PdfPreviewMsg::ZoomIn => {
+                self.settings
+                    .update(|settings| settings.pdf_fit_width = false);
                 self.set_zoom((self.zoom + ZOOM_STEP).min(MAX_ZOOM));
             }
             PdfPreviewMsg::ZoomOut => {
+                self.settings
+                    .update(|settings| settings.pdf_fit_width = false);
                 self.set_zoom((self.zoom - ZOOM_STEP).max(MIN_ZOOM));
             }
             PdfPreviewMsg::ZoomFitWidth => {
                 if let Some(zoom) = self.fit_to_width_zoom() {
+                    self.settings
+                        .update(|settings| settings.pdf_fit_width = true);
                     self.set_zoom(zoom);
                 }
             }
@@ -1295,11 +1302,20 @@ impl PdfPreview {
         match result {
             Ok(page_sizes) => {
                 let n = page_sizes.len();
-                let (w, h, target_scroll) = {
+                {
                     let mut state = self.state.borrow_mut();
                     state.page_sizes = page_sizes;
                     state.zoom = self.zoom;
                     state.pdf_path = Some(pending.path.clone());
+                }
+                if self.settings.get().pdf_fit_width
+                    && let Some(zoom) = self.fit_to_width_zoom()
+                {
+                    self.zoom = zoom;
+                    self.state.borrow_mut().zoom = zoom;
+                }
+                let (w, h, target_scroll) = {
+                    let state = self.state.borrow();
                     let dims = state.content_dimensions();
                     let target_scroll = previous_anchor.map(|anchor| {
                         scroll_offset_for_anchor(&state.page_sizes, state.zoom, anchor)
@@ -1355,7 +1371,8 @@ impl PdfPreview {
             }
             let page_width = state.page_sizes[index].0;
             let page_draw_width = page_width * state.zoom;
-            let page_x = ((f64::from(self.content_size.0) - page_draw_width) / 2.0).max(CANVAS_PAD);
+            let canvas_width = f64::from(self.drawing_area.width().max(self.content_size.0));
+            let page_x = ((canvas_width - page_draw_width) / 2.0).max(CANVAS_PAD);
             let target = (
                 page_y + y.max(0.0) * state.zoom,
                 page_x + x.max(0.0) * state.zoom,
