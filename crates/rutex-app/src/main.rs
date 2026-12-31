@@ -30,7 +30,7 @@ use source_control::{GitConnectRequest, SourceControl};
 use sourceview5::prelude::*;
 use style::load_app_css;
 
-const APP_VERSION: &str = "alpha 0.1.3";
+const APP_VERSION: &str = "alpha 0.1.4";
 const PANEL_ANIMATION_MS: u32 = 220;
 const SIDEBAR_ICON_ANIMATION_MS: u32 = 170;
 const OPEN_LOADING_DELAY_MS: u64 = 300;
@@ -1453,7 +1453,7 @@ impl Component for App {
                     .copyright("© 2026 RuTex Contributors")
                     .license_type(gtk::License::Gpl30)
                     .release_notes_version(APP_VERSION)
-                    .release_notes("<p>Improved Git source control reliability, streaming file loads and PDF memory handling, and added a Nautilus-style animated project sidebar.</p>")
+                    .release_notes("<p>Added a resizable, smoother folder sidebar, PDF visibility toggle and improved file tree sorting, custom editor themes with highlighted LaTeX commands, and automatic terminal opening only on compile errors.</p>")
                     .build();
                 dialog.present(Some(root));
             }
