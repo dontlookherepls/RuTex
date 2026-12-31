@@ -135,7 +135,7 @@ pub fn install_selection_toolbar(view: &sourceview5::View, buffer: &sourceview5:
 
 impl SelectionToolbar {
     fn focus_is_inside_toolbar(&self) -> bool {
-        let Some(root) = self.popover.root() else {
+        let Some(root) = self.toolbar.root() else {
             return false;
         };
         let Ok(window) = root.downcast::<gtk::Window>() else {
@@ -157,6 +157,7 @@ impl SelectionToolbar {
     fn new(view: &sourceview5::View, buffer: &sourceview5::Buffer) -> Self {
         let popover = gtk::Popover::new();
         popover.set_has_arrow(false);
+        popover.set_autohide(false);
         popover.set_position(gtk::PositionType::Top);
         popover.add_css_class("selection-popover");
 
@@ -251,19 +252,22 @@ impl SelectionToolbar {
     }
 
     fn show_at(&self, rect: gdk::Rectangle) {
-        let mut state = self.state.borrow_mut();
-        if state.visible && !state.hiding && self.popover.is_visible() {
-            drop(state);
-            self.popover.set_pointing_to(Some(&rect));
-            return;
-        }
+        let generation = {
+            let mut state = self.state.borrow_mut();
+            if state.visible && !state.hiding && self.popover.is_visible() {
+                drop(state);
+                self.popover.set_pointing_to(Some(&rect));
+                return;
+            }
 
-        state.visible = true;
-        state.hiding = false;
-        state.generation = state.generation.wrapping_add(1);
-        if let Some(previous) = state.animation.take() {
-            previous.pause();
-        }
+            state.visible = true;
+            state.hiding = false;
+            state.generation = state.generation.wrapping_add(1);
+            if let Some(previous) = state.animation.take() {
+                previous.pause();
+            }
+            state.generation
+        };
 
         if !animations_enabled() {
             self.set_progress(1.0);
@@ -280,43 +284,56 @@ impl SelectionToolbar {
             self.popover.popup();
         }
 
+        let still_showing = {
+            let state = self.state.borrow();
+            state.visible && !state.hiding && state.generation == generation
+        };
+        if !still_showing {
+            return;
+        }
+
         let target = animation_target(&self.fixed, &self.toolbar);
         let animation = adw::TimedAnimation::new(&self.fixed, 0.0, 1.0, SHOW_DURATION_MS, target);
         animation.set_easing(adw::Easing::EaseOutCubic);
         animation.play();
-        state.animation = Some(animation);
+        let mut state = self.state.borrow_mut();
+        if state.visible && !state.hiding && state.generation == generation {
+            state.animation = Some(animation);
+        }
     }
 
     fn hide(&self) {
-        let mut state = self.state.borrow_mut();
-        if !state.visible || state.hiding {
-            return;
-        }
-        if !self.popover.is_visible() {
-            state.visible = false;
-            state.hiding = false;
-            return;
-        }
+        let generation = {
+            let mut state = self.state.borrow_mut();
+            if !state.visible || state.hiding {
+                return;
+            }
+            if !self.popover.is_visible() {
+                state.visible = false;
+                state.hiding = false;
+                return;
+            }
 
-        if !animations_enabled() {
-            state.visible = false;
-            state.hiding = false;
+            if !animations_enabled() {
+                state.visible = false;
+                state.hiding = false;
+                state.generation = state.generation.wrapping_add(1);
+                if let Some(previous) = state.animation.take() {
+                    previous.pause();
+                }
+                drop(state);
+                self.set_progress(0.0);
+                self.popover.popdown();
+                return;
+            }
+
+            state.hiding = true;
             state.generation = state.generation.wrapping_add(1);
             if let Some(previous) = state.animation.take() {
                 previous.pause();
             }
-            drop(state);
-            self.set_progress(0.0);
-            self.popover.popdown();
-            return;
-        }
-
-        state.hiding = true;
-        state.generation = state.generation.wrapping_add(1);
-        let generation = state.generation;
-        if let Some(previous) = state.animation.take() {
-            previous.pause();
-        }
+            state.generation
+        };
 
         let target = animation_target(&self.fixed, &self.toolbar);
         let animation = adw::TimedAnimation::new(&self.fixed, 1.0, 0.0, HIDE_DURATION_MS, target);
@@ -344,7 +361,10 @@ impl SelectionToolbar {
         });
 
         animation.play();
-        state.animation = Some(animation);
+        let mut state = self.state.borrow_mut();
+        if state.hiding && state.generation == generation {
+            state.animation = Some(animation);
+        }
     }
 
     fn set_progress(&self, progress: f64) {

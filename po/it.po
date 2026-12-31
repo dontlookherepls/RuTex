@@ -457,7 +457,7 @@ msgid "LaTeX Files (*.tex)"
 msgstr "File LaTeX (*.tex)"
 
 #: crates/rutex-app/src/app/helpers.rs:33
-#: crates/rutex-app/src/selection_toolbar.rs:474
+#: crates/rutex-app/src/selection_toolbar.rs:494
 msgid "All Files"
 msgstr "Tutti i file"
 
@@ -751,51 +751,51 @@ msgstr "Impossibile avviare il renderer PDF"
 msgid "Failed to load PDF"
 msgstr "Caricamento PDF fallito"
 
-#: crates/rutex-app/src/selection_toolbar.rs:170
+#: crates/rutex-app/src/selection_toolbar.rs:171
 msgid "Bold"
 msgstr "Grassetto"
 
-#: crates/rutex-app/src/selection_toolbar.rs:171
+#: crates/rutex-app/src/selection_toolbar.rs:172
 msgid "Wrap selection in \\textbf{…}"
 msgstr "Avvolgi la selezione in \\textbf{…}"
 
-#: crates/rutex-app/src/selection_toolbar.rs:179
+#: crates/rutex-app/src/selection_toolbar.rs:180
 msgid "Italic"
 msgstr "Corsivo"
 
-#: crates/rutex-app/src/selection_toolbar.rs:180
+#: crates/rutex-app/src/selection_toolbar.rs:181
 msgid "Wrap selection in \\textit{…}"
 msgstr "Avvolgi la selezione in \\textit{…}"
 
-#: crates/rutex-app/src/selection_toolbar.rs:188
+#: crates/rutex-app/src/selection_toolbar.rs:189
 msgid "Underline"
 msgstr "Sottolineato"
 
-#: crates/rutex-app/src/selection_toolbar.rs:189
+#: crates/rutex-app/src/selection_toolbar.rs:190
 msgid "Wrap selection in \\underline{…}"
 msgstr "Avvolgi la selezione in \\underline{…}"
 
-#: crates/rutex-app/src/selection_toolbar.rs:202
+#: crates/rutex-app/src/selection_toolbar.rs:203
 msgid "Insert link"
 msgstr "Inserisci link"
 
-#: crates/rutex-app/src/selection_toolbar.rs:203
+#: crates/rutex-app/src/selection_toolbar.rs:204
 msgid "Wrap selection in \\href{URL}{…}"
 msgstr "Avvolgi la selezione in \\href{URL}{…}"
 
-#: crates/rutex-app/src/selection_toolbar.rs:429
+#: crates/rutex-app/src/selection_toolbar.rs:449
 msgid "Insert image (\\includegraphics{…})"
 msgstr "Inserisci immagine (\\includegraphics{…})"
 
-#: crates/rutex-app/src/selection_toolbar.rs:430
+#: crates/rutex-app/src/selection_toolbar.rs:450
 msgid "Insert image"
 msgstr "Inserisci immagine"
 
-#: crates/rutex-app/src/selection_toolbar.rs:443
+#: crates/rutex-app/src/selection_toolbar.rs:463
 msgid "Insert Image"
 msgstr "Inserisci immagine"
 
-#: crates/rutex-app/src/selection_toolbar.rs:467
+#: crates/rutex-app/src/selection_toolbar.rs:487
 msgid "Image Files"
 msgstr "File immagine"
 

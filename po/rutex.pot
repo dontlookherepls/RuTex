@@ -452,7 +452,7 @@ msgid "LaTeX Files (*.tex)"
 msgstr ""
 
 #: crates/rutex-app/src/app/helpers.rs:33
-#: crates/rutex-app/src/selection_toolbar.rs:474
+#: crates/rutex-app/src/selection_toolbar.rs:494
 msgid "All Files"
 msgstr ""
 
@@ -741,51 +741,51 @@ msgstr ""
 msgid "Failed to load PDF"
 msgstr ""
 
-#: crates/rutex-app/src/selection_toolbar.rs:170
+#: crates/rutex-app/src/selection_toolbar.rs:171
 msgid "Bold"
 msgstr ""
 
-#: crates/rutex-app/src/selection_toolbar.rs:171
+#: crates/rutex-app/src/selection_toolbar.rs:172
 msgid "Wrap selection in \\textbf{…}"
 msgstr ""
 
-#: crates/rutex-app/src/selection_toolbar.rs:179
+#: crates/rutex-app/src/selection_toolbar.rs:180
 msgid "Italic"
 msgstr ""
 
-#: crates/rutex-app/src/selection_toolbar.rs:180
+#: crates/rutex-app/src/selection_toolbar.rs:181
 msgid "Wrap selection in \\textit{…}"
 msgstr ""
 
-#: crates/rutex-app/src/selection_toolbar.rs:188
+#: crates/rutex-app/src/selection_toolbar.rs:189
 msgid "Underline"
 msgstr ""
 
-#: crates/rutex-app/src/selection_toolbar.rs:189
+#: crates/rutex-app/src/selection_toolbar.rs:190
 msgid "Wrap selection in \\underline{…}"
 msgstr ""
 
-#: crates/rutex-app/src/selection_toolbar.rs:202
+#: crates/rutex-app/src/selection_toolbar.rs:203
 msgid "Insert link"
 msgstr ""
 
-#: crates/rutex-app/src/selection_toolbar.rs:203
+#: crates/rutex-app/src/selection_toolbar.rs:204
 msgid "Wrap selection in \\href{URL}{…}"
 msgstr ""
 
-#: crates/rutex-app/src/selection_toolbar.rs:429
+#: crates/rutex-app/src/selection_toolbar.rs:449
 msgid "Insert image (\\includegraphics{…})"
 msgstr ""
 
-#: crates/rutex-app/src/selection_toolbar.rs:430
+#: crates/rutex-app/src/selection_toolbar.rs:450
 msgid "Insert image"
 msgstr ""
 
-#: crates/rutex-app/src/selection_toolbar.rs:443
+#: crates/rutex-app/src/selection_toolbar.rs:463
 msgid "Insert Image"
 msgstr ""
 
-#: crates/rutex-app/src/selection_toolbar.rs:467
+#: crates/rutex-app/src/selection_toolbar.rs:487
 msgid "Image Files"
 msgstr ""
 
