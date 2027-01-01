@@ -11,9 +11,10 @@
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     flake-utils.url = "github:numtide/flake-utils";
+    crane.url = "github:ipetkov/crane";
   };
 
-  outputs = { self, nixpkgs, flake-utils }:
+  outputs = { self, nixpkgs, flake-utils, crane }:
     let
       rutexModule = import ./nix/module.nix { inherit self; };
       perSystem = flake-utils.lib.eachDefaultSystem (system:
@@ -57,12 +58,13 @@
           pkgs.adwaita-icon-theme
         ];
 
-        rutex = pkgs.rustPlatform.buildRustPackage {
+        craneLib = crane.mkLib pkgs;
+
+        commonArgs = {
           pname = "rutex";
           version = "0.2.0-alpha";
           src = self;
-
-          cargoLock.lockFile = ./Cargo.lock;
+          strictDeps = true;
 
           nativeBuildInputs = with pkgs; [
             pkg-config
@@ -73,43 +75,70 @@
           ];
 
           buildInputs = runtimeLibs;
-
-          postInstall = ''
-            install -Dm644 data/org.rutex.RuTex.desktop \
-              $out/share/applications/org.rutex.RuTex.desktop
-            install -Dm644 data/org.rutex.RuTex.metainfo.xml \
-              $out/share/metainfo/org.rutex.RuTex.metainfo.xml
-            install -Dm644 data/icons/hicolor/scalable/apps/org.rutex.RuTex.svg \
-              $out/share/icons/hicolor/scalable/apps/org.rutex.RuTex.svg
-            install -Dm644 data/gtksourceview-5/styles/rutex-gtk-light.xml \
-              $out/share/gtksourceview-5/styles/rutex-gtk-light.xml
-            install -Dm644 data/gtksourceview-5/styles/rutex-gtk-dark.xml \
-              $out/share/gtksourceview-5/styles/rutex-gtk-dark.xml
-            install -Dm644 data/gtksourceview-5/styles/rutex-beige.xml \
-              $out/share/gtksourceview-5/styles/rutex-beige.xml
-            install -Dm644 LICENSE $out/share/licenses/rutex/LICENSE
-            mkdir -p $out/share/locale/it/LC_MESSAGES
-            msgfmt -o $out/share/locale/it/LC_MESSAGES/rutex.mo po/it.po
-          '';
-
-          preFixup = ''
-            gappsWrapperArgs+=(
-              --prefix PATH : ${pkgs.lib.makeBinPath [ texlive pkgs.git ]}
-            )
-          '';
-
-          meta = {
-            description = "A GNOME-native LaTeX editor written in Rust";
-            homepage = "https://github.com/dontlookherepls/RuTex";
-            license = pkgs.lib.licenses.gpl3Plus;
-            mainProgram = "rutex-app";
-            platforms = pkgs.lib.platforms.linux;
-          };
         };
+
+        # Compile third-party dependencies once; crane's dummy source keeps this
+        # derivation hash stable across application-only source changes.
+        cargoArtifacts = craneLib.buildDepsOnly commonArgs;
+
+        rutex = craneLib.buildPackage (
+          commonArgs
+          // {
+            inherit cargoArtifacts;
+
+            postInstall = ''
+              install -Dm644 data/org.rutex.RuTex.desktop \
+                $out/share/applications/org.rutex.RuTex.desktop
+              install -Dm644 data/org.rutex.RuTex.metainfo.xml \
+                $out/share/metainfo/org.rutex.RuTex.metainfo.xml
+              install -Dm644 data/icons/hicolor/scalable/apps/org.rutex.RuTex.svg \
+                $out/share/icons/hicolor/scalable/apps/org.rutex.RuTex.svg
+              install -Dm644 data/gtksourceview-5/styles/rutex-gtk-light.xml \
+                $out/share/gtksourceview-5/styles/rutex-gtk-light.xml
+              install -Dm644 data/gtksourceview-5/styles/rutex-gtk-dark.xml \
+                $out/share/gtksourceview-5/styles/rutex-gtk-dark.xml
+              install -Dm644 data/gtksourceview-5/styles/rutex-beige.xml \
+                $out/share/gtksourceview-5/styles/rutex-beige.xml
+              install -Dm644 LICENSE $out/share/licenses/rutex/LICENSE
+              mkdir -p $out/share/locale/it/LC_MESSAGES
+              msgfmt -o $out/share/locale/it/LC_MESSAGES/rutex.mo po/it.po
+            '';
+
+            preFixup = ''
+              gappsWrapperArgs+=(
+                --prefix PATH : ${pkgs.lib.makeBinPath [ texlive pkgs.git ]}
+              )
+            '';
+
+            meta = {
+              description = "A GNOME-native LaTeX editor written in Rust";
+              homepage = "https://github.com/dontlookherepls/RuTex";
+              license = pkgs.lib.licenses.gpl3Plus;
+              mainProgram = "rutex-app";
+              platforms = pkgs.lib.platforms.linux;
+            };
+          }
+        );
       in
       {
         packages.default = rutex;
         packages.rutex = rutex;
+        packages.rutex-deps = cargoArtifacts;
+
+        checks = {
+          inherit rutex;
+          rutex-clippy = craneLib.cargoClippy (
+            commonArgs
+            // {
+              inherit cargoArtifacts;
+              nativeBuildInputs = commonArgs.nativeBuildInputs ++ [ pkgs.clippy ];
+              cargoClippyExtraArgs = "--workspace --all-targets -- --deny warnings";
+            }
+          );
+          rutex-fmt = craneLib.cargoFmt {
+            inherit (commonArgs) src;
+          };
+        };
 
         apps.default = flake-utils.lib.mkApp {
           drv = rutex;

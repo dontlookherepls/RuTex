@@ -48,28 +48,30 @@ jobs:
       - name: Cache Cargo target
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('Cargo.lock', 'flake.lock') }}
+          path: |
+            target/debug
+            target/.rustc_info.json
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('Cargo.lock', 'flake.lock') }}
           restore-keys: |
-            ${{ runner.os }}-cargo-
+            ${{ runner.os }}-${{ runner.arch }}-cargo-
 
-      - name: Build RuTex
+      - name: Build and test RuTex
         run: nix build .# -L
 
-      - name: Push RuTex build to Cachix
+      - name: Push RuTex build and deps to Cachix
         if: steps.cachix.outputs.enabled == 'true'
         env:
           CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
-        run: cachix push rutex "$(readlink -f result)"
+        run: |
+          cachix push rutex "$(readlink -f result)"
+          deps_path="$(nix build .#rutex-deps --no-link --print-out-paths)"
+          cachix push rutex "$deps_path"
 
       - name: Check formatting
-        run: nix develop -c cargo fmt --all --check
+        run: nix build .#checks.x86_64-linux.rutex-fmt -L
 
       - name: Run Clippy
-        run: nix develop -c cargo clippy --workspace --locked --all-targets -- -D warnings
-
-      - name: Run tests
-        run: nix develop -c cargo test --workspace --locked --all-targets
+        run: nix build .#checks.x86_64-linux.rutex-clippy -L
 
       - name: Stress Git credential tests
         run: nix develop -c ./scripts/check-git-tests-stress.sh

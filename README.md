@@ -77,8 +77,10 @@ nix develop --accept-flake-config
 cachix use rutex
 ```
 
-CI pushes successful `rutex` builds to Cachix using the `CACHIX_AUTH_TOKEN`
-secret; use a Cachix token scoped only to the `rutex` cache.
+CI pushes successful `rutex` builds and the reusable `rutex-deps` dependency
+artifacts to Cachix using the `CACHIX_AUTH_TOKEN` secret; use a Cachix token
+scoped only to the `rutex` cache. The package is built with `crane` so
+dependency compilation is cached separately from application source changes.
 
 For fast iteration use `cargo check -p rutex-app` or
 `cargo clippy -p rutex-app --bin rutex-app`; reserve `--release` builds for
