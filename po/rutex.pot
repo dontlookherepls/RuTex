@@ -18,683 +18,24 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
 
-#: crates/rutex-app/src/app/compile.rs:16
-msgid "Input file not found"
-msgstr ""
-
-#: crates/rutex-app/src/app/compile.rs:19
-msgid "latexmk is not installed or not available on PATH."
-msgstr ""
-
-#: crates/rutex-app/src/app/compile.rs:21
-msgid "Failed to start latexmk"
-msgstr ""
-
-#: crates/rutex-app/src/app/compile.rs:22
-msgid "Failed to read latexmk output"
-msgstr ""
-
-#: crates/rutex-app/src/app/compile.rs:24
-msgid "Failed to finalize build output"
-msgstr ""
-
-#: crates/rutex-app/src/app/compile.rs:76
-msgid "Compiling with latexmk…"
-msgstr ""
-
-#: crates/rutex-app/src/app/compile.rs:108
-#: crates/rutex-app/src/app/component.rs:1510
-msgid "Compilation cancelled"
-msgstr ""
-
-#: crates/rutex-app/src/app/compile.rs:115
-msgid "Compilation timed out"
-msgstr ""
-
-#: crates/rutex-app/src/app/compile.rs:122
-msgid "Compilation succeeded"
-msgstr ""
-
-#: crates/rutex-app/src/app/compile.rs:129
-msgid "latexmk failed (exit code)"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:61
-#: crates/rutex-app/src/app/component.rs:804 crates/rutex-app/src/menu.rs:30
-msgid "Main Menu"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:182
-msgid "Terminal"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:192
-#: crates/rutex-app/src/app/component.rs:808
-msgid "Close Terminal"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:227
-msgid "Toggle Project Files (Ctrl+Shift+E)"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:253
-msgid "folder"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:261
-msgid "Toggle Git / Source Control (Ctrl+Shift+G)"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:309
-msgid "Ln"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:311
-msgid "Col"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:323
-#: crates/rutex-app/src/app/component.rs:812
-msgid "Toggle Terminal"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:333
-msgid "Cancel compilation"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:335
-msgid "Compile (Ctrl+B / F5)"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:362
-msgid "cancel"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:364
-msgid "compile"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:741
-#: crates/rutex-app/src/file_tree.rs:152
-msgid "Ready"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:1132
-msgid "File not found"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:1164
-msgid "Open Project Folder"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:1297
-msgid "Opening file…"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:1340
-msgid "Save LaTeX Document"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:1383
-msgid "Save file before compiling…"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:1391
-msgid "Cancelling compilation…"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:1427
-msgid "Disconnecting…"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:1436
-msgid "Pulling changes…"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:1446
-#: crates/rutex-app/src/app/component.rs:1458
-#: crates/rutex-app/src/app/files.rs:390
-msgid "Pushing changes…"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:1514
-msgid "Compilation failed"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:1533
-msgid "Compilation Succeeded"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:1535
-msgid "Compilation Failed"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:1582
-#: crates/rutex-app/src/app/component.rs:1604
-msgid "SyncTeX error"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:1622
-msgid "Failed to recover document"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:1692
-msgid "Connected to Git repository"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:1696
-msgid "Disconnected from Git remote"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:1699
-msgid "Pulled changes from origin"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:1702
-msgid "Pushed changes to origin"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:1718
-msgid "Git operation cancelled"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:1727
-#: crates/rutex-app/src/app/component.rs:1733
-msgid "Git operation timed out"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:1735
-msgid "Git"
-msgstr ""
-
-#: crates/rutex-app/src/app/component.rs:1735
-msgid "failed"
-msgstr ""
-
-#: crates/rutex-app/src/app/dialogs.rs:25
-msgid "Opening File…"
-msgstr ""
-
-#: crates/rutex-app/src/app/dialogs.rs:47
-msgid "Opening File"
-msgstr ""
-
-#: crates/rutex-app/src/app/dialogs.rs:93
-msgid "Commit message"
-msgstr ""
-
-#: crates/rutex-app/src/app/dialogs.rs:96
-msgid "Commit and Push?"
-msgstr ""
-
-#: crates/rutex-app/src/app/dialogs.rs:97
-msgid "Select the files to include in the commit and push:"
-msgstr ""
-
-#: crates/rutex-app/src/app/dialogs.rs:102
-#: crates/rutex-app/src/app/dialogs.rs:180
-#: crates/rutex-app/src/app/dialogs.rs:215
-#: crates/rutex-app/src/app/dialogs.rs:290
-msgid "Cancel"
-msgstr ""
-
-#: crates/rutex-app/src/app/dialogs.rs:103
-msgid "Commit and Push"
-msgstr ""
-
-#: crates/rutex-app/src/app/dialogs.rs:159
-#: crates/rutex-app/src/app/dialogs.rs:170
-msgid "Username (optional)"
-msgstr ""
-
-#: crates/rutex-app/src/app/dialogs.rs:162
-msgid "Personal access token / password (optional)"
-msgstr ""
-
-#: crates/rutex-app/src/app/dialogs.rs:168
-msgid "Repository URL"
-msgstr ""
-
-#: crates/rutex-app/src/app/dialogs.rs:169
-msgid "Branch"
-msgstr ""
-
-#: crates/rutex-app/src/app/dialogs.rs:171
-msgid "Access token (optional)"
-msgstr ""
-
-#: crates/rutex-app/src/app/dialogs.rs:174
-msgid "Connect Git Repository"
-msgstr ""
-
-#: crates/rutex-app/src/app/dialogs.rs:175
-msgid ""
-"Enter the URL of your repository. For private repositories over HTTPS, add "
-"your username and a personal access token or app password."
-msgstr ""
-
-#: crates/rutex-app/src/app/dialogs.rs:181
-msgid "Connect"
-msgstr ""
-
-#: crates/rutex-app/src/app/dialogs.rs:210
-msgid "Disconnect Repository?"
-msgstr ""
-
-#: crates/rutex-app/src/app/dialogs.rs:211
-msgid ""
-"This removes the origin remote from the project. Your local files and commit "
-"history are kept."
-msgstr ""
-
-#: crates/rutex-app/src/app/dialogs.rs:216
-#: crates/rutex-app/src/source_control.rs:193
-msgid "Disconnect"
-msgstr ""
-
-#: crates/rutex-app/src/app/dialogs.rs:251
-msgid "Open LaTeX Document"
-msgstr ""
-
-#: crates/rutex-app/src/app/dialogs.rs:284
-msgid "Save Changes?"
-msgstr ""
-
-#: crates/rutex-app/src/app/dialogs.rs:285
-msgid "Unsaved changes in "
-msgstr ""
-
-#: crates/rutex-app/src/app/dialogs.rs:291
-#: crates/rutex-app/src/app/dialogs.rs:339
-msgid "Discard"
-msgstr ""
-
-#: crates/rutex-app/src/app/dialogs.rs:292 crates/rutex-app/src/menu.rs:62
-msgid "Save"
-msgstr ""
-
-#: crates/rutex-app/src/app/dialogs.rs:329
-#: crates/rutex-app/src/app/helpers.rs:62
-msgid "Untitled.tex"
-msgstr ""
-
-#: crates/rutex-app/src/app/dialogs.rs:331
-msgid "Recover unsaved document?"
-msgstr ""
-
-#: crates/rutex-app/src/app/dialogs.rs:334
-msgid "An unsaved recovery snapshot was found for"
-msgstr ""
-
-#: crates/rutex-app/src/app/dialogs.rs:340
-msgid "Recover"
-msgstr ""
-
-#: crates/rutex-app/src/app/files.rs:94
-msgid "Opened file"
-msgstr ""
-
-#: crates/rutex-app/src/app/files.rs:126
-msgid "Cannot open binary file as text"
-msgstr ""
-
-#: crates/rutex-app/src/app/files.rs:128
-msgid "Failed to open file"
-msgstr ""
-
-#: crates/rutex-app/src/app/files.rs:195
-msgid "Recent Files"
-msgstr ""
-
-#: crates/rutex-app/src/app/files.rs:275
-msgid "File changed on disk; recovery snapshot saved"
-msgstr ""
-
-#: crates/rutex-app/src/app/files.rs:291 crates/rutex-app/src/app/files.rs:327
-#: crates/rutex-app/src/app/files.rs:400
-msgid "Failed to save file"
-msgstr ""
-
-#: crates/rutex-app/src/app/files.rs:340
-msgid "Saving…"
-msgstr ""
-
-#: crates/rutex-app/src/app/files.rs:367
-msgid "Saved"
-msgstr ""
-
-#: crates/rutex-app/src/app/files.rs:426
-msgid "Auto-saved"
-msgstr ""
-
-#: crates/rutex-app/src/app/files.rs:432
-msgid "Auto-save failed; recovery snapshot saved"
-msgstr ""
-
-#: crates/rutex-app/src/app/files.rs:449
-msgid "Recovery snapshot saved"
-msgstr ""
-
-#: crates/rutex-app/src/app/files.rs:497
-msgid "Recovered unsaved document"
-msgstr ""
-
-#: crates/rutex-app/src/app/files.rs:553
-msgid "Diagnostic file not found"
-msgstr ""
-
-#: crates/rutex-app/src/app/git.rs:19
-msgid ""
-"Git identity not configured. Set user.name and user.email with git config."
-msgstr ""
-
-#: crates/rutex-app/src/app/git.rs:27
-msgid ""
-"Git authentication failed. Check username, token and repository permissions."
-msgstr ""
-
-#: crates/rutex-app/src/app/git.rs:30
-msgid "Git found merge conflicts. Resolve them before pulling or pushing."
-msgstr ""
-
-#: crates/rutex-app/src/app/git.rs:33
-msgid "Not a Git repository."
-msgstr ""
-
-#: crates/rutex-app/src/app/git.rs:36
-msgid "Connect a Git repository first."
-msgstr ""
-
-#: crates/rutex-app/src/app/git.rs:39
-msgid "No upstream branch yet. Push once to set it, then pull."
-msgstr ""
-
-#: crates/rutex-app/src/app/git.rs:42 crates/rutex-app/src/app/git.rs:229
-msgid "Repository URL is required."
-msgstr ""
-
-#: crates/rutex-app/src/app/git.rs:45
-msgid "Git is not installed or not available on PATH."
-msgstr ""
-
-#: crates/rutex-app/src/app/git.rs:49
-msgid ""
-"Token authentication is only supported for HTTP(S) repositories; use SSH "
-"keys or a credential helper for this remote."
-msgstr ""
-
-#: crates/rutex-app/src/app/git.rs:53
-msgid "Folder does not exist"
-msgstr ""
-
-#: crates/rutex-app/src/app/git.rs:183
-msgid "Cancelling Git operation…"
-msgstr ""
-
-#: crates/rutex-app/src/app/git.rs:201
-msgid "Current file has unsaved changes and was not reloaded after"
-msgstr ""
-
-#: crates/rutex-app/src/app/git.rs:223 crates/rutex-app/src/app/git.rs:283
-msgid "Open a project folder first."
-msgstr ""
-
-#: crates/rutex-app/src/app/git.rs:249
-msgid "Connecting to repository…"
-msgstr ""
-
-#: crates/rutex-app/src/app/git.rs:297
-msgid "Could not save the current file before pushing."
-msgstr ""
-
-#: crates/rutex-app/src/app/helpers.rs:26
-msgid "LaTeX Files (*.tex)"
-msgstr ""
-
-#: crates/rutex-app/src/app/helpers.rs:33
-#: crates/rutex-app/src/selection_toolbar.rs:494
-msgid "All Files"
-msgstr ""
-
-#: crates/rutex-app/src/app/helpers.rs:247
-msgid "git"
-msgstr ""
-
-#: crates/rutex-app/src/app/synctex_actions.rs:30
-msgid "Save the document before using SyncTeX"
-msgstr ""
-
-#: crates/rutex-app/src/app/synctex_actions.rs:35
-msgid "Compile the document before using SyncTeX"
-msgstr ""
-
-#: crates/rutex-app/src/app/synctex_actions.rs:41
-msgid "No SyncTeX data for this document; recompile it"
-msgstr ""
-
-#: crates/rutex-app/src/app/synctex_actions.rs:50
-msgid "The PDF is older than the source; recompile before using SyncTeX"
-msgstr ""
-
-#: crates/rutex-app/src/file_tree.rs:89 crates/rutex-app/src/file_tree.rs:273
-msgid "No folder selected"
-msgstr ""
-
-#: crates/rutex-app/src/file_tree.rs:98
-msgid "Refresh Folder"
-msgstr ""
-
-#: crates/rutex-app/src/file_tree.rs:107 crates/rutex-app/src/file_tree.rs:196
-msgid "Hide PDF Files"
-msgstr ""
-
-#: crates/rutex-app/src/file_tree.rs:116
-msgid "Open Folder"
-msgstr ""
-
-#: crates/rutex-app/src/file_tree.rs:134
-msgid "Filter files…"
-msgstr ""
-
-#: crates/rutex-app/src/file_tree.rs:198
-msgid "Show PDF Files"
-msgstr ""
-
-#: crates/rutex-app/src/file_tree.rs:275
-#: crates/rutex-app/src/source_control.rs:126
-#: crates/rutex-app/src/source_control.rs:450
-msgid "No folder open"
-msgstr ""
-
-#: crates/rutex-app/src/file_tree.rs:302
-msgid "Scanning…"
-msgstr ""
-
-#: crates/rutex-app/src/file_tree.rs:362
-msgid "No matching files"
-msgstr ""
-
-#: crates/rutex-app/src/file_tree.rs:367
 msgid "0 matches"
 msgstr ""
 
-#: crates/rutex-app/src/file_tree.rs:371
 #, rust-format
-msgid "{count} match"
-msgid_plural "{count} matches"
+msgid "1 changed"
+msgid_plural "{count} changed"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/rutex-app/src/file_tree.rs:434
-msgid "No Folder Open"
-msgstr ""
-
-#: crates/rutex-app/src/file_tree.rs:437
-msgid "Open a folder to browse its files."
-msgstr ""
-
-#: crates/rutex-app/src/file_tree.rs:443
-msgid "Open Folder…"
-msgstr ""
-
-#: crates/rutex-app/src/file_tree.rs:466
-msgid "Empty folder"
-msgstr ""
-
-#: crates/rutex-app/src/file_tree.rs:955
-#, rust-format
-msgid "{count} folder"
-msgid_plural "{count} folders"
-msgstr[0] ""
-msgstr[1] ""
-
-#: crates/rutex-app/src/file_tree.rs:956 crates/rutex-app/src/main.rs:40
-#: crates/rutex-app/src/source_control.rs:793
-#, rust-format
-msgid "{count} file"
-msgid_plural "{count} files"
-msgstr[0] ""
-msgstr[1] ""
-
-#: crates/rutex-app/src/file_tree.rs:961
-msgid "Empty"
-msgstr ""
-
-#: crates/rutex-app/src/menu.rs:39
-msgid "Close Menu"
-msgstr ""
-
-#: crates/rutex-app/src/menu.rs:53
-msgid "File"
-msgstr ""
-
-#: crates/rutex-app/src/menu.rs:55
-msgid "Open…"
-msgstr ""
-
-#: crates/rutex-app/src/menu.rs:69
-msgid "Save As…"
-msgstr ""
-
-#: crates/rutex-app/src/menu.rs:81
-msgid "PDF"
-msgstr ""
-
-#: crates/rutex-app/src/menu.rs:83
-msgid "Compile"
-msgstr ""
-
-#: crates/rutex-app/src/menu.rs:90
-msgid "Reload PDF"
-msgstr ""
-
-#: crates/rutex-app/src/menu.rs:97
-msgid "Open PDF Externally"
-msgstr ""
-
-#: crates/rutex-app/src/menu.rs:104
-msgid "Show PDF in Folder"
-msgstr ""
-
-#: crates/rutex-app/src/menu.rs:111
-msgid "Go to PDF (SyncTeX)"
-msgstr ""
-
-#: crates/rutex-app/src/menu.rs:119
-msgid "Application"
-msgstr ""
-
-#: crates/rutex-app/src/menu.rs:121 crates/rutex-app/src/modal.rs:196
-#: crates/rutex-app/src/modal.rs:482
-msgid "Settings"
-msgstr ""
-
-#: crates/rutex-app/src/menu.rs:128 crates/rutex-app/src/modal.rs:197
-#: crates/rutex-app/src/modal.rs:575
-msgid "About RuTex"
-msgstr ""
-
-#: crates/rutex-app/src/modal.rs:199
-msgid "Dialog"
-msgstr ""
-
-#: crates/rutex-app/src/modal.rs:457
-msgid "Close"
-msgstr ""
-
-#: crates/rutex-app/src/modal.rs:490
-msgid "Editor"
-msgstr ""
-
-#: crates/rutex-app/src/modal.rs:491
-msgid "Configure how LaTeX text is displayed in the editor."
-msgstr ""
-
-#: crates/rutex-app/src/modal.rs:496
-msgid "Enable dark editor"
-msgstr ""
-
-#: crates/rutex-app/src/modal.rs:497
-msgid "Use the dark editor color scheme."
-msgstr ""
-
-#: crates/rutex-app/src/modal.rs:505
-msgid "Word wrap"
-msgstr ""
-
-#: crates/rutex-app/src/modal.rs:506
-msgid "Wrap long lines to fit the editor pane."
-msgstr ""
-
-#: crates/rutex-app/src/modal.rs:513
-msgid "Appearance"
-msgstr ""
-
-#: crates/rutex-app/src/modal.rs:514
-msgid "Match the PDF preview to the system theme."
-msgstr ""
-
-#: crates/rutex-app/src/modal.rs:519
-msgid "Match GTK colors"
-msgstr ""
-
-#: crates/rutex-app/src/modal.rs:520
-msgid "Tint the PDF preview using the current GTK theme colors."
-msgstr ""
-
-#: crates/rutex-app/src/modal.rs:593
-msgid "Version"
-msgstr ""
-
-#: crates/rutex-app/src/modal.rs:597
-msgid "RuTex Contributors"
-msgstr ""
-
-#: crates/rutex-app/src/modal.rs:601
 msgid "A GNOME-native LaTeX editor written in Rust."
 msgstr ""
 
-#: crates/rutex-app/src/modal.rs:611
-msgid "Website"
+msgid "About RuTex"
 msgstr ""
 
-#: crates/rutex-app/src/modal.rs:613
-msgid "Issue Tracker"
+msgid "Access token (optional)"
 msgstr ""
 
-#: crates/rutex-app/src/modal.rs:622
-msgid "© 2026 RuTex Contributors"
-msgstr ""
-
-#: crates/rutex-app/src/modal.rs:627
-msgid "Licensed under the GNU General Public License v3.0 or later."
-msgstr ""
-
-#: crates/rutex-app/src/modal.rs:635
-msgid "Release Notes"
-msgstr ""
-
-#: crates/rutex-app/src/modal.rs:641
 msgid ""
 "Added desktop and command-line file opening, durable atomic saves and per-"
 "document recovery, cancellable Git operations with safer credentials and "
@@ -702,309 +43,712 @@ msgid ""
 "diagnostics, Italian translations, and automated tests."
 msgstr ""
 
-#: crates/rutex-app/src/pdf_preview.rs:897
-msgid "Unable to Render PDF"
+msgid "All Files"
 msgstr ""
 
-#: crates/rutex-app/src/pdf_preview.rs:899
-msgid "PDF Preview"
-msgstr ""
-
-#: crates/rutex-app/src/pdf_preview.rs:907
-msgid "Compile your LaTeX document to preview the generated PDF here."
-msgstr ""
-
-#: crates/rutex-app/src/pdf_preview.rs:922
-msgid "Ctrl+Click to jump to source (SyncTeX)"
-msgstr ""
-
-#: crates/rutex-app/src/pdf_preview.rs:941
-#: crates/rutex-app/src/pdf_preview.rs:1233
-msgid "Zoom Out"
-msgstr ""
-
-#: crates/rutex-app/src/pdf_preview.rs:952
-#: crates/rutex-app/src/pdf_preview.rs:1237
-msgid "Fit PDF to Width"
-msgstr ""
-
-#: crates/rutex-app/src/pdf_preview.rs:960
-#: crates/rutex-app/src/pdf_preview.rs:1241
-msgid "Zoom In"
-msgstr ""
-
-#: crates/rutex-app/src/pdf_preview.rs:1427
-msgid "Failed to start PDF renderer"
-msgstr ""
-
-#: crates/rutex-app/src/pdf_preview.rs:1506
-msgid "Failed to load PDF"
-msgstr ""
-
-#: crates/rutex-app/src/selection_toolbar.rs:171
-msgid "Bold"
-msgstr ""
-
-#: crates/rutex-app/src/selection_toolbar.rs:172
-msgid "Wrap selection in \\textbf{…}"
-msgstr ""
-
-#: crates/rutex-app/src/selection_toolbar.rs:180
-msgid "Italic"
-msgstr ""
-
-#: crates/rutex-app/src/selection_toolbar.rs:181
-msgid "Wrap selection in \\textit{…}"
-msgstr ""
-
-#: crates/rutex-app/src/selection_toolbar.rs:189
-msgid "Underline"
-msgstr ""
-
-#: crates/rutex-app/src/selection_toolbar.rs:190
-msgid "Wrap selection in \\underline{…}"
-msgstr ""
-
-#: crates/rutex-app/src/selection_toolbar.rs:203
-msgid "Insert link"
-msgstr ""
-
-#: crates/rutex-app/src/selection_toolbar.rs:204
-msgid "Wrap selection in \\href{URL}{…}"
-msgstr ""
-
-#: crates/rutex-app/src/selection_toolbar.rs:449
-msgid "Insert image (\\includegraphics{…})"
-msgstr ""
-
-#: crates/rutex-app/src/selection_toolbar.rs:450
-msgid "Insert image"
-msgstr ""
-
-#: crates/rutex-app/src/selection_toolbar.rs:463
-msgid "Insert Image"
-msgstr ""
-
-#: crates/rutex-app/src/selection_toolbar.rs:487
-msgid "Image Files"
-msgstr ""
-
-#: crates/rutex-app/src/source_control.rs:121
-msgid "Source Control"
-msgstr ""
-
-#: crates/rutex-app/src/source_control.rs:144
-msgid "Refresh Git Status"
-msgstr ""
-
-#: crates/rutex-app/src/source_control.rs:164
-#: crates/rutex-app/src/source_control.rs:465
-msgid "Open a project folder to use source control."
-msgstr ""
-
-#: crates/rutex-app/src/source_control.rs:173
-#: crates/rutex-app/src/source_control.rs:475
-msgid "Connect Repository…"
-msgstr ""
-
-#: crates/rutex-app/src/source_control.rs:221
-msgid "Cancel Git operation"
-msgstr ""
-
-#: crates/rutex-app/src/source_control.rs:248
-msgid "Pull changes"
-msgstr ""
-
-#: crates/rutex-app/src/source_control.rs:253
-#: crates/rutex-app/src/source_control.rs:787
-msgid "Push changes"
-msgstr ""
-
-#: crates/rutex-app/src/source_control.rs:267
-msgid "CHANGES"
-msgstr ""
-
-#: crates/rutex-app/src/source_control.rs:433
-msgid "Clean"
-msgstr ""
-
-#: crates/rutex-app/src/source_control.rs:434
-#, rust-format
-msgid "1 changed"
-msgid_plural "{count} changed"
-msgstr[0] ""
-msgstr[1] ""
-
-#: crates/rutex-app/src/source_control.rs:442
-msgid "detached HEAD"
-msgstr ""
-
-#: crates/rutex-app/src/source_control.rs:446
-msgid "on "
-msgstr ""
-
-#: crates/rutex-app/src/source_control.rs:448
-msgid "Not connected"
-msgstr ""
-
-#: crates/rutex-app/src/source_control.rs:467
-msgid ""
-"This folder isn't a Git repository yet. Initialize it and connect a remote "
-"to track your changes."
-msgstr ""
-
-#: crates/rutex-app/src/source_control.rs:470
-msgid ""
-"This repository has no remote connected. Connect it to push and pull changes."
-msgstr ""
-
-#: crates/rutex-app/src/source_control.rs:477
-msgid "Initialize & Connect…"
-msgstr ""
-
-#: crates/rutex-app/src/source_control.rs:503
-#, rust-format
-msgid "Pull {count} commit from origin"
-msgid_plural "Pull {count} commits from origin"
-msgstr[0] ""
-msgstr[1] ""
-
-#: crates/rutex-app/src/source_control.rs:508
 msgid "Already up to date with origin"
 msgstr ""
 
-#: crates/rutex-app/src/source_control.rs:514
-#: crates/rutex-app/src/source_control.rs:800
-msgid "Nothing to push"
+msgid "An unsaved recovery snapshot was found for"
 msgstr ""
 
-#: crates/rutex-app/src/source_control.rs:550
-#, rust-format
-msgid "{count} conflicted file needs resolving"
-msgid_plural "{count} conflicted files need resolving"
-msgstr[0] ""
-msgstr[1] ""
-
-#: crates/rutex-app/src/source_control.rs:559
-msgid "Resolve the conflicts in your editor or with git, then refresh."
+msgid "Appearance"
 msgstr ""
 
-#: crates/rutex-app/src/source_control.rs:577
-msgid "Diverged from"
+msgid "Application"
 msgstr ""
 
-#: crates/rutex-app/src/source_control.rs:578
-msgid "ahead,"
+msgid "Auto-save failed; recovery snapshot saved"
 msgstr ""
 
-#: crates/rutex-app/src/source_control.rs:579
-msgid "behind"
+msgid "Auto-saved"
 msgstr ""
 
-#: crates/rutex-app/src/source_control.rs:591
-#, rust-format
-msgid "{count} change to push to"
-msgid_plural "{count} changes to push to"
-msgstr[0] ""
-msgstr[1] ""
-
-#: crates/rutex-app/src/source_control.rs:606
-#, rust-format
-msgid "{count} change to pull from"
-msgid_plural "{count} changes to pull from"
-msgstr[0] ""
-msgstr[1] ""
-
-#: crates/rutex-app/src/source_control.rs:617
-msgid "Up to date with"
+msgid "Bold"
 msgstr ""
 
-#: crates/rutex-app/src/source_control.rs:626
-#, rust-format
-msgid "{count} commit ready to push"
-msgid_plural "{count} commits ready to push"
-msgstr[0] ""
-msgstr[1] ""
-
-#: crates/rutex-app/src/source_control.rs:636
-msgid "Ready for the first commit"
+msgid "Branch"
 msgstr ""
 
-#: crates/rutex-app/src/source_control.rs:682
-msgid "No local changes"
+msgid "CHANGES"
 msgstr ""
 
-#: crates/rutex-app/src/source_control.rs:788
-#: crates/rutex-app/src/source_control.rs:792
-#, rust-format
-msgid "Push {count} commit"
-msgid_plural "Push {count} commits"
-msgstr[0] ""
-msgstr[1] ""
+msgid "Cancel"
+msgstr ""
 
-#: crates/rutex-app/src/source_control.rs:789
-#, rust-format
-msgid "Push {count} file"
-msgid_plural "Push {count} files"
-msgstr[0] ""
-msgstr[1] ""
+msgid "Cancel Git operation"
+msgstr ""
 
-#: crates/rutex-app/src/source_control.rs:802
-#, rust-format
-msgid "Push {count} commit to origin"
-msgid_plural "Push {count} commits to origin"
-msgstr[0] ""
-msgstr[1] ""
+msgid "Cancel compilation"
+msgstr ""
 
-#: crates/rutex-app/src/source_control.rs:807
+msgid "Cancelling Git operation…"
+msgstr ""
+
+msgid "Cancelling compilation…"
+msgstr ""
+
+msgid "Cannot open binary file as text"
+msgstr ""
+
+msgid "Clean"
+msgstr ""
+
+msgid "Close"
+msgstr ""
+
+msgid "Close Menu"
+msgstr ""
+
+msgid "Close Terminal"
+msgstr ""
+
+msgid "Col"
+msgstr ""
+
+msgid "Commit and Push"
+msgstr ""
+
+msgid "Commit and Push?"
+msgstr ""
+
 #, rust-format
 msgid "Commit and push {count} file to origin"
 msgid_plural "Commit and push {count} files to origin"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/rutex-app/src/source_control.rs:813
+msgid "Commit message"
+msgstr ""
+
 #, rust-format
 msgid "Commit {count} file"
 msgid_plural "Commit {count} files"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/rutex-app/src/source_control.rs:814
+msgid "Compilation Failed"
+msgstr ""
+
+msgid "Compilation Succeeded"
+msgstr ""
+
+msgid "Compilation cancelled"
+msgstr ""
+
+msgid "Compilation failed"
+msgstr ""
+
+msgid "Compilation succeeded"
+msgstr ""
+
+msgid "Compilation timed out"
+msgstr ""
+
+msgid "Compile"
+msgstr ""
+
+msgid "Compile (Ctrl+B / F5)"
+msgstr ""
+
+msgid "Compile the document before using SyncTeX"
+msgstr ""
+
+msgid "Compile your LaTeX document to preview the generated PDF here."
+msgstr ""
+
+msgid "Compiling with latexmk…"
+msgstr ""
+
+msgid "Configure how LaTeX text is displayed in the editor."
+msgstr ""
+
+msgid "Connect"
+msgstr ""
+
+msgid "Connect Git Repository"
+msgstr ""
+
+msgid "Connect Repository…"
+msgstr ""
+
+msgid "Connect a Git repository first."
+msgstr ""
+
+msgid "Connected to Git repository"
+msgstr ""
+
+msgid "Connecting to repository…"
+msgstr ""
+
+msgid "Could not save the current file before pushing."
+msgstr ""
+
+msgid "Ctrl+Click to jump to source (SyncTeX)"
+msgstr ""
+
+msgid "Current file has unsaved changes and was not reloaded after"
+msgstr ""
+
+msgid "Diagnostic file not found"
+msgstr ""
+
+msgid "Dialog"
+msgstr ""
+
+msgid "Discard"
+msgstr ""
+
+msgid "Disconnect"
+msgstr ""
+
+msgid "Disconnect Repository?"
+msgstr ""
+
+msgid "Disconnected from Git remote"
+msgstr ""
+
+msgid "Disconnecting…"
+msgstr ""
+
+msgid "Diverged from"
+msgstr ""
+
+msgid "Editor"
+msgstr ""
+
+msgid "Empty"
+msgstr ""
+
+msgid "Empty folder"
+msgstr ""
+
+msgid "Enable dark editor"
+msgstr ""
+
+msgid ""
+"Enter the URL of your repository. For private repositories over HTTPS, add "
+"your username and a personal access token or app password."
+msgstr ""
+
+msgid "Failed to finalize build output"
+msgstr ""
+
+msgid "Failed to load PDF"
+msgstr ""
+
+msgid "Failed to open file"
+msgstr ""
+
+msgid "Failed to read latexmk output"
+msgstr ""
+
+msgid "Failed to recover document"
+msgstr ""
+
+msgid "Failed to run synctex"
+msgstr ""
+
+msgid "Failed to save file"
+msgstr ""
+
+msgid "Failed to start PDF renderer"
+msgstr ""
+
+msgid "Failed to start latexmk"
+msgstr ""
+
+msgid "File"
+msgstr ""
+
+msgid "File changed on disk; recovery snapshot saved"
+msgstr ""
+
+msgid "File not found"
+msgstr ""
+
+msgid "Filter files…"
+msgstr ""
+
+msgid "Fit PDF to Width"
+msgstr ""
+
+msgid "Folder does not exist"
+msgstr ""
+
+msgid "Git"
+msgstr ""
+
+msgid ""
+"Git authentication failed. Check username, token and repository permissions."
+msgstr ""
+
+msgid "Git found merge conflicts. Resolve them before pulling or pushing."
+msgstr ""
+
+msgid ""
+"Git identity not configured. Set user.name and user.email with git config."
+msgstr ""
+
+msgid "Git is not installed or not available on PATH."
+msgstr ""
+
+msgid "Git operation cancelled"
+msgstr ""
+
+msgid "Git operation timed out"
+msgstr ""
+
+msgid "Go to PDF (SyncTeX)"
+msgstr ""
+
+msgid "Hide PDF Files"
+msgstr ""
+
+msgid "Image Files"
+msgstr ""
+
+msgid "Initialize & Connect…"
+msgstr ""
+
+msgid "Input file not found"
+msgstr ""
+
+msgid "Insert Image"
+msgstr ""
+
+msgid "Insert image"
+msgstr ""
+
+msgid "Insert image (\\includegraphics{…})"
+msgstr ""
+
+msgid "Insert link"
+msgstr ""
+
+msgid "Issue Tracker"
+msgstr ""
+
+msgid "Italic"
+msgstr ""
+
+msgid "LaTeX Files (*.tex)"
+msgstr ""
+
+msgid "Licensed under the GNU General Public License v3.0 or later."
+msgstr ""
+
+msgid "Ln"
+msgstr ""
+
+msgid "Main Menu"
+msgstr ""
+
+msgid "Match GTK colors"
+msgstr ""
+
+msgid "Match the PDF preview to the system theme."
+msgstr ""
+
+msgid "No Folder Open"
+msgstr ""
+
+msgid "No SyncTeX data for this document; recompile it"
+msgstr ""
+
+msgid "No SyncTeX result for this position"
+msgstr ""
+
+msgid "No folder open"
+msgstr ""
+
+msgid "No folder selected"
+msgstr ""
+
+msgid "No local changes"
+msgstr ""
+
+msgid "No matching files"
+msgstr ""
+
+msgid "No upstream branch yet. Push once to set it, then pull."
+msgstr ""
+
+msgid "Not a Git repository."
+msgstr ""
+
+msgid "Not connected"
+msgstr ""
+
+msgid "Nothing to push"
+msgstr ""
+
+msgid "Open Folder"
+msgstr ""
+
+msgid "Open Folder…"
+msgstr ""
+
+msgid "Open LaTeX Document"
+msgstr ""
+
+msgid "Open PDF Externally"
+msgstr ""
+
+msgid "Open Project Folder"
+msgstr ""
+
+msgid "Open a folder to browse its files."
+msgstr ""
+
+msgid "Open a project folder first."
+msgstr ""
+
+msgid "Open a project folder to use source control."
+msgstr ""
+
+msgid "Opened file"
+msgstr ""
+
+msgid "Opening File"
+msgstr ""
+
+msgid "Opening File…"
+msgstr ""
+
+msgid "Opening file…"
+msgstr ""
+
+msgid "Open…"
+msgstr ""
+
+msgid "PDF"
+msgstr ""
+
+msgid "PDF Preview"
+msgstr ""
+
+msgid "Personal access token / password (optional)"
+msgstr ""
+
+msgid "Pull changes"
+msgstr ""
+
+#, rust-format
+msgid "Pull {count} commit from origin"
+msgid_plural "Pull {count} commits from origin"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Pulled changes from origin"
+msgstr ""
+
+msgid "Pulling changes…"
+msgstr ""
+
+msgid "Push changes"
+msgstr ""
+
+#, rust-format
+msgid "Push {count} commit"
+msgid_plural "Push {count} commits"
+msgstr[0] ""
+msgstr[1] ""
+
+#, rust-format
+msgid "Push {count} commit to origin"
+msgid_plural "Push {count} commits to origin"
+msgstr[0] ""
+msgstr[1] ""
+
+#, rust-format
+msgid "Push {count} file"
+msgid_plural "Push {count} files"
+msgstr[0] ""
+msgstr[1] ""
+
+msgid "Pushed changes to origin"
+msgstr ""
+
+msgid "Pushing changes…"
+msgstr ""
+
+msgid "Ready"
+msgstr ""
+
+msgid "Ready for the first commit"
+msgstr ""
+
+msgid "Recent Files"
+msgstr ""
+
+msgid "Recover"
+msgstr ""
+
+msgid "Recover unsaved document?"
+msgstr ""
+
+msgid "Recovered unsaved document"
+msgstr ""
+
+msgid "Recovery snapshot saved"
+msgstr ""
+
+msgid "Refresh Folder"
+msgstr ""
+
+msgid "Refresh Git Status"
+msgstr ""
+
+msgid "Release Notes"
+msgstr ""
+
+msgid "Reload PDF"
+msgstr ""
+
+msgid "Repository URL"
+msgstr ""
+
+msgid "Repository URL is required."
+msgstr ""
+
+msgid "Resolve the conflicts in your editor or with git, then refresh."
+msgstr ""
+
+msgid "RuTex Contributors"
+msgstr ""
+
+msgid "Save"
+msgstr ""
+
+msgid "Save As…"
+msgstr ""
+
+msgid "Save Changes?"
+msgstr ""
+
+msgid "Save LaTeX Document"
+msgstr ""
+
+msgid "Save file before compiling…"
+msgstr ""
+
+msgid "Save the document before using SyncTeX"
+msgstr ""
+
+msgid "Saved"
+msgstr ""
+
+msgid "Saving…"
+msgstr ""
+
+msgid "Scanning…"
+msgstr ""
+
+msgid "Select the files to include in the commit and push:"
+msgstr ""
+
+msgid "Settings"
+msgstr ""
+
+msgid "Show PDF Files"
+msgstr ""
+
+msgid "Show PDF in Folder"
+msgstr ""
+
+msgid "Source Control"
+msgstr ""
+
+msgid "SyncTeX cancelled"
+msgstr ""
+
+msgid "SyncTeX error"
+msgstr ""
+
+msgid "SyncTeX timed out"
+msgstr ""
+
+msgid "Terminal"
+msgstr ""
+
+msgid "The PDF is older than the source; recompile before using SyncTeX"
+msgstr ""
+
+msgid ""
+"This folder isn't a Git repository yet. Initialize it and connect a remote "
+"to track your changes."
+msgstr ""
+
+msgid ""
+"This removes the origin remote from the project. Your local files and commit "
+"history are kept."
+msgstr ""
+
+msgid ""
+"This repository has no remote connected. Connect it to push and pull changes."
+msgstr ""
+
+msgid "Tint the PDF preview using the current GTK theme colors."
+msgstr ""
+
+msgid "Toggle Git / Source Control (Ctrl+Shift+G)"
+msgstr ""
+
+msgid "Toggle Project Files (Ctrl+Shift+E)"
+msgstr ""
+
+msgid "Toggle Terminal"
+msgstr ""
+
+msgid ""
+"Token authentication is only supported for HTTP(S) repositories; use SSH "
+"keys or a credential helper for this remote."
+msgstr ""
+
+msgid "Unable to Render PDF"
+msgstr ""
+
+msgid "Underline"
+msgstr ""
+
+msgid "Unsaved changes in "
+msgstr ""
+
+msgid "Untitled.tex"
+msgstr ""
+
+msgid "Up to date with"
+msgstr ""
+
+msgid "Use the dark editor color scheme."
+msgstr ""
+
+msgid "Username (optional)"
+msgstr ""
+
+msgid "Version"
+msgstr ""
+
+msgid "Website"
+msgstr ""
+
+msgid "Word wrap"
+msgstr ""
+
+msgid "Wrap long lines to fit the editor pane."
+msgstr ""
+
+msgid "Wrap selection in \\href{URL}{…}"
+msgstr ""
+
+msgid "Wrap selection in \\textbf{…}"
+msgstr ""
+
+msgid "Wrap selection in \\textit{…}"
+msgstr ""
+
+msgid "Wrap selection in \\underline{…}"
+msgstr ""
+
+msgid "Zoom In"
+msgstr ""
+
+msgid "Zoom Out"
+msgstr ""
+
+msgid "ahead,"
+msgstr ""
+
 msgid "and push"
 msgstr ""
 
-#: crates/rutex-app/src/source_control.rs:815
+msgid "behind"
+msgstr ""
+
+msgid "cancel"
+msgstr ""
+
+msgid "compile"
+msgstr ""
+
+msgid "detached HEAD"
+msgstr ""
+
+msgid "failed"
+msgstr ""
+
+msgid "folder"
+msgstr ""
+
+msgid "git"
+msgstr ""
+
+msgid "latexmk failed (exit code)"
+msgstr ""
+
+msgid "latexmk is not installed or not available on PATH."
+msgstr ""
+
+msgid "on "
+msgstr ""
+
+msgid "synctex edit failed"
+msgstr ""
+
+msgid "synctex is not installed or not available on PATH."
+msgstr ""
+
+msgid "synctex view failed"
+msgstr ""
+
+#, rust-format
+msgid "{count} change to pull from"
+msgid_plural "{count} changes to pull from"
+msgstr[0] ""
+msgstr[1] ""
+
+#, rust-format
+msgid "{count} change to push to"
+msgid_plural "{count} changes to push to"
+msgstr[0] ""
+msgstr[1] ""
+
+#, rust-format
+msgid "{count} commit ready to push"
+msgid_plural "{count} commits ready to push"
+msgstr[0] ""
+msgstr[1] ""
+
 #, rust-format
 msgid "{count} commit to origin"
 msgid_plural "{count} commits to origin"
 msgstr[0] ""
 msgstr[1] ""
 
-#: crates/rutex-app/src/synctex.rs:85 crates/rutex-app/src/synctex.rs:87
-msgid "synctex view failed"
-msgstr ""
+#, rust-format
+msgid "{count} conflicted file needs resolving"
+msgid_plural "{count} conflicted files need resolving"
+msgstr[0] ""
+msgstr[1] ""
 
-#: crates/rutex-app/src/synctex.rs:90 crates/rutex-app/src/synctex.rs:124
-msgid "No SyncTeX result for this position"
-msgstr ""
+#, rust-format
+msgid "{count} file"
+msgid_plural "{count} files"
+msgstr[0] ""
+msgstr[1] ""
 
-#: crates/rutex-app/src/synctex.rs:119 crates/rutex-app/src/synctex.rs:121
-msgid "synctex edit failed"
-msgstr ""
+#, rust-format
+msgid "{count} folder"
+msgid_plural "{count} folders"
+msgstr[0] ""
+msgstr[1] ""
 
-#: crates/rutex-app/src/synctex.rs:133 crates/rutex-app/src/synctex.rs:159
-msgid "SyncTeX cancelled"
-msgstr ""
+#, rust-format
+msgid "{count} match"
+msgid_plural "{count} matches"
+msgstr[0] ""
+msgstr[1] ""
 
-#: crates/rutex-app/src/synctex.rs:146
-msgid "synctex is not installed or not available on PATH."
-msgstr ""
-
-#: crates/rutex-app/src/synctex.rs:148 crates/rutex-app/src/synctex.rs:180
-msgid "Failed to run synctex"
-msgstr ""
-
-#: crates/rutex-app/src/synctex.rs:164
-msgid "SyncTeX timed out"
+msgid "© 2026 RuTex Contributors"
 msgstr ""

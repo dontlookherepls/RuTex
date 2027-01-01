@@ -20,6 +20,8 @@ xgettext \
   --keyword=tr_plural:1,2 \
   --keyword=tr_plural_count:1,2 \
   --add-comments=TRANSLATORS: \
+  --no-location \
+  --sort-output \
   --package-name=RuTex \
   --package-version="$(grep -m1 '^version' Cargo.toml | sed 's/.*"\(.*\)"/\1/')" \
   -o po/rutex.pot \
@@ -28,7 +30,13 @@ xgettext \
 sed -i -E "s/^\"POT-Creation-Date: .*\\\\n\"$/\"POT-Creation-Date: ${pot_date}\\\\n\"/" po/rutex.pot
 
 if [[ -f po/it.po ]]; then
-  msgmerge --update --no-fuzzy-matching --backup=none po/it.po po/rutex.pot
+  msgmerge \
+    --update \
+    --no-fuzzy-matching \
+    --no-location \
+    --backup=none \
+    po/it.po \
+    po/rutex.pot
   sed -i -E "s/^\"POT-Creation-Date: .*\\\\n\"$/\"POT-Creation-Date: ${pot_date}\\\\n\"/" po/it.po
 fi
 
