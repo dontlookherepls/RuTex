@@ -239,6 +239,9 @@ msgstr ""
 "Inserisci l’URL del repository. Per repository privati via HTTPS aggiungi "
 "nome utente e token di accesso personale o password dell’app."
 
+msgid "External"
+msgstr "Esterno"
+
 msgid "Failed to finalize build output"
 msgstr "Finalizzazione dell’output di build fallita"
 
@@ -286,6 +289,9 @@ msgstr "Trova nel documento (almeno 3 caratteri)"
 
 msgid "Fit PDF to Width"
 msgstr "Adatta il PDF alla larghezza"
+
+msgid "Folder"
+msgstr "Cartella"
 
 msgid "Folder does not exist"
 msgstr "La cartella non esiste"
@@ -534,6 +540,9 @@ msgstr "Aggiorna stato Git"
 msgid "Release Notes"
 msgstr "Note di rilascio"
 
+msgid "Reload"
+msgstr "Ricarica"
+
 msgid "Reload PDF"
 msgstr "Ricarica PDF"
 
@@ -593,6 +602,9 @@ msgstr "Mostra il PDF nella cartella"
 
 msgid "Source Control"
 msgstr "Controllo del codice sorgente"
+
+msgid "SyncTeX"
+msgstr "SyncTeX"
 
 msgid "SyncTeX cancelled"
 msgstr "SyncTeX annullato"

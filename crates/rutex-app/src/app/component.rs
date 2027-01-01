@@ -89,6 +89,13 @@ impl Component for App {
                             set_child = &gtk::ScrolledWindow {
                                 set_vexpand: true,
                                 set_hexpand: true,
+                                #[watch]
+                                set_hscrollbar_policy: if model.word_wrap {
+                                    gtk::PolicyType::Never
+                                } else {
+                                    gtk::PolicyType::Automatic
+                                },
+                                set_vscrollbar_policy: gtk::PolicyType::Automatic,
 
                                 #[name = "source_view"]
                                 sourceview5::View::with_buffer(&model.buffer) {
@@ -756,6 +763,7 @@ impl Component for App {
             sidebar_visible: false,
             sidebar_revealer,
             word_wrap: initial_settings.word_wrap,
+            wrap_width: None,
             dark_editor: initial_dark_editor,
             match_theme: initial_settings.match_theme,
             settings: settings.clone(),
@@ -990,6 +998,10 @@ impl Component for App {
         {
             install_smooth_scrolling(&scrolled);
         }
+        model.wrap_width = Some(WrapWidthQuantizer::install(
+            &widgets.source_view,
+            model.word_wrap,
+        ));
         install_smooth_caret(&widgets.source_view, &model.caret_layer);
         model.find_bar = Some(FindBar::install(
             &widgets.editor_overlay,
@@ -1066,6 +1078,9 @@ impl Component for App {
             }
             AppMsg::SetWordWrap(active) => {
                 self.word_wrap = active;
+                if let Some(wrap_width) = &self.wrap_width {
+                    wrap_width.set_enabled(active);
+                }
                 self.word_wrap_action
                     .set_state(&glib::Variant::from(active));
                 self.settings.update(|settings| settings.word_wrap = active);

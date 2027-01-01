@@ -63,12 +63,12 @@ popover.rutex-menu-popover > contents {
 .rutex-menu-droplet {
     background-color: @popover_bg_color;
     color: @popover_fg_color;
-    border-radius: 16px 8px 16px 16px;
-    border: 1px solid alpha(@borders, 0.95);
+    border-radius: 22px 22px 22px 8px;
+    border: 1px solid alpha(@accent_bg_color, 0.55);
 }
 
 .rutex-menu-header {
-    padding: 8px 8px 8px 12px;
+    padding: 5px 6px 5px 10px;
     background-color: alpha(@headerbar_bg_color, 0.75);
     border-bottom: 1px solid alpha(@borders, 0.65);
 }
@@ -79,16 +79,16 @@ popover.rutex-menu-popover > contents {
 
 .rutex-menu-title {
     color: @popover_fg_color;
-    font-size: 0.90em;
+    font-size: 0.88em;
     font-weight: 600;
 }
 
 .rutex-menu-close {
-    min-height: 24px;
-    min-width: 24px;
-    padding: 2px;
+    min-height: 20px;
+    min-width: 20px;
+    padding: 1px;
     color: alpha(@popover_fg_color, 0.55);
-    transition: color 140ms ease, background-color 140ms ease;
+    transition: color 120ms ease, background-color 120ms ease;
 }
 
 .rutex-menu-close:hover {
@@ -97,15 +97,15 @@ popover.rutex-menu-popover > contents {
 }
 
 .rutex-menu-content {
-    padding: 6px;
+    padding: 4px 5px 5px 5px;
 }
 
 .rutex-menu-item {
-    min-height: 32px;
-    padding: 5px 10px;
-    border-radius: 8px;
+    min-height: 26px;
+    padding: 3px 7px;
+    border-radius: 6px;
     color: @popover_fg_color;
-    transition: background-color 140ms ease;
+    transition: background-color 120ms ease;
 }
 
 .rutex-menu-item:hover {
@@ -116,23 +116,28 @@ popover.rutex-menu-popover > contents {
     background-color: alpha(@popover_fg_color, 0.14);
 }
 
+.rutex-menu-recent {
+    min-height: 24px;
+    padding: 2px 7px;
+}
+
 .rutex-menu-icon {
     color: alpha(@popover_fg_color, 0.68);
 }
 
 .rutex-menu-accel {
     color: alpha(@popover_fg_color, 0.62);
-    font-size: 0.86em;
+    font-size: 0.78em;
 }
 
 .rutex-menu-separator {
-    margin: 6px 8px;
+    margin: 4px 6px;
     min-height: 1px;
     background-color: alpha(@borders, 0.75);
 }
 
 .rutex-menu-heading {
-    font-size: 0.76em;
+    font-size: 0.72em;
     font-weight: 700;
     letter-spacing: 0.06em;
     color: alpha(@popover_fg_color, 0.62);

@@ -24,6 +24,7 @@ const MAX_ZOOM: f64 = MAX_PDF_ZOOM;
 const ZOOM_STEP: f64 = 0.15;
 const DEFAULT_ZOOM: f64 = crate::settings::DEFAULT_PDF_ZOOM;
 const ZOOM_RENDER_DELAY_MS: u64 = 140;
+const VIEWPORT_RESIZE_DEBOUNCE_MS: u64 = 80;
 const MAX_RENDER_PIXELS: f64 = 2_000_000.0;
 const FIT_WIDTH_SCROLLBAR_GUARD: f64 = 1.0;
 const WORKER_POLL_INTERVAL_MS: u64 = 4;
@@ -837,6 +838,7 @@ pub struct PdfPreview {
     error_message: Option<String>,
     pending_load: Option<PendingLoad>,
     pending_synctex: Option<(PathBuf, usize, f64, f64)>,
+    resize_debounce: Option<glib::SourceId>,
     settings: SettingsStore,
 }
 
@@ -870,6 +872,7 @@ pub enum PdfPreviewMsg {
     ZoomOut,
     ZoomFitWidth,
     ViewportResized,
+    ViewportResizeSettled,
     SetThemeMatch(bool),
     OpenExternal,
     ShowInFolder,
@@ -1227,6 +1230,7 @@ impl SimpleComponent for PdfPreview {
             error_message: None,
             pending_load: None,
             pending_synctex: None,
+            resize_debounce: None,
             settings,
         };
 
@@ -1329,6 +1333,23 @@ impl SimpleComponent for PdfPreview {
                 }
             }
             PdfPreviewMsg::ViewportResized => {
+                if !self.settings.get().pdf_fit_width {
+                    return;
+                }
+                if let Some(previous) = self.resize_debounce.take() {
+                    previous.remove();
+                }
+                let resize_sender = sender.clone();
+                let source = glib::timeout_add_local_once(
+                    Duration::from_millis(VIEWPORT_RESIZE_DEBOUNCE_MS),
+                    move || {
+                        resize_sender.input(PdfPreviewMsg::ViewportResizeSettled);
+                    },
+                );
+                self.resize_debounce = Some(source);
+            }
+            PdfPreviewMsg::ViewportResizeSettled => {
+                self.resize_debounce = None;
                 if let Some(target) = self.fit_to_width_zoom()
                     && let Some(zoom) =
                         viewport_resize_zoom(self.settings.get().pdf_fit_width, self.zoom, target)

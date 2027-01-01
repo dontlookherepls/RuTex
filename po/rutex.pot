@@ -237,6 +237,9 @@ msgid ""
 "your username and a personal access token or app password."
 msgstr ""
 
+msgid "External"
+msgstr ""
+
 msgid "Failed to finalize build output"
 msgstr ""
 
@@ -283,6 +286,9 @@ msgid "Find in document (3+ characters)"
 msgstr ""
 
 msgid "Fit PDF to Width"
+msgstr ""
+
+msgid "Folder"
 msgstr ""
 
 msgid "Folder does not exist"
@@ -527,6 +533,9 @@ msgstr ""
 msgid "Release Notes"
 msgstr ""
 
+msgid "Reload"
+msgstr ""
+
 msgid "Reload PDF"
 msgstr ""
 
@@ -585,6 +594,9 @@ msgid "Show PDF in Folder"
 msgstr ""
 
 msgid "Source Control"
+msgstr ""
+
+msgid "SyncTeX"
 msgstr ""
 
 msgid "SyncTeX cancelled"

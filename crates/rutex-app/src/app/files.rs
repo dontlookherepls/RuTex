@@ -9,7 +9,7 @@ use super::writer::{WriteOutcome, WriteRequest};
 use crate::diagnostics::Diagnostic;
 use crate::file_load::FileLoadStep;
 use crate::i18n::tr;
-use crate::menu::menu_file_row;
+use crate::menu::{MENU_RECENT_LIMIT, menu_file_row};
 use crate::open_queue::drain_open_files;
 use crate::pdf_preview::PdfPreviewMsg;
 use crate::settings;
@@ -195,11 +195,11 @@ impl App {
         let heading = gtk::Label::new(Some(&tr("Recent Files")));
         heading.add_css_class("rutex-menu-heading");
         heading.set_halign(gtk::Align::Start);
-        heading.set_margin_start(10);
-        heading.set_margin_top(6);
-        heading.set_margin_bottom(2);
+        heading.set_margin_start(8);
+        heading.set_margin_top(4);
+        heading.set_margin_bottom(1);
         self.recent_menu_box.append(&heading);
-        for recent in recent_files.iter().take(settings::MAX_RECENT_FILES) {
+        for recent in recent_files.iter().take(MENU_RECENT_LIMIT) {
             let path = PathBuf::from(recent);
             let label = path
                 .file_name()

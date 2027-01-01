@@ -18,6 +18,7 @@ mod smooth_scroll;
 mod source_control;
 mod style;
 mod synctex;
+mod wrap_width;
 
 use app::App;
 use i18n::tr;

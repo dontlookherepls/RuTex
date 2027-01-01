@@ -28,6 +28,7 @@ use crate::selection_toolbar::SelectionToolbarHandle;
 use crate::settings::SettingsStore;
 use crate::source_control::{GitConnectRequest, SourceControl};
 use crate::synctex::{SyncTexCancel, SyncTexEdit, SyncTexView};
+use crate::wrap_width::WrapWidthQuantizer;
 use rutex_compiler::CompileCancel;
 use rutex_git::{GitAuth, GitCancel, GitError, GitStatus};
 use writer::{WriteOutcome, WriteWorker};
@@ -124,6 +125,7 @@ pub(crate) struct App {
     sidebar_visible: bool,
     sidebar_revealer: gtk::Revealer,
     word_wrap: bool,
+    wrap_width: Option<WrapWidthQuantizer>,
     dark_editor: bool,
     match_theme: bool,
     settings: SettingsStore,
