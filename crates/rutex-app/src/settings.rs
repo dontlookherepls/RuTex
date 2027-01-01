@@ -25,6 +25,7 @@ pub struct AppSettings {
     pub dark_editor: bool,
     pub word_wrap: bool,
     pub match_theme: bool,
+    pub compile_on_save: bool,
     pub spell_check_enabled: bool,
     pub spell_check_italian: bool,
     pub spell_check_english: bool,
@@ -47,6 +48,7 @@ impl AppSettings {
             dark_editor,
             word_wrap: true,
             match_theme: true,
+            compile_on_save: false,
             spell_check_enabled: true,
             spell_check_italian: true,
             spell_check_english: true,
@@ -89,6 +91,11 @@ impl AppSettings {
                 "match_theme" => {
                     if let Ok(parsed) = value.parse::<bool>() {
                         settings.match_theme = parsed;
+                    }
+                }
+                "compile_on_save" => {
+                    if let Ok(parsed) = value.parse::<bool>() {
+                        settings.compile_on_save = parsed;
                     }
                 }
                 "spell_check_enabled" => {
@@ -179,10 +186,11 @@ impl AppSettings {
 
     pub fn serialize(&self) -> String {
         let mut text = format!(
-            "dark_editor={}\nword_wrap={}\nmatch_theme={}\nspell_check_enabled={}\nspell_check_italian={}\nspell_check_english={}\npdf_zoom={:.4}\npdf_fit_width={}\npaned_position={}\nwindow_width={}\nwindow_height={}\nwindow_maximized={}\nlast_cursor_line={}\nlast_cursor_col={}\nlast_file={}\nlast_folder={}\n",
+            "dark_editor={}\nword_wrap={}\nmatch_theme={}\ncompile_on_save={}\nspell_check_enabled={}\nspell_check_italian={}\nspell_check_english={}\npdf_zoom={:.4}\npdf_fit_width={}\npaned_position={}\nwindow_width={}\nwindow_height={}\nwindow_maximized={}\nlast_cursor_line={}\nlast_cursor_col={}\nlast_file={}\nlast_folder={}\n",
             self.dark_editor,
             self.word_wrap,
             self.match_theme,
+            self.compile_on_save,
             self.spell_check_enabled,
             self.spell_check_italian,
             self.spell_check_english,
@@ -378,6 +386,7 @@ mod tests {
             dark_editor: true,
             word_wrap: false,
             match_theme: false,
+            compile_on_save: true,
             spell_check_enabled: false,
             spell_check_italian: true,
             spell_check_english: false,
@@ -397,6 +406,7 @@ mod tests {
         assert_eq!(parsed.dark_editor, settings.dark_editor);
         assert_eq!(parsed.word_wrap, settings.word_wrap);
         assert_eq!(parsed.match_theme, settings.match_theme);
+        assert_eq!(parsed.compile_on_save, settings.compile_on_save);
         assert_eq!(parsed.spell_check_enabled, settings.spell_check_enabled);
         assert_eq!(parsed.spell_check_italian, settings.spell_check_italian);
         assert_eq!(parsed.spell_check_english, settings.spell_check_english);

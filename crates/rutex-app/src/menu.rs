@@ -59,7 +59,23 @@ pub fn build_primary_menu(sender: ComponentSender<App>) -> PrimaryMenu {
     pdf_section.append_submenu(Some(&tr("PDF Preview")), &pdf_menu);
     model.append_section(None, &pdf_section);
 
+    let view_section = gio::Menu::new();
+    view_section.append(
+        Some(&tr("Toggle Project Files")),
+        Some("win.toggle-sidebar"),
+    );
+    view_section.append(
+        Some(&tr("Toggle Source Control")),
+        Some("win.toggle-source-control"),
+    );
+    view_section.append(
+        Some(&tr("Toggle Document Outline")),
+        Some("win.toggle-outline"),
+    );
+    model.append_section(None, &view_section);
+
     let app_section = gio::Menu::new();
+    app_section.append(Some(&tr("Keyboard Shortcuts")), Some("win.shortcuts"));
     app_section.append(Some(&tr("Settings")), Some("win.settings"));
     app_section.append(Some(&tr("About RuTex")), Some("win.about"));
     model.append_section(None, &app_section);

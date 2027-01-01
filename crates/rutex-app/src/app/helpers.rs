@@ -2,12 +2,16 @@ use super::*;
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{self, TryRecvError};
+use std::thread;
 use std::time::{Duration, SystemTime};
 
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_plural_count};
 use crate::pdf_preview::PdfPreviewMsg;
+use crate::project_index::{ProjectIndex, scan_project};
 use relm4::adw::prelude::*;
-use relm4::gtk::{gio, glib};
+use relm4::gtk::{gdk, gio, glib};
 use relm4::{ComponentController, ComponentSender, gtk};
 use sourceview5::prelude::*;
 
@@ -65,6 +69,51 @@ pub(super) fn schedule_file_load_tick(sender: ComponentSender<App>, generation: 
     glib::idle_add_local_once(move || {
         sender.input(AppMsg::FileLoadTick(generation));
     });
+}
+
+pub(super) fn word_char_counts(text: &str) -> (usize, usize) {
+    (text.split_whitespace().count(), text.chars().count())
+}
+
+pub(super) fn word_count_text(buffer: &sourceview5::Buffer) -> String {
+    let (text, is_selection) = if let Some((start, end)) = buffer.selection_bounds() {
+        (buffer.text(&start, &end, true).to_string(), true)
+    } else {
+        let start = buffer.start_iter();
+        let end = buffer.end_iter();
+        (buffer.text(&start, &end, true).to_string(), false)
+    };
+    let (words, chars) = word_char_counts(&text);
+    let words_label = tr_plural_count("{count} word", "{count} words", words);
+    let chars_label = tr_plural_count("{count} char", "{count} chars", chars);
+    if is_selection {
+        format!("{}: {words_label} · {chars_label}", tr("Selection"))
+    } else {
+        format!("{words_label} · {chars_label}")
+    }
+}
+
+pub(super) fn install_file_drop_target(
+    root: &adw::ApplicationWindow,
+    sender: ComponentSender<App>,
+) {
+    let drop_target = gtk::DropTarget::new(gdk::FileList::static_type(), gdk::DragAction::COPY);
+    drop_target.connect_drop(move |_, value, _, _| {
+        let Ok(file_list) = value.get::<gdk::FileList>() else {
+            return false;
+        };
+        let paths: Vec<PathBuf> = file_list
+            .files()
+            .into_iter()
+            .filter_map(|file| file.path())
+            .collect();
+        if paths.is_empty() {
+            return false;
+        }
+        sender.input(AppMsg::DroppedPaths(paths));
+        true
+    });
+    root.add_controller(drop_target);
 }
 
 pub(super) fn window_title(current_file: &Option<PathBuf>, is_dirty: bool) -> String {
@@ -372,6 +421,10 @@ impl App {
         trace_folder("sidebar transition finished");
     }
 
+    pub(super) fn sidebar_any_visible(&self) -> bool {
+        self.sidebar_visible || self.source_control_visible || self.outline_visible
+    }
+
     pub(super) fn set_split_sidebar_visible(&self, show: bool) {
         if let Some(split_view) = &self.sidebar_split_view
             && split_view.shows_sidebar() != show
@@ -383,7 +436,7 @@ impl App {
     }
 
     pub(super) fn show_sidebar(&mut self, sender: &ComponentSender<Self>) {
-        let was_visible = self.sidebar_visible || self.source_control_visible;
+        let was_visible = self.sidebar_any_visible();
         if self.source_control_visible {
             self.source_control_visible = false;
             if let Some(source) = self.git_refresh_source.take() {
@@ -391,24 +444,110 @@ impl App {
             }
         }
         self.sidebar_visible = true;
+        self.outline_visible = false;
         self.sidebar_stack.set_visible_child_name("files");
         if !was_visible {
             self.begin_sidebar_transition(sender);
         }
-        self.set_split_sidebar_visible(self.sidebar_visible || self.source_control_visible);
+        self.set_split_sidebar_visible(self.sidebar_any_visible());
     }
 
     pub(super) fn hide_sidebar(&mut self, sender: &ComponentSender<Self>) {
         if !self.sidebar_visible {
             return;
         }
-        let was_visible = self.sidebar_visible || self.source_control_visible;
+        let was_visible = self.sidebar_any_visible();
         self.sidebar_visible = false;
-        if was_visible && !self.source_control_visible {
+        if was_visible && !self.source_control_visible && !self.outline_visible {
             self.begin_sidebar_transition(sender);
         }
-        self.set_split_sidebar_visible(self.sidebar_visible || self.source_control_visible);
+        self.set_split_sidebar_visible(self.sidebar_any_visible());
         self.focus_editor();
+    }
+
+    pub(super) fn show_outline(&mut self, sender: &ComponentSender<Self>) {
+        let was_visible = self.sidebar_any_visible();
+        if self.source_control_visible {
+            self.source_control_visible = false;
+            if let Some(source) = self.git_refresh_source.take() {
+                source.remove();
+            }
+        }
+        self.sidebar_visible = false;
+        self.outline_visible = true;
+        self.sidebar_stack.set_visible_child_name("outline");
+        if !was_visible {
+            self.begin_sidebar_transition(sender);
+        }
+        self.set_split_sidebar_visible(self.sidebar_any_visible());
+    }
+
+    pub(super) fn hide_outline(&mut self, sender: &ComponentSender<Self>) {
+        if !self.outline_visible {
+            return;
+        }
+        let was_visible = self.sidebar_any_visible();
+        self.outline_visible = false;
+        if was_visible && !self.sidebar_visible && !self.source_control_visible {
+            self.begin_sidebar_transition(sender);
+        }
+        self.set_split_sidebar_visible(self.sidebar_any_visible());
+        self.focus_editor();
+    }
+
+    pub(super) fn schedule_outline_update(&mut self, sender: &ComponentSender<Self>) {
+        if let Some(source) = self.outline_source.take() {
+            source.remove();
+        }
+        let outline_sender = sender.clone();
+        let source = glib::timeout_add_local_once(Duration::from_millis(260), move || {
+            outline_sender.input(AppMsg::UpdateOutline);
+        });
+        self.outline_source = Some(source);
+    }
+
+    pub(super) fn schedule_project_index_refresh(&mut self, sender: &ComponentSender<Self>) {
+        if let Some(source) = self.project_index_source.take() {
+            source.remove();
+        }
+        let index_sender = sender.clone();
+        let source = glib::timeout_add_local_once(Duration::from_millis(350), move || {
+            index_sender.input(AppMsg::StartProjectIndex);
+        });
+        self.project_index_source = Some(source);
+    }
+
+    pub(super) fn start_project_index_refresh(&mut self, sender: &ComponentSender<Self>) {
+        if let Some(cancel) = self.project_index_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.project_index_generation = self.project_index_generation.wrapping_add(1);
+        let generation = self.project_index_generation;
+        *self.project_index.borrow_mut() = ProjectIndex::default();
+        let root = self.file_tree.current_root().or_else(|| {
+            self.current_file
+                .as_ref()
+                .and_then(|path| path.parent().map(Path::to_path_buf))
+        });
+        let Some(root) = root else {
+            return;
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.project_index_cancel = Some(Arc::clone(&cancel));
+        let (tx, rx) = mpsc::channel();
+        thread::spawn(move || {
+            let index = scan_project(&root, &cancel);
+            let _ = tx.send(index);
+        });
+        let index_sender = sender.clone();
+        glib::timeout_add_local(Duration::from_millis(30), move || match rx.try_recv() {
+            Ok(index) => {
+                index_sender.input(AppMsg::ProjectIndexFinished { generation, index });
+                glib::ControlFlow::Break
+            }
+            Err(TryRecvError::Empty) => glib::ControlFlow::Continue,
+            Err(TryRecvError::Disconnected) => glib::ControlFlow::Break,
+        });
     }
 
     pub(super) fn apply_editor_style_scheme(&self) {
@@ -428,6 +567,13 @@ mod tests {
         assert_eq!(char_steps_for_byte_column("abc", 1), 0);
         assert_eq!(char_steps_for_byte_column("abc", 3), 2);
         assert_eq!(char_steps_for_byte_column("\té", 4), 2);
+    }
+
+    #[test]
+    fn counts_words_and_characters() {
+        assert_eq!(word_char_counts("ciao mondo\n"), (2, 11));
+        assert_eq!(word_char_counts(""), (0, 0));
+        assert_eq!(word_char_counts("uno  due\ttre"), (3, 12));
     }
 
     #[test]

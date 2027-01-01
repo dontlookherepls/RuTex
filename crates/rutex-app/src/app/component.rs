@@ -85,6 +85,16 @@ impl Component for App {
                     },
                 },
 
+                #[name = "outline_toggle"]
+                pack_start = &gtk::ToggleButton {
+                    set_icon_name: "view-list-symbolic",
+                    set_tooltip_text: Some(&tr("Toggle Document Outline (Ctrl+Shift+O)")),
+                    add_css_class: "flat",
+                    #[watch]
+                    set_active: model.outline_visible,
+                    connect_clicked => AppMsg::ToggleOutline,
+                },
+
                 #[wrap(Some)]
                 set_title_widget = &adw::WindowTitle {
                     #[watch]
@@ -293,6 +303,16 @@ impl Component for App {
                         add_css_class: "caption",
                         set_halign: gtk::Align::Start,
                     },
+
+                    gtk::Label {
+                        #[watch]
+                        set_label: &model.word_count_text,
+                        #[watch]
+                        set_visible: !model.word_count_text.is_empty(),
+                        add_css_class: "dim-label",
+                        add_css_class: "caption",
+                        set_halign: gtk::Align::Start,
+                    },
                 },
 
                 gtk::Label {
@@ -403,9 +423,16 @@ impl Component for App {
             if change_cursor.replace(pos) != pos {
                 change_sender.input(AppMsg::CursorMoved(pos.0, pos.1));
             }
+            change_sender.input(AppMsg::ScheduleWordCount);
+            change_sender.input(AppMsg::ScheduleOutline);
             if buf.is_modified() {
                 change_sender.input(AppMsg::ScheduleAutoSave);
             }
+        });
+
+        let word_count_mark_sender = sender.clone();
+        buffer.connect_mark_set(move |_, _, _| {
+            word_count_mark_sender.input(AppMsg::ScheduleWordCount);
         });
 
         let modified_sender = sender.clone();
@@ -499,11 +526,15 @@ impl Component for App {
             },
         );
 
+        let outline_sender = sender.clone();
+        let outline = Outline::new(move |line| outline_sender.input(AppMsg::OutlineJump(line)));
+
         let sidebar_stack = adw::ViewStack::new();
         sidebar_stack.set_vexpand(true);
         sidebar_stack.set_hexpand(true);
         sidebar_stack.add_named(file_tree.widget(), Some("files"));
         sidebar_stack.add_named(source_control.widget(), Some("git"));
+        sidebar_stack.add_named(outline.widget(), Some("outline"));
 
         let pdf_preview = PdfPreview::builder()
             .launch(settings.clone())
@@ -512,6 +543,13 @@ impl Component for App {
         let actions = gio::SimpleActionGroup::new();
 
         let open_action = gio::SimpleAction::new("open", None);
+        let toggle_outline_action = gio::SimpleAction::new("toggle-outline", None);
+        let outline_sender = sender.clone();
+        toggle_outline_action.connect_activate(move |_, _| {
+            outline_sender.input(AppMsg::ToggleOutline);
+        });
+        actions.add_action(&toggle_outline_action);
+
         let open_sender = sender.clone();
         open_action.connect_activate(move |_, _| {
             open_sender.input(AppMsg::OpenDialog);
@@ -602,6 +640,13 @@ impl Component for App {
         });
         actions.add_action(&settings_action);
 
+        let shortcuts_action = gio::SimpleAction::new("shortcuts", None);
+        let shortcuts_sender = sender.clone();
+        shortcuts_action.connect_activate(move |_, _| {
+            shortcuts_sender.input(AppMsg::ShowShortcuts);
+        });
+        actions.add_action(&shortcuts_action);
+
         let synctex_action = gio::SimpleAction::new("synctex-forward", None);
         let synctex_sender = sender.clone();
         synctex_action.connect_activate(move |_, _| {
@@ -670,6 +715,8 @@ impl Component for App {
         app.set_accels_for_action("win.toggle-source-control", &["<Primary><Shift>g"]);
         app.set_accels_for_action("win.synctex-forward", &["<Primary><Shift>j"]);
         app.set_accels_for_action("win.word-wrap", &["<Alt>z"]);
+        app.set_accels_for_action("win.shortcuts", &["<Primary>question"]);
+        app.set_accels_for_action("win.toggle-outline", &["<Primary><Shift>o"]);
 
         let (cursor_line, cursor_col) = cursor_line_col(&buffer);
         let close_dirty = Rc::new(Cell::new(false));
@@ -723,6 +770,7 @@ impl Component for App {
 
         let primary_menu = build_primary_menu(sender.clone());
         let modal_host = ModalHost::new(sender.clone());
+        let project_index = Rc::new(RefCell::new(ProjectIndex::default()));
 
         let mut model = App {
             buffer,
@@ -739,6 +787,13 @@ impl Component for App {
             log_droplet,
             caret_layer,
             file_tree,
+            outline,
+            outline_visible: false,
+            outline_source: None,
+            project_index,
+            project_index_generation: 0,
+            project_index_cancel: None,
+            project_index_source: None,
             pdf_preview,
             current_file: None,
             file_mtime: None,
@@ -748,6 +803,8 @@ impl Component for App {
             is_compiling: false,
             compile_gen: 0,
             status_text: tr("Ready"),
+            word_count_text: String::new(),
+            word_count_source: None,
             pdf_page_count: 0,
             cursor_line,
             cursor_col,
@@ -764,6 +821,7 @@ impl Component for App {
             wrap_width: None,
             dark_editor: initial_dark_editor,
             match_theme: initial_settings.match_theme,
+            compile_on_save: initial_settings.compile_on_save,
             spell_options: SpellOptions {
                 enabled: initial_settings.spell_check_enabled,
                 italian: initial_settings.spell_check_italian,
@@ -802,6 +860,7 @@ impl Component for App {
             file_dialog: None,
             modal_host,
             about_dialog: Some(super::dialogs::build_about_dialog()),
+            shortcuts_dialog: Some(super::dialogs::build_shortcuts_dialog()),
             source_control,
             source_control_visible: false,
             git_busy: false,
@@ -824,6 +883,7 @@ impl Component for App {
         let widgets = view_output!();
         model.sidebar_split_view = Some(widgets.split_view.clone());
         model.main_overlay = Some(widgets.main_overlay.clone());
+        install_file_drop_target(&root, sender.clone());
         let toast_overlay = adw::ToastOverlay::new();
         toast_overlay.set_halign(gtk::Align::Fill);
         toast_overlay.set_valign(gtk::Align::Fill);
@@ -863,6 +923,10 @@ impl Component for App {
         widgets
             .folder_toggle
             .update_property(&[gtk::accessible::Property::Label(&folder_toggle_label)]);
+        let outline_toggle_label = tr("Toggle Document Outline (Ctrl+Shift+O)");
+        widgets
+            .outline_toggle
+            .update_property(&[gtk::accessible::Property::Label(&outline_toggle_label)]);
         let git_toggle_label = tr("Toggle Git / Source Control (Ctrl+Shift+G)");
         widgets
             .git_toggle
@@ -1072,6 +1136,7 @@ impl Component for App {
             &widgets.source_view,
             &widgets.editor_overlay,
             &model.buffer,
+            Rc::clone(&model.project_index),
         ));
         if initial_settings.window_maximized {
             let maximize_root = root.clone();
@@ -1088,6 +1153,18 @@ impl Component for App {
         let startup_sender = sender.clone();
         glib::idle_add_local_once(move || {
             startup_sender.input(AppMsg::StartupRestore);
+        });
+        let word_count_sender = sender.clone();
+        glib::idle_add_local_once(move || {
+            word_count_sender.input(AppMsg::ScheduleWordCount);
+        });
+        let outline_schedule_sender = sender.clone();
+        glib::idle_add_local_once(move || {
+            outline_schedule_sender.input(AppMsg::ScheduleOutline);
+        });
+        let project_index_sender = sender.clone();
+        glib::idle_add_local_once(move || {
+            project_index_sender.input(AppMsg::ScheduleProjectIndex);
         });
         ComponentParts { model, widgets }
     }
@@ -1137,8 +1214,40 @@ impl Component for App {
                     self.show_sidebar(&sender);
                 }
             }
+            AppMsg::ToggleOutline => {
+                if self.outline_visible {
+                    self.hide_outline(&sender);
+                } else {
+                    self.show_outline(&sender);
+                }
+            }
+            AppMsg::OutlineJump(line) => {
+                self.jump_to_line(line, 1);
+            }
+            AppMsg::ScheduleOutline => {
+                self.schedule_outline_update(&sender);
+            }
+            AppMsg::UpdateOutline => {
+                self.outline_source = None;
+                let start = self.buffer.start_iter();
+                let end = self.buffer.end_iter();
+                let source = self.buffer.text(&start, &end, true).to_string();
+                self.outline.set_entries(parse_outline(&source));
+            }
+            AppMsg::ScheduleProjectIndex => {
+                self.schedule_project_index_refresh(&sender);
+            }
+            AppMsg::StartProjectIndex => {
+                self.project_index_source = None;
+                self.start_project_index_refresh(&sender);
+            }
+            AppMsg::ProjectIndexFinished { generation, index } => {
+                if generation == self.project_index_generation {
+                    *self.project_index.borrow_mut() = index;
+                }
+            }
             AppMsg::SidebarVisibilityChanged(showing) => {
-                let desired_visible = self.sidebar_visible || self.source_control_visible;
+                let desired_visible = self.sidebar_any_visible();
                 if showing == desired_visible {
                     return;
                 }
@@ -1148,6 +1257,11 @@ impl Component for App {
                         if !self.source_control_visible {
                             self.show_source_control(&sender);
                         }
+                    } else if self.sidebar_stack.visible_child_name().as_deref() == Some("outline")
+                    {
+                        if !self.outline_visible {
+                            self.show_outline(&sender);
+                        }
                     } else if !self.sidebar_visible {
                         self.show_sidebar(&sender);
                     }
@@ -1155,6 +1269,7 @@ impl Component for App {
                     self.begin_sidebar_transition(&sender);
                     self.sidebar_visible = false;
                     self.source_control_visible = false;
+                    self.outline_visible = false;
                     if let Some(source) = self.git_refresh_source.take() {
                         source.remove();
                     }
@@ -1182,6 +1297,48 @@ impl Component for App {
                     .update(|settings| settings.dark_editor = active);
                 self.settings.save_now();
                 self.apply_editor_style_scheme();
+            }
+            AppMsg::SetCompileOnSave(active) => {
+                self.compile_on_save = active;
+                self.settings
+                    .update(|settings| settings.compile_on_save = active);
+                self.settings.save_now();
+            }
+            AppMsg::ScheduleWordCount => {
+                if let Some(source) = self.word_count_source.take() {
+                    source.remove();
+                }
+                let sender = sender.clone();
+                let source = glib::timeout_add_local_once(
+                    Duration::from_millis(WORD_COUNT_DEBOUNCE_MS),
+                    move || {
+                        sender.input(AppMsg::WordCount);
+                    },
+                );
+                self.word_count_source = Some(source);
+            }
+            AppMsg::WordCount => {
+                self.word_count_source = None;
+                self.word_count_text = word_count_text(&self.buffer);
+            }
+            AppMsg::ShowShortcuts => {
+                self.show_shortcuts_dialog(root);
+            }
+            AppMsg::DroppedPaths(paths) => {
+                let multiple = paths.len() > 1;
+                let Some(path) = paths.into_iter().next() else {
+                    return;
+                };
+                if multiple {
+                    self.show_toast(&tr("Only the first dropped item was opened"));
+                }
+                if path.is_dir() {
+                    sender.input(AppMsg::FolderOpened(path));
+                } else if self.is_dirty {
+                    self.confirm_unsaved_changes(PendingAction::OpenFile(path), &sender, root);
+                } else {
+                    sender.input(AppMsg::FileOpened(path));
+                }
             }
             AppMsg::SetActivePane(pane) => {
                 self.active_pane = pane;
@@ -1365,6 +1522,7 @@ impl Component for App {
                 self.source_control
                     .set_status(&self.git_status, project.as_deref(), None);
                 trace_folder("source control reset");
+                self.schedule_project_index_refresh(&sender);
                 self.show_sidebar(&sender);
                 trace_folder("open end");
             }
@@ -1394,6 +1552,9 @@ impl Component for App {
                 if self.dismiss_about_dialog() {
                     return;
                 }
+                if self.dismiss_shortcuts_dialog() {
+                    return;
+                }
                 if self
                     .latex_completion
                     .as_ref()
@@ -1416,6 +1577,9 @@ impl Component for App {
                 }
                 if self.source_control_visible {
                     self.hide_source_control(&sender);
+                }
+                if self.outline_visible {
+                    self.hide_outline(&sender);
                 }
                 if self.sidebar_visible {
                     self.hide_sidebar(&sender);
@@ -1587,8 +1751,16 @@ impl Component for App {
             }
             AppMsg::Save => {
                 if let Some(path) = self.current_file.clone() {
-                    self.request_explicit_save(path, false, None, false, None, &sender);
+                    self.request_explicit_save(
+                        path,
+                        false,
+                        None,
+                        self.compile_on_save,
+                        None,
+                        &sender,
+                    );
                 } else {
+                    self.compile_after_save = self.compile_on_save;
                     sender.input(AppMsg::SaveAsDialog);
                 }
             }

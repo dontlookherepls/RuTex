@@ -9,6 +9,76 @@ use relm4::adw::prelude::*;
 use relm4::gtk::gio;
 use relm4::{ComponentSender, adw, gtk};
 
+pub(super) fn build_shortcuts_dialog() -> adw::PreferencesDialog {
+    let dialog = adw::PreferencesDialog::new();
+    dialog.set_search_enabled(false);
+    dialog.set_content_width(520);
+    dialog.set_content_height(620);
+    dialog.set_can_close(true);
+
+    let page = adw::PreferencesPage::builder()
+        .title(tr("Keyboard Shortcuts"))
+        .icon_name("preferences-desktop-keyboard-symbolic")
+        .build();
+
+    let file_group = adw::PreferencesGroup::builder().title(tr("File")).build();
+    add_shortcut_row(&file_group, &tr("Open"), "<Primary>o");
+    add_shortcut_row(&file_group, &tr("Save"), "<Primary>s");
+    add_shortcut_row(&file_group, &tr("Save As"), "<Primary><Shift>s");
+
+    let editor_group = adw::PreferencesGroup::builder().title(tr("Editor")).build();
+    add_shortcut_row(&editor_group, &tr("Find in document"), "<Primary>f");
+    add_shortcut_row(&editor_group, &tr("Toggle word wrap"), "<Alt>z");
+    add_shortcut_row(&editor_group, &tr("Close search or dialog"), "Escape");
+
+    let view_group = adw::PreferencesGroup::builder().title(tr("View")).build();
+    add_shortcut_row(
+        &view_group,
+        &tr("Toggle project files"),
+        "<Primary><Shift>e",
+    );
+    add_shortcut_row(
+        &view_group,
+        &tr("Toggle source control"),
+        "<Primary><Shift>g",
+    );
+    add_shortcut_row(
+        &view_group,
+        &tr("SyncTeX forward search"),
+        "<Primary><Shift>j",
+    );
+    add_shortcut_row(
+        &view_group,
+        &tr("Toggle document outline"),
+        "<Primary><Shift>o",
+    );
+
+    let compile_group = adw::PreferencesGroup::builder()
+        .title(tr("Compilation"))
+        .build();
+    add_shortcut_row(&compile_group, &tr("Compile"), "<Primary>b");
+    add_shortcut_row(&compile_group, &tr("Compile"), "F5");
+
+    let other_group = adw::PreferencesGroup::builder().title(tr("Other")).build();
+    add_shortcut_row(&other_group, &tr("Keyboard shortcuts"), "<Primary>question");
+
+    page.add(&file_group);
+    page.add(&editor_group);
+    page.add(&view_group);
+    page.add(&compile_group);
+    page.add(&other_group);
+    dialog.add(&page);
+    dialog
+}
+
+fn add_shortcut_row(group: &adw::PreferencesGroup, title: &str, accelerator: &str) {
+    let row = adw::ActionRow::builder().title(title).build();
+    let shortcut = gtk::ShortcutLabel::new(accelerator);
+    shortcut.set_valign(gtk::Align::Center);
+    row.add_suffix(&shortcut);
+    group.add(&row);
+}
+
 pub(super) fn build_about_dialog() -> adw::AboutDialog {
     let dialog = adw::AboutDialog::new();
     dialog.set_application_icon("org.rutex.RuTex");
@@ -250,6 +320,7 @@ impl App {
             self.dark_editor,
             self.word_wrap,
             self.match_theme,
+            self.compile_on_save,
             self.spell_options,
         );
     }
@@ -276,6 +347,25 @@ impl App {
             true
         } else {
             false
+        }
+    }
+
+    pub(super) fn dismiss_shortcuts_dialog(&mut self) -> bool {
+        let Some(dialog) = self.shortcuts_dialog.as_ref() else {
+            return false;
+        };
+        if dialog.is_visible() {
+            dialog.close();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn show_shortcuts_dialog(&mut self, root: &adw::ApplicationWindow) {
+        let _ = self.modal_host.hide();
+        if let Some(dialog) = &self.shortcuts_dialog {
+            dialog.present(Some(root));
         }
     }
 

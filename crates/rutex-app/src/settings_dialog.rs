@@ -14,6 +14,7 @@ struct SettingsControls {
     dark_editor: gtk::Switch,
     word_wrap: gtk::Switch,
     match_theme: gtk::Switch,
+    compile_on_save: gtk::Switch,
     spell_enabled: gtk::Switch,
     italian: gtk::Switch,
     english: gtk::Switch,
@@ -82,12 +83,14 @@ impl ModalHost {
         dark_editor: bool,
         word_wrap: bool,
         match_theme: bool,
+        compile_on_save: bool,
         spell_options: SpellOptions,
     ) {
         self.updating_switches.set(true);
         self.controls.dark_editor.set_active(dark_editor);
         self.controls.word_wrap.set_active(word_wrap);
         self.controls.match_theme.set_active(match_theme);
+        self.controls.compile_on_save.set_active(compile_on_save);
         self.controls
             .spell_enabled
             .set_active(spell_options.enabled);
@@ -196,6 +199,19 @@ fn build_settings_page(
         move |active| theme_sender.input(AppMsg::SetThemeMatch(active)),
     );
 
+    let compilation = adw::PreferencesGroup::builder()
+        .title(tr("Compilation"))
+        .description(tr("Control when documents are compiled."))
+        .build();
+    let compile_save_sender = sender.clone();
+    let compile_on_save = add_switch(
+        &compilation,
+        &tr("Compile on save"),
+        &tr("Run latexmk after saving the document explicitly."),
+        updating,
+        move |active| compile_save_sender.input(AppMsg::SetCompileOnSave(active)),
+    );
+
     let spell = adw::PreferencesGroup::builder()
         .title(tr("Spell Checking"))
         .description(tr(
@@ -242,6 +258,7 @@ fn build_settings_page(
 
     page.add(&editor);
     page.add(&appearance);
+    page.add(&compilation);
     page.add(&spell);
     (
         page,
@@ -249,6 +266,7 @@ fn build_settings_page(
             dark_editor,
             word_wrap,
             match_theme,
+            compile_on_save,
             spell_enabled,
             italian,
             english,

@@ -67,12 +67,6 @@ msgstr ""
 msgid "Auto-saved"
 msgstr ""
 
-msgid "Back"
-msgstr ""
-
-msgid "Back to Settings"
-msgstr ""
-
 msgid "Bold"
 msgstr ""
 
@@ -115,6 +109,9 @@ msgstr ""
 msgid "Close search (Esc)"
 msgstr ""
 
+msgid "Close search or dialog"
+msgstr ""
+
 msgid "Col"
 msgstr ""
 
@@ -139,6 +136,9 @@ msgid_plural "Commit {count} files"
 msgstr[0] ""
 msgstr[1] ""
 
+msgid "Compilation"
+msgstr ""
+
 msgid "Compilation Failed"
 msgstr ""
 
@@ -161,6 +161,9 @@ msgid "Compile"
 msgstr ""
 
 msgid "Compile (Ctrl+B / F5)"
+msgstr ""
+
+msgid "Compile on save"
 msgstr ""
 
 msgid "Compile the document before using SyncTeX"
@@ -191,6 +194,9 @@ msgid "Connected to Git repository"
 msgstr ""
 
 msgid "Connecting to repository…"
+msgstr ""
+
+msgid "Control when documents are compiled."
 msgstr ""
 
 msgid "Copy"
@@ -230,6 +236,9 @@ msgid "Disconnecting…"
 msgstr ""
 
 msgid "Diverged from"
+msgstr ""
+
+msgid "Document structure"
 msgstr ""
 
 msgid "Editor"
@@ -280,6 +289,9 @@ msgid "Failed to start PDF renderer"
 msgstr ""
 
 msgid "Failed to start latexmk"
+msgstr ""
+
+msgid "File"
 msgstr ""
 
 msgid "File changed on disk; recovery snapshot saved"
@@ -362,6 +374,12 @@ msgstr ""
 msgid "Italic"
 msgstr ""
 
+msgid "Keyboard Shortcuts"
+msgstr ""
+
+msgid "Keyboard shortcuts"
+msgstr ""
+
 msgid "LaTeX Files (*.tex)"
 msgstr ""
 
@@ -401,6 +419,9 @@ msgstr ""
 msgid "No folder selected"
 msgstr ""
 
+msgid "No headings found"
+msgstr ""
+
 msgid "No local changes"
 msgstr ""
 
@@ -420,6 +441,12 @@ msgid "Not connected"
 msgstr ""
 
 msgid "Nothing to push"
+msgstr ""
+
+msgid "Only the first dropped item was opened"
+msgstr ""
+
+msgid "Open"
 msgstr ""
 
 msgid "Open Folder"
@@ -459,6 +486,12 @@ msgid "Opening file…"
 msgstr ""
 
 msgid "Open…"
+msgstr ""
+
+msgid "Other"
+msgstr ""
+
+msgid "Outline"
 msgstr ""
 
 msgid "PDF Preview"
@@ -572,7 +605,13 @@ msgstr ""
 msgid "RuTex Contributors"
 msgstr ""
 
+msgid "Run latexmk after saving the document explicitly."
+msgstr ""
+
 msgid "Save"
+msgstr ""
+
+msgid "Save As"
 msgstr ""
 
 msgid "Save As…"
@@ -608,6 +647,9 @@ msgstr ""
 msgid "Select the files to include in the commit and push:"
 msgstr ""
 
+msgid "Selection"
+msgstr ""
+
 msgid "Settings"
 msgstr ""
 
@@ -627,6 +669,9 @@ msgid "SyncTeX cancelled"
 msgstr ""
 
 msgid "SyncTeX error"
+msgstr ""
+
+msgid "SyncTeX forward search"
 msgstr ""
 
 msgid "SyncTeX timed out"
@@ -655,13 +700,37 @@ msgstr ""
 msgid "Tint the PDF preview using the current GTK theme colors."
 msgstr ""
 
+msgid "Toggle Document Outline"
+msgstr ""
+
+msgid "Toggle Document Outline (Ctrl+Shift+O)"
+msgstr ""
+
 msgid "Toggle Git / Source Control (Ctrl+Shift+G)"
+msgstr ""
+
+msgid "Toggle Project Files"
 msgstr ""
 
 msgid "Toggle Project Files (Ctrl+Shift+E)"
 msgstr ""
 
+msgid "Toggle Source Control"
+msgstr ""
+
 msgid "Toggle Terminal"
+msgstr ""
+
+msgid "Toggle document outline"
+msgstr ""
+
+msgid "Toggle project files"
+msgstr ""
+
+msgid "Toggle source control"
+msgstr ""
+
+msgid "Toggle word wrap"
 msgstr ""
 
 msgid ""
@@ -700,6 +769,9 @@ msgid "Use the dark editor color scheme."
 msgstr ""
 
 msgid "Username (optional)"
+msgstr ""
+
+msgid "View"
 msgstr ""
 
 msgid "View or remove words you added."
@@ -747,6 +819,9 @@ msgstr ""
 msgid "cancel"
 msgstr ""
 
+msgid "citation"
+msgstr ""
+
 msgid "compile"
 msgstr ""
 
@@ -756,10 +831,7 @@ msgstr ""
 msgid "failed"
 msgstr ""
 
-msgid "folder"
-msgstr ""
-
-msgid "git"
+msgid "label"
 msgstr ""
 
 msgid "latexmk failed (exit code)"
@@ -789,6 +861,12 @@ msgstr[1] ""
 #, rust-format
 msgid "{count} change to push to"
 msgid_plural "{count} changes to push to"
+msgstr[0] ""
+msgstr[1] ""
+
+#, rust-format
+msgid "{count} char"
+msgid_plural "{count} chars"
 msgstr[0] ""
 msgstr[1] ""
 
@@ -825,6 +903,12 @@ msgstr[1] ""
 #, rust-format
 msgid "{count} match"
 msgid_plural "{count} matches"
+msgstr[0] ""
+msgstr[1] ""
+
+#, rust-format
+msgid "{count} word"
+msgid_plural "{count} words"
 msgstr[0] ""
 msgstr[1] ""
 

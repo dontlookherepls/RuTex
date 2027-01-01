@@ -68,6 +68,8 @@ impl App {
 
         if finished {
             self.finish_file_open(&path);
+            self.schedule_outline_update(sender);
+            self.schedule_project_index_refresh(sender);
             return;
         }
 
@@ -351,6 +353,7 @@ impl App {
                         if context.remember_recent {
                             self.remember_recent_file(&path);
                         }
+                        self.schedule_project_index_refresh(sender);
                         if file_changed {
                             if self.file_tree.current_root().is_none()
                                 && let Some(parent) = path.parent()
@@ -361,6 +364,9 @@ impl App {
                         }
                         if revision_matches {
                             if context.compile_after_save {
+                                if let Some(cancel) = self.compile_cancel.take() {
+                                    cancel.cancel();
+                                }
                                 self.start_compile(path.clone(), sender);
                             }
                             if let Some(action) = context.pending_action {

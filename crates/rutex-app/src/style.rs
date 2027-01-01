@@ -171,6 +171,15 @@ headerbar {
     background-color: alpha(@sidebar_fg_color, 0.07);
 }
 
+.outline-row {
+    min-height: 30px;
+}
+
+.outline-label-key {
+    font-family: monospace;
+    font-size: 0.88em;
+}
+
 .file-tree-folder .file-tree-label {
     font-weight: 600;
 }

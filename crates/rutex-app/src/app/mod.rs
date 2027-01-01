@@ -11,6 +11,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::SystemTime;
 
 use relm4::Controller;
@@ -23,7 +25,9 @@ use crate::file_tree::FileTree;
 use crate::find_bar::FindBar;
 use crate::latex_completion::LatexCompletionController;
 use crate::menu::PrimaryMenu;
+use crate::outline::{Outline, parse_outline};
 use crate::pdf_preview::{PdfPreview, PdfPreviewOutput};
+use crate::project_index::ProjectIndex;
 use crate::recovery;
 use crate::selection_toolbar::SelectionToolbarHandle;
 use crate::settings::SettingsStore;
@@ -44,6 +48,7 @@ const OPEN_LOADING_DELAY_MS: u64 = 300;
 const LOG_FLUSH_INTERVAL_MS: u64 = 40;
 const LOG_FLUSH_MAX_BYTES: usize = 4096;
 const AUTO_SAVE_DELAY_MS: u64 = 900;
+const WORD_COUNT_DEBOUNCE_MS: u64 = 260;
 const MAX_LOG_CHARS: i32 = 200_000;
 const FILE_LOAD_MAX_STEPS_PER_TICK: usize = 16;
 const FILE_LOAD_TICK_BUDGET_MS: u64 = 6;
@@ -115,6 +120,13 @@ pub(crate) struct App {
     log_droplet: gtk::Box,
     caret_layer: gtk::Fixed,
     file_tree: FileTree,
+    outline: Outline,
+    outline_visible: bool,
+    outline_source: Option<glib::SourceId>,
+    project_index: Rc<RefCell<ProjectIndex>>,
+    project_index_generation: u64,
+    project_index_cancel: Option<Arc<AtomicBool>>,
+    project_index_source: Option<glib::SourceId>,
     pdf_preview: Controller<PdfPreview>,
     current_file: Option<PathBuf>,
     file_mtime: Option<SystemTime>,
@@ -124,6 +136,8 @@ pub(crate) struct App {
     is_compiling: bool,
     compile_gen: u64,
     status_text: String,
+    word_count_text: String,
+    word_count_source: Option<glib::SourceId>,
     pdf_page_count: usize,
     cursor_line: usize,
     cursor_col: usize,
@@ -140,6 +154,7 @@ pub(crate) struct App {
     wrap_width: Option<WrapWidthQuantizer>,
     dark_editor: bool,
     match_theme: bool,
+    compile_on_save: bool,
     spell_options: SpellOptions,
     settings: SettingsStore,
     primary_menu: PrimaryMenu,
@@ -166,6 +181,7 @@ pub(crate) struct App {
     file_dialog: Option<gtk::FileDialog>,
     modal_host: ModalHost,
     about_dialog: Option<adw::AboutDialog>,
+    shortcuts_dialog: Option<adw::PreferencesDialog>,
     source_control: SourceControl,
     source_control_visible: bool,
     git_busy: bool,
@@ -253,6 +269,16 @@ pub(crate) enum AppMsg {
     FolderOpened(PathBuf),
     TreeFileClicked(PathBuf),
     ToggleSidebar,
+    ToggleOutline,
+    OutlineJump(usize),
+    ScheduleOutline,
+    UpdateOutline,
+    ScheduleProjectIndex,
+    StartProjectIndex,
+    ProjectIndexFinished {
+        generation: u64,
+        index: ProjectIndex,
+    },
     SidebarVisibilityChanged(bool),
     SidebarTransitionSettled(u64),
     OpenRecent(PathBuf),
@@ -266,7 +292,12 @@ pub(crate) enum AppMsg {
     SyncTexForward,
     SetWordWrap(bool),
     SetDarkEditor(bool),
+    SetCompileOnSave(bool),
     SetActivePane(ActivePane),
+    ScheduleWordCount,
+    WordCount,
+    ShowShortcuts,
+    DroppedPaths(Vec<PathBuf>),
     ScheduleAutoSave,
     AutoSave,
     ShowSettings,

@@ -7,6 +7,8 @@ use relm4::gtk::prelude::*;
 use relm4::gtk::{self, gdk, glib};
 
 use crate::app::helpers::animations_enabled;
+use crate::i18n::tr;
+use crate::project_index::ProjectIndex;
 
 const COMPLETION_EDGE_MARGIN: i32 = 8;
 const COMPLETION_MIN_ROW_HEIGHT: i32 = 38;
@@ -25,11 +27,19 @@ struct CompletionEntry {
     cursor_offset: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CompletionKind {
+    Command,
+    Environment,
+    Reference,
+    Citation,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct CompletionContext {
     range: Range<usize>,
     prefix: String,
-    environment: bool,
+    kind: CompletionKind,
 }
 
 #[derive(Default)]
@@ -111,6 +121,7 @@ struct CompletionWidgets {
     view: sourceview5::View,
     overlay: gtk::Overlay,
     buffer: sourceview5::Buffer,
+    project_index: Rc<RefCell<ProjectIndex>>,
     scroll_animation: SharedScrollAnimation,
 }
 
@@ -119,6 +130,7 @@ impl LatexCompletionController {
         view: &sourceview5::View,
         overlay: &gtk::Overlay,
         buffer: &sourceview5::Buffer,
+        project_index: Rc<RefCell<ProjectIndex>>,
     ) -> Self {
         let list = gtk::ListBox::new();
         list.add_css_class("latex-completion-list");
@@ -193,6 +205,7 @@ impl LatexCompletionController {
         let changed_overlay = overlay.downgrade();
         let changed_buffer = buffer.downgrade();
         let changed_source = Rc::clone(&update_source);
+        let changed_project_index = Rc::clone(&project_index);
         let changed_scroll_animation = Rc::clone(&scroll_animation);
         buffer.connect_changed(move |_| {
             let (
@@ -222,6 +235,7 @@ impl LatexCompletionController {
                     view,
                     overlay,
                     buffer,
+                    project_index: Rc::clone(&changed_project_index),
                     scroll_animation: Rc::clone(&changed_scroll_animation),
                 },
                 Rc::clone(&changed_source),
@@ -400,6 +414,7 @@ fn update_completion(state: &Rc<RefCell<CompletionState>>, widgets: &CompletionW
         view,
         overlay,
         buffer,
+        project_index,
         scroll_animation,
     } = widgets;
     let insert = buffer.iter_at_mark(&buffer.get_insert());
@@ -413,16 +428,26 @@ fn update_completion(state: &Rc<RefCell<CompletionState>>, widgets: &CompletionW
         return;
     };
 
-    let entries = completion_entries(context.environment)
-        .into_iter()
-        .filter(|entry| {
-            entry
-                .label
-                .to_lowercase()
-                .starts_with(&context.prefix.to_lowercase())
-        })
-        .take(COMPLETION_MAX_ENTRIES)
-        .collect::<Vec<_>>();
+    let project_index = project_index.borrow();
+    let entries = match context.kind {
+        CompletionKind::Command => completion_entries(false),
+        CompletionKind::Environment => completion_entries(true),
+        CompletionKind::Reference => {
+            indexed_completion_entries(&project_index.labels, &tr("label"))
+        }
+        CompletionKind::Citation => {
+            indexed_completion_entries(&project_index.citations, &tr("citation"))
+        }
+    }
+    .into_iter()
+    .filter(|entry| {
+        entry
+            .label
+            .to_lowercase()
+            .starts_with(&context.prefix.to_lowercase())
+    })
+    .take(COMPLETION_MAX_ENTRIES)
+    .collect::<Vec<_>>();
     if entries.is_empty() {
         hide_completion(popover);
         reset_completion_state(state);
@@ -743,7 +768,30 @@ fn completion_context(source: &str) -> Option<CompletionContext> {
                 return Some(CompletionContext {
                     range: env_start..cursor,
                     prefix,
-                    environment: true,
+                    kind: CompletionKind::Environment,
+                });
+            }
+        }
+        if let Some(kind) = reference_or_citation_kind(command) {
+            let inside = &chars[open_brace + 1..cursor];
+            let mut key_start = if kind == CompletionKind::Citation {
+                inside
+                    .iter()
+                    .rposition(|ch| *ch == ',')
+                    .map(|index| index + 1)
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            while key_start < inside.len() && inside[key_start].is_whitespace() {
+                key_start += 1;
+            }
+            let prefix: String = inside[key_start..].iter().collect();
+            if prefix.chars().all(is_key_char) {
+                return Some(CompletionContext {
+                    range: open_brace + 1 + key_start..cursor,
+                    prefix,
+                    kind,
                 });
             }
         }
@@ -769,8 +817,52 @@ fn completion_context(source: &str) -> Option<CompletionContext> {
     Some(CompletionContext {
         range: slash..cursor,
         prefix: chars[prefix_start..cursor].iter().collect(),
-        environment: false,
+        kind: CompletionKind::Command,
     })
+}
+
+fn reference_or_citation_kind(command: &str) -> Option<CompletionKind> {
+    let chars: Vec<char> = command.trim_end().chars().collect();
+    let mut name_start = chars.len();
+    while name_start > 0 && chars[name_start - 1].is_ascii_alphabetic() {
+        name_start -= 1;
+    }
+    if name_start == 0 || chars[name_start - 1] != '\\' {
+        return None;
+    }
+    let slash = name_start - 1;
+    let mut preceding_slashes = 0usize;
+    let mut scan = slash;
+    while scan > 0 && chars[scan - 1] == '\\' {
+        preceding_slashes += 1;
+        scan -= 1;
+    }
+    if preceding_slashes % 2 == 1 {
+        return None;
+    }
+    let name: String = chars[name_start..].iter().collect();
+    match name.as_str() {
+        "ref" | "autoref" | "eqref" | "pageref" => Some(CompletionKind::Reference),
+        "cite" | "citep" | "citet" | "textcite" | "parencite" | "autocite" => {
+            Some(CompletionKind::Citation)
+        }
+        _ => None,
+    }
+}
+
+fn is_key_char(ch: char) -> bool {
+    ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | ':' | '.' | '/')
+}
+
+fn indexed_completion_entries(keys: &[String], description: &str) -> Vec<CompletionEntry> {
+    keys.iter()
+        .map(|key| CompletionEntry {
+            label: key.clone(),
+            description: description.to_string(),
+            insert: key.clone(),
+            cursor_offset: key.chars().count(),
+        })
+        .collect()
 }
 
 fn in_comment_or_verbatim(source: &str) -> bool {
@@ -947,17 +1039,34 @@ mod tests {
         let context = completion_context("text \\sect").unwrap();
         assert_eq!(context.prefix, "sect");
         assert_eq!(context.range, 5..10);
-        assert!(!context.environment);
+        assert_eq!(context.kind, CompletionKind::Command);
         assert!(completion_context("text \\\\").is_none());
     }
 
     #[test]
     fn suggests_environment_names_inside_begin_and_end() {
         let begin = completion_context("\\begin{doc").unwrap();
-        assert!(begin.environment);
+        assert_eq!(begin.kind, CompletionKind::Environment);
         assert_eq!(begin.prefix, "doc");
         let end = completion_context("\\end{align").unwrap();
-        assert!(end.environment);
+        assert_eq!(end.kind, CompletionKind::Environment);
+    }
+
+    #[test]
+    fn suggests_labels_and_citations_inside_arguments() {
+        let reference = completion_context("See \\ref{sec:").unwrap();
+        assert_eq!(reference.kind, CompletionKind::Reference);
+        assert_eq!(reference.prefix, "sec:");
+        assert_eq!(reference.range, 9..13);
+
+        let citation = completion_context("\\cite{knuth, lam").unwrap();
+        assert_eq!(citation.kind, CompletionKind::Citation);
+        assert_eq!(citation.prefix, "lam");
+        assert_eq!(citation.range, 13..16);
+
+        let empty = completion_context("\\autoref{").unwrap();
+        assert_eq!(empty.kind, CompletionKind::Reference);
+        assert_eq!(empty.prefix, "");
     }
 
     #[test]

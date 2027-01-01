@@ -64,14 +64,15 @@ impl App {
     }
 
     pub(super) fn show_source_control(&mut self, sender: &ComponentSender<Self>) {
-        let was_visible = self.sidebar_visible || self.source_control_visible;
+        let was_visible = self.sidebar_any_visible();
         self.sidebar_visible = false;
+        self.outline_visible = false;
         self.source_control_visible = true;
         self.sidebar_stack.set_visible_child_name("git");
         if !was_visible {
             self.begin_sidebar_transition(sender);
         }
-        self.set_split_sidebar_visible(self.sidebar_visible || self.source_control_visible);
+        self.set_split_sidebar_visible(self.sidebar_any_visible());
         self.git_need_fetch = true;
         self.source_control.set_status_ready(false);
         self.refresh_git_status(sender, false);
@@ -81,15 +82,15 @@ impl App {
         if !self.source_control_visible {
             return;
         }
-        let was_visible = self.sidebar_visible || self.source_control_visible;
+        let was_visible = self.sidebar_any_visible();
         self.source_control_visible = false;
         if let Some(source) = self.git_refresh_source.take() {
             source.remove();
         }
-        if was_visible && !self.sidebar_visible {
+        if was_visible && !self.sidebar_visible && !self.outline_visible {
             self.begin_sidebar_transition(sender);
         }
-        self.set_split_sidebar_visible(self.sidebar_visible || self.source_control_visible);
+        self.set_split_sidebar_visible(self.sidebar_any_visible());
         self.focus_editor();
     }
 
