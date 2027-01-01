@@ -21,6 +21,11 @@
     <display_length compare="ge">360</display_length>
   </requires>
   <releases>
+    <release version="0.2.6-alpha" date="2027-01-01" type="development">
+      <description>
+        <p>Added document outline with LaTeX formatting, project label and citation completion, word and character count, keyboard shortcuts dialog, compile on save, drag and drop file/folder opening, and Adwaita refinements.</p>
+      </description>
+    </release>
     <release version="0.1.9-alpha" date="2026-12-31" type="development">
       <description>
         <p>Added file-manager and command-line opening, safer Git credentials and commit confirmation, non-UTF-8 build log handling, deterministic diagnostics, SyncTeX PDF matching, responsive fit-width PDF zoom, search debounce, external-change detection for auto-save, and expanded i18n/test coverage.</p>

@@ -92,7 +92,7 @@ pub(super) fn build_about_dialog() -> adw::AboutDialog {
     dialog.set_license_type(gtk::License::Gpl30);
     dialog.set_release_notes_version(APP_VERSION);
     let release_notes = gtk::glib::markup_escape_text(&tr(
-        "Added desktop and command-line file opening, durable atomic saves and per-document recovery, cancellable Git operations with safer credentials and selective commit/push, SyncTeX search, responsive PDF fit-width, clickable diagnostics, Italian translations, and automated tests.",
+        "Added document outline with LaTeX formatting, project label and citation completion, word and character count, keyboard shortcuts dialog, compile on save, drag and drop file/folder opening, and Adwaita refinements.",
     ));
     dialog.set_release_notes(&format!("<p>{release_notes}</p>"));
     dialog

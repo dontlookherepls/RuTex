@@ -6,7 +6,7 @@
 #, fuzzy
 msgid ""
 msgstr ""
-"Project-Id-Version: RuTex 0.2.0-alpha\n"
+"Project-Id-Version: RuTex 0.2.6-alpha\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2026-12-31 22:28+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
@@ -40,10 +40,9 @@ msgid "Add to Personal Dictionary"
 msgstr ""
 
 msgid ""
-"Added desktop and command-line file opening, durable atomic saves and per-"
-"document recovery, cancellable Git operations with safer credentials and "
-"selective commit/push, SyncTeX search, responsive PDF fit-width, clickable "
-"diagnostics, Italian translations, and automated tests."
+"Added document outline with LaTeX formatting, project label and citation "
+"completion, word and character count, keyboard shortcuts dialog, compile on "
+"save, drag and drop file/folder opening, and Adwaita refinements."
 msgstr ""
 
 msgid "Added to personal dictionary"
