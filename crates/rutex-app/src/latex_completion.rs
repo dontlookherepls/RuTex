@@ -11,6 +11,8 @@ use crate::app::helpers::animations_enabled;
 const COMPLETION_EDGE_MARGIN: i32 = 8;
 const COMPLETION_MIN_ROW_HEIGHT: i32 = 38;
 const COMPLETION_MAX_HEIGHT: i32 = 420;
+const COMPLETION_POPOVER_OFFSET: i32 = 6;
+const COMPLETION_POPOVER_VERTICAL_PADDING: i32 = 12;
 const COMPLETION_MIN_WIDTH: i32 = 380;
 const COMPLETION_MAX_WIDTH: i32 = 520;
 const COMPLETION_MAX_ENTRIES: usize = 12;
@@ -73,15 +75,8 @@ impl CompletionNavigation {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CompletionSide {
-    Above,
-    Below,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct CompletionPlacement {
     anchor: (i32, i32),
-    side: CompletionSide,
     max_height: i32,
 }
 
@@ -137,7 +132,7 @@ impl LatexCompletionController {
         popover.set_autohide(false);
         popover.set_focusable(false);
         popover.set_has_arrow(false);
-        popover.set_offset(0, 6);
+        popover.set_offset(0, COMPLETION_POPOVER_OFFSET);
         popover.set_child(Some(&scroller));
         popover.set_parent(overlay);
 
@@ -500,18 +495,13 @@ fn update_completion(state: &Rc<RefCell<CompletionState>>, widgets: &CompletionW
     let min_width = COMPLETION_MIN_WIDTH.min(max_width);
     let (_, natural_width, _, _) = list.measure(gtk::Orientation::Horizontal, -1);
     let popup_width = natural_width.clamp(min_width, max_width);
-    let max_height = placement
-        .max_height
-        .clamp(COMPLETION_MIN_ROW_HEIGHT, COMPLETION_MAX_HEIGHT);
+    let max_height = placement.max_height;
     let popup_height = natural_list_height.min(max_height);
     scroller.set_min_content_width(popup_width);
     scroller.set_max_content_width(popup_width);
     scroller.set_min_content_height(popup_height);
     scroller.set_max_content_height(max_height);
-    popover.set_position(match placement.side {
-        CompletionSide::Above => gtk::PositionType::Top,
-        CompletionSide::Below => gtk::PositionType::Bottom,
-    });
+    popover.set_position(gtk::PositionType::Bottom);
     popover.set_pointing_to(Some(&gdk::Rectangle::new(
         anchor.x().round() as i32,
         anchor.y().round() as i32,
@@ -534,22 +524,21 @@ fn completion_placement(
         anchor.0.clamp(0, width.saturating_sub(1)),
         anchor.1.clamp(0, height.saturating_sub(1)),
     );
-    let below = (height - anchor.1 - COMPLETION_EDGE_MARGIN).max(0);
-    let above = (anchor.1 - COMPLETION_EDGE_MARGIN).max(0);
+    // Reserve room for the popover offset, its CSS contents padding, and the
+    // viewport edge so GTK can keep the popup below instead of flipping it.
+    let below = (height
+        - anchor.1
+        - COMPLETION_POPOVER_OFFSET
+        - COMPLETION_POPOVER_VERTICAL_PADDING
+        - COMPLETION_EDGE_MARGIN)
+        .max(0);
     let preferred_height = natural_height.clamp(COMPLETION_MIN_ROW_HEIGHT, COMPLETION_MAX_HEIGHT);
-    let side = if below >= preferred_height || below >= above {
-        CompletionSide::Below
-    } else {
-        CompletionSide::Above
-    };
-    let available = match side {
-        CompletionSide::Above => above,
-        CompletionSide::Below => below,
-    };
+    if below == 0 {
+        return None;
+    }
     Some(CompletionPlacement {
         anchor,
-        side,
-        max_height: preferred_height.min(available.max(1)),
+        max_height: preferred_height.min(below),
     })
 }
 
@@ -1002,20 +991,18 @@ mod tests {
             completion_placement((160, 80), (480, 360), 120),
             Some(CompletionPlacement {
                 anchor: (160, 80),
-                side: CompletionSide::Below,
                 max_height: 120,
             })
         );
     }
 
     #[test]
-    fn completion_popup_flips_above_when_the_editor_bottom_is_nearby() {
+    fn completion_popup_stays_below_and_shrinks_near_the_editor_bottom() {
         assert_eq!(
             completion_placement((200, 350), (480, 380), 120),
             Some(CompletionPlacement {
                 anchor: (200, 350),
-                side: CompletionSide::Above,
-                max_height: 120,
+                max_height: 4,
             })
         );
     }
@@ -1023,14 +1010,14 @@ mod tests {
     #[test]
     fn completion_popup_clamps_anchor_and_height_to_the_editor_viewport() {
         assert_eq!(
-            completion_placement((500, 300), (100, 320), 180),
+            completion_placement((500, 200), (100, 320), 180),
             Some(CompletionPlacement {
-                anchor: (99, 300),
-                side: CompletionSide::Above,
-                max_height: 180,
+                anchor: (99, 200),
+                max_height: 94,
             })
         );
         assert_eq!(completion_placement((0, 0), (0, 320), 180), None);
+        assert_eq!(completion_placement((0, 315), (100, 320), 90), None);
     }
 
     #[test]
@@ -1039,8 +1026,7 @@ mod tests {
             completion_placement((40, 100), (160, 130), 180),
             Some(CompletionPlacement {
                 anchor: (40, 100),
-                side: CompletionSide::Above,
-                max_height: 92,
+                max_height: 4,
             })
         );
     }
@@ -1051,7 +1037,6 @@ mod tests {
             completion_placement((40, 100), (480, 600), 500),
             Some(CompletionPlacement {
                 anchor: (40, 100),
-                side: CompletionSide::Below,
                 max_height: COMPLETION_MAX_HEIGHT,
             })
         );

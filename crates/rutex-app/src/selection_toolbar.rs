@@ -18,6 +18,7 @@ type ScheduleSync = Rc<dyn Fn(u64)>;
 #[derive(Clone)]
 struct SelectionToolbar {
     overlay: gtk::Overlay,
+    popover: gtk::Popover,
     toolbar: gtk::Box,
     state: Rc<Cell<bool>>,
 }
@@ -238,14 +239,17 @@ impl SelectionToolbar {
     fn new(overlay: &gtk::Overlay) -> Self {
         let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, TOOLBAR_SPACING);
         toolbar.add_css_class("selection-toolbar");
-        toolbar.set_halign(gtk::Align::Start);
-        toolbar.set_valign(gtk::Align::Start);
-        toolbar.set_visible(false);
-        toolbar.set_can_target(false);
-        overlay.add_overlay(&toolbar);
+
+        let popover = gtk::Popover::new();
+        popover.add_css_class("selection-toolbar-popover");
+        popover.set_autohide(false);
+        popover.set_has_arrow(false);
+        popover.set_child(Some(&toolbar));
+        popover.set_parent(overlay);
 
         Self {
             overlay: overlay.clone(),
+            popover,
             toolbar,
             state: Rc::new(Cell::new(false)),
         }
@@ -352,11 +356,11 @@ impl SelectionToolbar {
         self.show_at(view, rect);
     }
 
-    fn toolbar_position(
+    fn popover_placement(
         &self,
         view: &sourceview5::View,
         rect: &gdk::Rectangle,
-    ) -> Option<(i32, i32)> {
+    ) -> Option<(gdk::Rectangle, gtk::PositionType)> {
         let (_, toolbar_w, _, _) = self.toolbar.measure(gtk::Orientation::Horizontal, -1);
         let (_, toolbar_h, _, _) = self.toolbar.measure(gtk::Orientation::Vertical, toolbar_w);
         let viewport_w = self.overlay.width();
@@ -382,45 +386,38 @@ impl SelectionToolbar {
             (bottom_right.x() - top_left.x()).round().max(1.0) as i32,
             (bottom_right.y() - top_left.y()).round().max(1.0) as i32,
         );
-        Some(toolbar_position(
+        Some(toolbar_popover_placement(
             &selection,
             (viewport_w, viewport_h),
             (toolbar_w, toolbar_h),
         ))
     }
 
-    fn apply_position(&self, (x, y): (i32, i32)) {
-        self.toolbar.set_margin_start(x);
-        self.toolbar.set_margin_top(y);
-    }
-
     fn show_at(&self, view: &sourceview5::View, rect: gdk::Rectangle) {
-        if self.state.get() && self.toolbar.is_visible() {
-            if let Some(position) = self.toolbar_position(view, &rect) {
-                self.apply_position(position);
-            }
-            return;
-        }
-
-        self.toolbar.set_visible(true);
-        self.toolbar.set_can_target(true);
-        let Some(position) = self.toolbar_position(view, &rect) else {
-            self.toolbar.set_can_target(false);
-            self.toolbar.set_visible(false);
+        let Some((pointing_to, position)) = self.popover_placement(view, &rect) else {
+            self.hide();
             return;
         };
-        self.apply_position(position);
+        self.popover.set_position(position);
+        self.popover.set_offset(
+            0,
+            match position {
+                gtk::PositionType::Top => -TOOLBAR_GAP,
+                _ => TOOLBAR_GAP,
+            },
+        );
+        self.popover.set_pointing_to(Some(&pointing_to));
         self.state.set(true);
-        self.toolbar.set_opacity(1.0);
+        if !self.popover.is_visible() {
+            self.popover.popup();
+        }
     }
 
     fn hide(&self) {
         if !self.state.replace(false) {
             return;
         }
-        self.toolbar.set_opacity(0.0);
-        self.toolbar.set_can_target(false);
-        self.toolbar.set_visible(false);
+        self.popover.popdown();
     }
 }
 
@@ -445,30 +442,28 @@ fn active_selection_rect(
     gdk::Rectangle::new(left, top, (right - left).max(1), (bottom - top).max(1))
 }
 
-fn toolbar_position(
+fn toolbar_popover_placement(
     selection: &gdk::Rectangle,
     viewport: (i32, i32),
     toolbar: (i32, i32),
-) -> (i32, i32) {
+) -> (gdk::Rectangle, gtk::PositionType) {
     let (viewport_width, viewport_height) = viewport;
-    let (toolbar_width, toolbar_height) = toolbar;
-    let desired_x = selection.x() + selection.width() / 2 - toolbar_width / 2;
-    let desired_above = selection.y() - toolbar_height - TOOLBAR_GAP;
-    let desired_y = if desired_above >= TOOLBAR_EDGE_MARGIN {
-        desired_above
+    let (_, toolbar_height) = toolbar;
+    let above = selection.y() - TOOLBAR_GAP - TOOLBAR_EDGE_MARGIN;
+    let below =
+        viewport_height - selection.y() - selection.height() - TOOLBAR_GAP - TOOLBAR_EDGE_MARGIN;
+    let position = if above >= toolbar_height || above >= below {
+        gtk::PositionType::Top
     } else {
-        selection.y() + selection.height() + TOOLBAR_GAP
+        gtk::PositionType::Bottom
     };
-    (
-        clamp_origin(desired_x, viewport_width, toolbar_width),
-        clamp_origin(desired_y, viewport_height, toolbar_height),
-    )
-}
-
-fn clamp_origin(origin: i32, viewport: i32, extent: i32) -> i32 {
-    let max_origin = (viewport - extent).max(0);
-    let margin = TOOLBAR_EDGE_MARGIN.min(max_origin / 2);
-    origin.clamp(margin, (max_origin - margin).max(margin))
+    let x = (selection.x() + selection.width() / 2).clamp(0, viewport_width.saturating_sub(1));
+    let y = match position {
+        gtk::PositionType::Top => selection.y(),
+        _ => selection.y() + selection.height(),
+    }
+    .clamp(0, viewport_height.saturating_sub(1));
+    (gdk::Rectangle::new(x, y, 1, 1), position)
 }
 
 #[derive(Clone, Copy)]
@@ -735,38 +730,47 @@ mod tests {
     }
 
     #[test]
-    fn toolbar_is_centered_above_selection_when_space_allows() {
+    fn toolbar_popover_prefers_above_selection_when_space_allows() {
         let selection = gdk::Rectangle::new(160, 140, 80, 20);
         assert_eq!(
-            toolbar_position(&selection, (500, 400), (120, 32)),
-            (140, 102)
+            toolbar_popover_placement(&selection, (500, 400), (120, 32)),
+            (gdk::Rectangle::new(200, 140, 1, 1), gtk::PositionType::Top)
         );
     }
 
     #[test]
-    fn toolbar_moves_below_when_there_is_no_room_above() {
+    fn toolbar_popover_moves_below_when_there_is_no_room_above() {
         let selection = gdk::Rectangle::new(160, 8, 80, 20);
         assert_eq!(
-            toolbar_position(&selection, (500, 400), (120, 32)),
-            (140, 34)
+            toolbar_popover_placement(&selection, (500, 400), (120, 32)),
+            (
+                gdk::Rectangle::new(200, 28, 1, 1),
+                gtk::PositionType::Bottom
+            )
         );
     }
 
     #[test]
-    fn toolbar_is_clamped_inside_all_viewport_edges() {
+    fn toolbar_popover_anchor_is_clamped_to_viewport() {
         let left_top = gdk::Rectangle::new(-40, -30, 10, 10);
-        assert_eq!(toolbar_position(&left_top, (200, 120), (80, 28)), (6, 6));
+        assert_eq!(
+            toolbar_popover_placement(&left_top, (200, 120), (80, 28)),
+            (gdk::Rectangle::new(0, 0, 1, 1), gtk::PositionType::Bottom)
+        );
 
         let right_bottom = gdk::Rectangle::new(195, 200, 10, 10);
         assert_eq!(
-            toolbar_position(&right_bottom, (200, 120), (80, 28)),
-            (114, 86)
+            toolbar_popover_placement(&right_bottom, (200, 120), (80, 28)),
+            (gdk::Rectangle::new(199, 119, 1, 1), gtk::PositionType::Top)
         );
     }
 
     #[test]
-    fn toolbar_handles_viewports_smaller_than_its_preferred_size() {
+    fn toolbar_popover_anchors_in_viewports_smaller_than_its_preferred_size() {
         let selection = gdk::Rectangle::new(0, 0, 4, 4);
-        assert_eq!(toolbar_position(&selection, (40, 20), (80, 28)), (0, 0));
+        assert_eq!(
+            toolbar_popover_placement(&selection, (40, 20), (80, 28)),
+            (gdk::Rectangle::new(2, 4, 1, 1), gtk::PositionType::Bottom)
+        );
     }
 }

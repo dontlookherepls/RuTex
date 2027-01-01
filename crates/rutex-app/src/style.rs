@@ -344,6 +344,13 @@ paned > separator:hover {
     padding: 3px;
 }
 
+.selection-toolbar-popover > contents {
+    padding: 0;
+    background: transparent;
+    border: none;
+    box-shadow: none;
+}
+
 .selection-toolbar button {
     min-width: 26px;
     min-height: 26px;
