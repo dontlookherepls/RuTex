@@ -450,21 +450,22 @@ popover.selection-popover {
 popover.selection-popover > contents {
     background-color: @headerbar_bg_color;
     color: @popover_fg_color;
-    border-radius: 12px;
-    border: 1.5px solid alpha(@accent_bg_color, 0.95);
+    border-radius: 6px;
+    border: 1px solid alpha(@accent_bg_color, 0.95);
+    padding: 0;
 }
 
 .selection-toolbar {
-    padding: 3px;
+    padding: 2px;
 }
 
 .selection-toolbar button {
-    min-width: 24px;
-    min-height: 24px;
-    padding: 3px;
-    border-radius: 7px;
+    min-width: 22px;
+    min-height: 22px;
+    padding: 2px;
+    border-radius: 4px;
     color: @accent_color;
-    transition: background-color 140ms ease;
+    transition: background-color 120ms ease;
 }
 
 .selection-toolbar button:hover {
@@ -475,10 +476,57 @@ popover.selection-popover > contents {
     background-color: alpha(@accent_bg_color, 0.35);
 }
 
+.selection-toolbar-glyph {
+    font-size: 0.84em;
+    font-weight: 700;
+}
+
 .selection-toolbar-separator {
     min-width: 1px;
-    margin: 4px 2px;
+    margin: 3px 1px;
     background-color: alpha(@accent_bg_color, 0.45);
+}
+
+.find-bar {
+    padding: 4px 5px;
+    border-radius: 9px;
+    background-color: @popover_bg_color;
+    color: @popover_fg_color;
+    border: 1px solid alpha(@accent_bg_color, 0.62);
+}
+
+.find-bar entry {
+    min-height: 24px;
+    border-radius: 6px;
+    background-color: alpha(@popover_fg_color, 0.07);
+    border: 1px solid alpha(@borders, 0.55);
+    font-size: 0.88em;
+}
+
+.find-bar entry:focus-within {
+    border-color: alpha(@accent_bg_color, 0.85);
+}
+
+.find-bar-button {
+    min-width: 22px;
+    min-height: 22px;
+    padding: 2px;
+    border-radius: 5px;
+    color: alpha(@popover_fg_color, 0.82);
+}
+
+.find-bar-button:hover {
+    background-color: alpha(@popover_fg_color, 0.10);
+}
+
+.find-bar-button:disabled {
+    opacity: 0.4;
+}
+
+.find-count {
+    min-width: 48px;
+    font-size: 0.80em;
+    color: alpha(@popover_fg_color, 0.68);
 }
 
 .git-panel-body {

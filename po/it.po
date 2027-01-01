@@ -102,6 +102,12 @@ msgstr "Chiudi menu"
 msgid "Close Terminal"
 msgstr "Chiudi terminale"
 
+msgid "Close search"
+msgstr "Chiudi ricerca"
+
+msgid "Close search (Esc)"
+msgstr "Chiudi ricerca (Esc)"
+
 msgid "Col"
 msgstr "Col"
 
@@ -272,6 +278,12 @@ msgstr "File non trovato"
 msgid "Filter files…"
 msgstr "Filtra file…"
 
+msgid "Find in document"
+msgstr "Trova nel documento"
+
+msgid "Find in document (3+ characters)"
+msgstr "Trova nel documento (almeno 3 caratteri)"
+
 msgid "Fit PDF to Width"
 msgstr "Adatta il PDF alla larghezza"
 
@@ -356,6 +368,12 @@ msgstr "Usa i colori GTK"
 msgid "Match the PDF preview to the system theme."
 msgstr "Adatta l’anteprima PDF al tema di sistema."
 
+msgid "Next match"
+msgstr "Corrispondenza successiva"
+
+msgid "Next match (Enter)"
+msgstr "Corrispondenza successiva (Invio)"
+
 msgid "No Folder Open"
 msgstr "Nessuna cartella aperta"
 
@@ -437,6 +455,12 @@ msgstr "Anteprima PDF"
 
 msgid "Personal access token / password (optional)"
 msgstr "Token di accesso personale / password (opzionale)"
+
+msgid "Previous match"
+msgstr "Corrispondenza precedente"
+
+msgid "Previous match (Shift+Enter)"
+msgstr "Corrispondenza precedente (Shift+Invio)"
 
 msgid "Pull changes"
 msgstr "Scarica modifiche"
@@ -551,6 +575,9 @@ msgstr "Salvataggio…"
 
 msgid "Scanning…"
 msgstr "Scansione…"
+
+msgid "Search in document (Ctrl+F)"
+msgstr "Cerca nel documento (Ctrl+F)"
 
 msgid "Select the files to include in the commit and push:"
 msgstr "Seleziona i file da includere nel commit e nell’invio:"

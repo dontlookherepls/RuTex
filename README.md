@@ -51,7 +51,8 @@ The flake also configures the cache automatically; pass `--accept-flake-config` 
 
 ## Features
 
-- LaTeX editor with syntax highlighting, smooth cursor, selection toolbar and clickable diagnostics.
+- LaTeX editor with syntax highlighting, smooth cursor, selection toolbar with multi-action formatting and clickable diagnostics.
+- In-document search (`Ctrl+F`) with incremental highlighting, match navigation and debounced chunked scanning.
 - PDF preview rendered off the UI thread, with synced scroll position and SyncTeX forward/inverse search.
 - Cancellable `latexmk` builds in isolated temporary directories.
 - Automatic saving with durable atomic writes (fsync) and per-document crash-recovery snapshots.

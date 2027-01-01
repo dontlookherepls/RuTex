@@ -103,6 +103,12 @@ msgstr ""
 msgid "Close Terminal"
 msgstr ""
 
+msgid "Close search"
+msgstr ""
+
+msgid "Close search (Esc)"
+msgstr ""
+
 msgid "Col"
 msgstr ""
 
@@ -270,6 +276,12 @@ msgstr ""
 msgid "Filter files…"
 msgstr ""
 
+msgid "Find in document"
+msgstr ""
+
+msgid "Find in document (3+ characters)"
+msgstr ""
+
 msgid "Fit PDF to Width"
 msgstr ""
 
@@ -348,6 +360,12 @@ msgid "Match GTK colors"
 msgstr ""
 
 msgid "Match the PDF preview to the system theme."
+msgstr ""
+
+msgid "Next match"
+msgstr ""
+
+msgid "Next match (Enter)"
 msgstr ""
 
 msgid "No Folder Open"
@@ -429,6 +447,12 @@ msgid "PDF Preview"
 msgstr ""
 
 msgid "Personal access token / password (optional)"
+msgstr ""
+
+msgid "Previous match"
+msgstr ""
+
+msgid "Previous match (Shift+Enter)"
 msgstr ""
 
 msgid "Pull changes"
@@ -543,6 +567,9 @@ msgid "Saving…"
 msgstr ""
 
 msgid "Scanning…"
+msgstr ""
+
+msgid "Search in document (Ctrl+F)"
 msgstr ""
 
 msgid "Select the files to include in the commit and push:"

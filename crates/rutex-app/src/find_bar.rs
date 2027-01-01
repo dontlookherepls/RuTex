@@ -1,0 +1,774 @@
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use relm4::adw::prelude::*;
+use relm4::gtk::{self, gdk, glib};
+
+use crate::app::helpers::animations_enabled;
+use crate::i18n::tr;
+
+const MIN_QUERY_CHARS: usize = 3;
+const DEBOUNCE_MS: u64 = 150;
+const SEARCH_CHUNK_CHARS: i32 = 16_384;
+const TAG_APPLY_BATCH: usize = 64;
+const TICK_BUDGET_MS: u64 = 5;
+const SHOW_DURATION_MS: u32 = 150;
+
+struct SearchPattern {
+    chars: Vec<char>,
+    prefix: Vec<usize>,
+}
+
+impl SearchPattern {
+    fn new(query: &str) -> Self {
+        let chars: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
+        let mut prefix = vec![0; chars.len()];
+        let mut matched = 0;
+        for index in 1..chars.len() {
+            while matched > 0 && chars[index] != chars[matched] {
+                matched = prefix[matched - 1];
+            }
+            if chars[index] == chars[matched] {
+                matched += 1;
+            }
+            prefix[index] = matched;
+        }
+        Self { chars, prefix }
+    }
+}
+
+struct SearchJob {
+    pattern: Rc<SearchPattern>,
+    next_chunk_start: i32,
+    total_chars: i32,
+    next_apply_index: usize,
+    scanning_done: bool,
+    search_origin: i32,
+}
+
+#[derive(Default)]
+struct SearchState {
+    open: bool,
+    generation: u64,
+    debounce_source: Option<glib::SourceId>,
+    scan_source: Option<glib::SourceId>,
+    job: Option<SearchJob>,
+    matches: Vec<(i32, i32)>,
+    current_index: Option<usize>,
+}
+
+struct FindBarInner {
+    revealer: gtk::Revealer,
+    entry: gtk::SearchEntry,
+    count_label: gtk::Label,
+    prev_button: gtk::Button,
+    next_button: gtk::Button,
+    close_button: gtk::Button,
+    view: sourceview5::View,
+    buffer: sourceview5::Buffer,
+    match_tag: gtk::TextTag,
+    current_tag: gtk::TextTag,
+    state: RefCell<SearchState>,
+}
+
+#[derive(Clone)]
+pub struct FindBar {
+    inner: Rc<FindBarInner>,
+}
+
+impl FindBar {
+    pub fn install(
+        overlay: &gtk::Overlay,
+        view: &sourceview5::View,
+        buffer: &sourceview5::Buffer,
+    ) -> Self {
+        let inner = Rc::new(FindBarInner::new(view, buffer));
+        let find_bar = Self { inner };
+        find_bar.inner.attach_signals();
+        overlay.add_overlay(&find_bar.inner.revealer);
+        find_bar
+    }
+
+    pub fn open(&self) {
+        self.inner.open();
+    }
+
+    pub fn close(&self) -> bool {
+        self.inner.close()
+    }
+}
+
+impl FindBarInner {
+    fn new(view: &sourceview5::View, buffer: &sourceview5::Buffer) -> Self {
+        let entry = gtk::SearchEntry::new();
+        entry.set_placeholder_text(Some(&tr("Find in document (3+ characters)")));
+        entry.set_width_chars(16);
+        entry.set_max_width_chars(24);
+        entry.set_tooltip_text(Some(&tr("Search in document (Ctrl+F)")));
+        let entry_accessible = tr("Find in document");
+        entry.update_property(&[gtk::accessible::Property::Label(&entry_accessible)]);
+
+        let count_label = gtk::Label::new(None);
+        count_label.add_css_class("find-count");
+        count_label.set_xalign(0.5);
+        count_label.set_width_chars(7);
+
+        let prev_button = make_find_button(
+            "go-up-symbolic",
+            &tr("Previous match"),
+            &tr("Previous match (Shift+Enter)"),
+        );
+        let next_button = make_find_button(
+            "go-down-symbolic",
+            &tr("Next match"),
+            &tr("Next match (Enter)"),
+        );
+        let close_button = make_find_button(
+            "window-close-symbolic",
+            &tr("Close search"),
+            &tr("Close search (Esc)"),
+        );
+
+        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        bar.add_css_class("find-bar");
+        bar.append(&entry);
+        bar.append(&count_label);
+        bar.append(&prev_button);
+        bar.append(&next_button);
+        bar.append(&close_button);
+
+        let revealer = gtk::Revealer::new();
+        revealer.set_transition_type(gtk::RevealerTransitionType::SlideUp);
+        revealer.set_transition_duration(if animations_enabled() {
+            SHOW_DURATION_MS
+        } else {
+            0
+        });
+        revealer.set_reveal_child(false);
+        revealer.set_can_target(false);
+        revealer.set_visible(false);
+        revealer.set_halign(gtk::Align::Center);
+        revealer.set_valign(gtk::Align::End);
+        revealer.set_margin_bottom(14);
+        revealer.set_margin_start(12);
+        revealer.set_margin_end(12);
+        revealer.set_child(Some(&bar));
+        revealer.connect_child_revealed_notify(|revealer| {
+            if !revealer.reveals_child() && !revealer.is_child_revealed() {
+                revealer.set_visible(false);
+            }
+        });
+
+        let match_tag = gtk::TextTag::new(Some("rutex-find-match"));
+        if let Ok(color) = gdk::RGBA::parse("#ffe066") {
+            match_tag.set_background_rgba(Some(&color));
+        }
+        if let Ok(color) = gdk::RGBA::parse("#161616") {
+            match_tag.set_foreground_rgba(Some(&color));
+        }
+        buffer.tag_table().add(&match_tag);
+
+        let current_tag = gtk::TextTag::new(Some("rutex-find-current"));
+        if let Ok(color) = gdk::RGBA::parse("#ff9f1a") {
+            current_tag.set_background_rgba(Some(&color));
+        }
+        if let Ok(color) = gdk::RGBA::parse("#111111") {
+            current_tag.set_foreground_rgba(Some(&color));
+        }
+        current_tag.set_underline(gtk::pango::Underline::Single);
+        buffer.tag_table().add(&current_tag);
+
+        Self {
+            revealer,
+            entry,
+            count_label,
+            prev_button,
+            next_button,
+            close_button,
+            view: view.clone(),
+            buffer: buffer.clone(),
+            match_tag,
+            current_tag,
+            state: RefCell::new(SearchState::default()),
+        }
+    }
+
+    fn attach_signals(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        self.entry.connect_changed(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                inner.on_query_changed();
+            }
+        });
+
+        let key_controller = gtk::EventControllerKey::new();
+        key_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        key_controller.connect_key_pressed(move |_, key, _, modifiers| {
+            if key == gdk::Key::Return || key == gdk::Key::KP_Enter {
+                if let Some(inner) = weak.upgrade() {
+                    inner.navigate(!modifiers.contains(gdk::ModifierType::SHIFT_MASK));
+                }
+                glib::Propagation::Stop
+            } else {
+                glib::Propagation::Proceed
+            }
+        });
+        self.entry.add_controller(key_controller);
+
+        let weak = Rc::downgrade(self);
+        self.prev_button.connect_clicked(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                inner.navigate(false);
+            }
+        });
+
+        let weak = Rc::downgrade(self);
+        self.next_button.connect_clicked(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                inner.navigate(true);
+            }
+        });
+
+        let weak = Rc::downgrade(self);
+        self.close_button.connect_clicked(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                inner.close();
+            }
+        });
+
+        let weak = Rc::downgrade(self);
+        self.buffer.connect_changed(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                inner.on_buffer_changed();
+            }
+        });
+    }
+
+    fn is_open(&self) -> bool {
+        self.state.borrow().open
+    }
+
+    fn open(self: &Rc<Self>) {
+        if self.is_open() {
+            self.entry.grab_focus();
+            self.entry.select_region(0, -1);
+            return;
+        }
+        {
+            let mut state = self.state.borrow_mut();
+            state.open = true;
+        }
+        self.set_bar_visible(true);
+        self.entry.grab_focus();
+        self.entry.select_region(0, -1);
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            if let Some(inner) = weak.upgrade()
+                && inner.is_open()
+                && !inner.entry.has_focus()
+            {
+                inner.entry.grab_focus();
+                inner.entry.select_region(0, -1);
+            }
+        });
+
+        let generation = self.invalidate_search();
+        self.set_status("");
+        self.set_navigation_enabled(false);
+        if self.searchable_query().is_some() {
+            self.start_search(generation);
+        }
+    }
+
+    fn close(self: &Rc<Self>) -> bool {
+        if !self.is_open() {
+            return false;
+        }
+        {
+            let mut state = self.state.borrow_mut();
+            state.open = false;
+            cancel_sources(&mut state);
+            state.generation = state.generation.wrapping_add(1);
+            state.job = None;
+            state.matches.clear();
+            state.current_index = None;
+        }
+        self.remove_all_tags();
+        self.set_status("");
+        self.set_navigation_enabled(false);
+        self.set_bar_visible(false);
+        self.view.grab_focus();
+        true
+    }
+
+    fn set_bar_visible(&self, show: bool) {
+        let duration = if animations_enabled() {
+            SHOW_DURATION_MS
+        } else {
+            0
+        };
+        self.revealer.set_transition_duration(duration);
+        if show {
+            self.revealer.set_visible(true);
+            self.revealer.set_can_target(true);
+            self.revealer.set_reveal_child(true);
+        } else {
+            self.revealer.set_can_target(false);
+            self.revealer.set_reveal_child(false);
+            if duration == 0 {
+                self.revealer.set_visible(false);
+            }
+        }
+    }
+
+    fn on_query_changed(self: &Rc<Self>) {
+        if !self.is_open() {
+            return;
+        }
+        self.invalidate_search();
+        self.set_status("");
+        self.set_navigation_enabled(false);
+        if self.searchable_query().is_some() {
+            self.schedule_debounce();
+        }
+    }
+
+    fn on_buffer_changed(self: &Rc<Self>) {
+        if !self.is_open() {
+            return;
+        }
+        self.invalidate_search();
+        self.set_status("");
+        self.set_navigation_enabled(false);
+        if self.searchable_query().is_some() {
+            self.schedule_debounce();
+        }
+    }
+
+    fn searchable_query(&self) -> Option<String> {
+        let text = self.entry.text();
+        query_is_searchable(text.as_str()).then(|| text.to_string())
+    }
+
+    fn invalidate_search(&self) -> u64 {
+        let generation = {
+            let mut state = self.state.borrow_mut();
+            cancel_sources(&mut state);
+            state.generation = state.generation.wrapping_add(1);
+            state.job = None;
+            state.matches.clear();
+            state.current_index = None;
+            state.generation
+        };
+        self.remove_all_tags();
+        generation
+    }
+
+    fn schedule_debounce(self: &Rc<Self>) {
+        let generation = self.state.borrow().generation;
+        let weak = Rc::downgrade(self);
+        let source = glib::timeout_add_local_once(Duration::from_millis(DEBOUNCE_MS), move || {
+            let Some(inner) = weak.upgrade() else {
+                return;
+            };
+            let should_search = {
+                let mut state = inner.state.borrow_mut();
+                state.debounce_source = None;
+                is_current_result(state.open, generation, state.generation)
+            };
+            if should_search {
+                inner.start_search(generation);
+            }
+        });
+        let mut state = self.state.borrow_mut();
+        if let Some(previous) = state.debounce_source.replace(source) {
+            previous.remove();
+        }
+    }
+
+    fn start_search(self: &Rc<Self>, generation: u64) {
+        let Some(query) = self.searchable_query() else {
+            return;
+        };
+        let pattern = Rc::new(SearchPattern::new(&query));
+        if pattern.chars.is_empty() {
+            return;
+        }
+        let total_chars = self.buffer.char_count();
+        let search_origin = self
+            .buffer
+            .mark("insert")
+            .map(|mark| self.buffer.iter_at_mark(&mark).offset())
+            .unwrap_or(0);
+        {
+            let mut state = self.state.borrow_mut();
+            if !is_current_result(state.open, generation, state.generation) {
+                return;
+            }
+            state.matches.clear();
+            state.current_index = None;
+            state.job = Some(SearchJob {
+                pattern,
+                next_chunk_start: 0,
+                total_chars,
+                next_apply_index: 0,
+                scanning_done: total_chars <= 0,
+                search_origin,
+            });
+        }
+        self.set_status("…");
+        self.set_navigation_enabled(false);
+        self.schedule_scan(generation);
+    }
+
+    fn schedule_scan(self: &Rc<Self>, generation: u64) {
+        let weak = Rc::downgrade(self);
+        let source = glib::idle_add_local_once(move || {
+            if let Some(inner) = weak.upgrade() {
+                inner.scan_tick(generation);
+            }
+        });
+        let mut state = self.state.borrow_mut();
+        if let Some(previous) = state.scan_source.replace(source) {
+            previous.remove();
+        }
+    }
+
+    fn scan_tick(self: &Rc<Self>, generation: u64) {
+        {
+            let mut state = self.state.borrow_mut();
+            state.scan_source = None;
+            if !is_current_result(state.open, generation, state.generation) || state.job.is_none() {
+                return;
+            }
+        }
+
+        let started = Instant::now();
+        let budget = Duration::from_millis(TICK_BUDGET_MS);
+        let mut finished = false;
+
+        loop {
+            let pending = {
+                let state = self.state.borrow();
+                if !is_current_result(state.open, generation, state.generation) {
+                    return;
+                }
+                let Some(job) = state.job.as_ref() else {
+                    return;
+                };
+                if job.next_apply_index < state.matches.len() {
+                    let end = (job.next_apply_index + TAG_APPLY_BATCH).min(state.matches.len());
+                    Some((end, state.matches[job.next_apply_index..end].to_vec()))
+                } else {
+                    None
+                }
+            };
+
+            if let Some((end_index, ranges)) = pending {
+                for (start, end) in ranges {
+                    let start_iter = self.buffer.iter_at_offset(start);
+                    let end_iter = self.buffer.iter_at_offset(end);
+                    self.buffer
+                        .apply_tag(&self.match_tag, &start_iter, &end_iter);
+                }
+                let mut state = self.state.borrow_mut();
+                if let Some(job) = state.job.as_mut() {
+                    job.next_apply_index = end_index;
+                }
+                if started.elapsed() >= budget {
+                    break;
+                }
+                continue;
+            }
+
+            let scan = {
+                let state = self.state.borrow();
+                let Some(job) = state.job.as_ref() else {
+                    return;
+                };
+                if job.scanning_done {
+                    None
+                } else {
+                    let chunk_start = job.next_chunk_start;
+                    let chunk_end = chunk_start
+                        .saturating_add(SEARCH_CHUNK_CHARS)
+                        .min(job.total_chars);
+                    Some((
+                        chunk_start,
+                        chunk_end,
+                        job.total_chars,
+                        Rc::clone(&job.pattern),
+                    ))
+                }
+            };
+
+            if let Some((chunk_start, chunk_end, total_chars, pattern)) = scan {
+                let scan_end = chunk_end
+                    .saturating_add(pattern.chars.len() as i32)
+                    .min(total_chars);
+                let start_iter = self.buffer.iter_at_offset(chunk_start);
+                let end_iter = self.buffer.iter_at_offset(scan_end);
+                let text = self.buffer.text(&start_iter, &end_iter, true);
+                let new_matches: Vec<(i32, i32)> =
+                    find_matches_in_chunk(&text, &pattern, chunk_start)
+                        .into_iter()
+                        .filter(|(start, _)| *start >= chunk_start && *start < chunk_end)
+                        .collect();
+                {
+                    let mut state = self.state.borrow_mut();
+                    state.matches.extend(new_matches);
+                    if let Some(job) = state.job.as_mut() {
+                        job.next_chunk_start = chunk_end;
+                        if chunk_end >= total_chars {
+                            job.scanning_done = true;
+                        }
+                    }
+                }
+                if started.elapsed() >= budget {
+                    break;
+                }
+                continue;
+            }
+
+            self.finish_search(generation);
+            finished = true;
+            break;
+        }
+
+        if !finished {
+            let still_current = {
+                let state = self.state.borrow();
+                is_current_result(state.open, generation, state.generation) && state.job.is_some()
+            };
+            if still_current {
+                self.schedule_scan(generation);
+            }
+        }
+    }
+
+    fn finish_search(&self, generation: u64) {
+        let result = {
+            let mut state = self.state.borrow_mut();
+            if !is_current_result(state.open, generation, state.generation) {
+                return;
+            }
+            let Some(job) = state.job.take() else {
+                return;
+            };
+            let total = state.matches.len();
+            if total == 0 {
+                state.current_index = None;
+                None
+            } else {
+                let origin = job.search_origin;
+                let index = state.matches.partition_point(|(start, _)| *start < origin);
+                let index = if index >= total { 0 } else { index };
+                state.current_index = Some(index);
+                Some((index, total))
+            }
+        };
+
+        match result {
+            Some((index, total)) => {
+                self.set_navigation_enabled(true);
+                self.apply_current_match(index, total);
+            }
+            None => {
+                self.remove_current_tag();
+                self.set_status("0 / 0");
+                self.set_navigation_enabled(false);
+            }
+        }
+    }
+
+    fn apply_current_match(&self, index: usize, total: usize) {
+        let range = {
+            let state = self.state.borrow();
+            state.matches.get(index).copied()
+        };
+        let Some((start, end)) = range else {
+            return;
+        };
+        {
+            let mut state = self.state.borrow_mut();
+            if index < state.matches.len() {
+                state.current_index = Some(index);
+            }
+        }
+        self.remove_current_tag();
+        let start_iter = self.buffer.iter_at_offset(start);
+        let end_iter = self.buffer.iter_at_offset(end);
+        self.buffer
+            .apply_tag(&self.current_tag, &start_iter, &end_iter);
+        let mut scroll_iter = start_iter;
+        self.view
+            .scroll_to_iter(&mut scroll_iter, 0.12, true, 0.0, 0.5);
+        self.set_status(&format!("{} / {}", index + 1, total));
+    }
+
+    fn navigate(&self, forward: bool) {
+        if !self.is_open() {
+            return;
+        }
+        let next = {
+            let state = self.state.borrow();
+            if state.job.is_some() {
+                return;
+            }
+            let total = state.matches.len();
+            if total == 0 {
+                return;
+            }
+            let current = state
+                .current_index
+                .unwrap_or(if forward { total - 1 } else { 0 });
+            let index = if forward {
+                (current + 1) % total
+            } else {
+                (current + total - 1) % total
+            };
+            (index, total)
+        };
+        self.apply_current_match(next.0, next.1);
+    }
+
+    fn remove_all_tags(&self) {
+        let start = self.buffer.start_iter();
+        let end = self.buffer.end_iter();
+        self.buffer.remove_tag(&self.match_tag, &start, &end);
+        self.buffer.remove_tag(&self.current_tag, &start, &end);
+    }
+
+    fn remove_current_tag(&self) {
+        let start = self.buffer.start_iter();
+        let end = self.buffer.end_iter();
+        self.buffer.remove_tag(&self.current_tag, &start, &end);
+    }
+
+    fn set_status(&self, text: &str) {
+        self.count_label.set_text(text);
+    }
+
+    fn set_navigation_enabled(&self, enabled: bool) {
+        self.prev_button.set_sensitive(enabled);
+        self.next_button.set_sensitive(enabled);
+    }
+}
+
+fn cancel_sources(state: &mut SearchState) {
+    if let Some(source) = state.debounce_source.take() {
+        source.remove();
+    }
+    if let Some(source) = state.scan_source.take() {
+        source.remove();
+    }
+}
+
+fn is_current_result(open: bool, expected_generation: u64, generation: u64) -> bool {
+    open && expected_generation == generation
+}
+
+fn make_find_button(icon_name: &str, accessible_label: &str, tooltip: &str) -> gtk::Button {
+    let image = gtk::Image::from_icon_name(icon_name);
+    image.set_pixel_size(14);
+    let button = gtk::Button::new();
+    button.set_child(Some(&image));
+    button.add_css_class("flat");
+    button.add_css_class("find-bar-button");
+    button.set_can_focus(true);
+    button.set_tooltip_text(Some(tooltip));
+    button.update_property(&[gtk::accessible::Property::Label(accessible_label)]);
+    button.set_sensitive(false);
+    button
+}
+
+fn query_is_searchable(query: &str) -> bool {
+    query.trim().chars().count() >= MIN_QUERY_CHARS
+}
+
+fn find_matches_in_chunk(text: &str, pattern: &SearchPattern, base_offset: i32) -> Vec<(i32, i32)> {
+    if pattern.chars.is_empty() {
+        return Vec::new();
+    }
+
+    let mut matches = Vec::new();
+    let mut offsets = Vec::with_capacity(text.len());
+    let mut matched = 0usize;
+    let mut normalized_index = 0usize;
+
+    for (original_index, ch) in text.chars().enumerate() {
+        let global_original = base_offset + original_index as i32;
+        for lower in ch.to_lowercase() {
+            offsets.push(global_original);
+            while matched > 0 && pattern.chars[matched] != lower {
+                matched = pattern.prefix[matched - 1];
+            }
+            if pattern.chars[matched] == lower {
+                matched += 1;
+            }
+            if matched == pattern.chars.len() {
+                let start_normalized = normalized_index + 1 - matched;
+                let start = offsets[start_normalized];
+                let end = global_original + 1;
+                matches.push((start, end));
+                matched = pattern.prefix[matched - 1];
+            }
+            normalized_index += 1;
+        }
+    }
+
+    matches
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn requires_three_non_whitespace_characters() {
+        assert!(!query_is_searchable(""));
+        assert!(!query_is_searchable("ab"));
+        assert!(!query_is_searchable("  a"));
+        assert!(query_is_searchable("abc"));
+        assert!(query_is_searchable("àèì"));
+    }
+
+    #[test]
+    fn matches_case_insensitively_with_unicode() {
+        let pattern = SearchPattern::new("CAFÉ");
+        assert_eq!(
+            find_matches_in_chunk("Café CAFÉ café", &pattern, 0),
+            vec![(0, 4), (5, 9), (10, 14)]
+        );
+    }
+
+    #[test]
+    fn finds_adjacent_and_overlapping_matches() {
+        let overlapping = SearchPattern::new("aaa");
+        assert_eq!(
+            find_matches_in_chunk("aaaa", &overlapping, 10),
+            vec![(10, 13), (11, 14)]
+        );
+
+        let adjacent = SearchPattern::new("abc");
+        assert_eq!(
+            find_matches_in_chunk("abcabcx", &adjacent, 0),
+            vec![(0, 3), (3, 6)]
+        );
+    }
+
+    #[test]
+    fn maps_expanding_lowercase_back_to_original_offsets() {
+        let pattern = SearchPattern::new("İİİ");
+        assert_eq!(find_matches_in_chunk("xİİİ", &pattern, 5), vec![(6, 9)]);
+    }
+
+    #[test]
+    fn ignores_results_from_stale_generations() {
+        assert!(!is_current_result(true, 2, 3));
+        assert!(!is_current_result(false, 3, 3));
+        assert!(is_current_result(true, 3, 3));
+    }
+}

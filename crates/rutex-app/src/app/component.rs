@@ -74,6 +74,7 @@ impl Component for App {
                         set_margin_all: 8,
 
                         #[wrap(Some)]
+                        #[name = "editor_overlay"]
                         set_start_child = &gtk::Overlay {
                             add_css_class: "rutex-pane",
                             add_css_class: "rutex-editor",
@@ -533,6 +534,13 @@ impl Component for App {
         });
         actions.add_action(&save_action);
 
+        let find_action = gio::SimpleAction::new("find", None);
+        let find_sender = sender.clone();
+        find_action.connect_activate(move |_, _| {
+            find_sender.input(AppMsg::ShowFind);
+        });
+        actions.add_action(&find_action);
+
         let save_as_action = gio::SimpleAction::new("save-as", None);
         let save_as_sender = sender.clone();
         save_as_action.connect_activate(move |_, _| {
@@ -650,6 +658,7 @@ impl Component for App {
         let app = relm4::main_adw_application();
         app.set_accels_for_action("win.open", &["<Primary>o"]);
         app.set_accels_for_action("win.save", &["<Primary>s"]);
+        app.set_accels_for_action("win.find", &["<Primary>f"]);
         app.set_accels_for_action("win.save-as", &["<Primary><Shift>s"]);
         app.set_accels_for_action("win.compile", &["<Primary>b", "F5"]);
         app.set_accels_for_action("win.toggle-sidebar", &["<Primary><Shift>e"]);
@@ -723,6 +732,8 @@ impl Component for App {
         let mut model = App {
             buffer,
             source_view: None,
+            find_bar: None,
+            selection_toolbar: None,
             active_pane: ActivePane::Editor,
             log_buffer,
             log_end_mark,
@@ -916,7 +927,7 @@ impl Component for App {
         key_controller.connect_key_pressed(move |_, key, _, modifiers| {
             if key == gdk::Key::Escape {
                 escape_sender.input(AppMsg::EscapePressed);
-                return glib::Propagation::Proceed;
+                return glib::Propagation::Stop;
             }
             let arrow = matches!(
                 key,
@@ -980,7 +991,15 @@ impl Component for App {
             install_smooth_scrolling(&scrolled);
         }
         install_smooth_caret(&widgets.source_view, &model.caret_layer);
-        install_selection_toolbar(&widgets.source_view, &model.buffer);
+        model.find_bar = Some(FindBar::install(
+            &widgets.editor_overlay,
+            &widgets.source_view,
+            &model.buffer,
+        ));
+        model.selection_toolbar = Some(install_selection_toolbar(
+            &widgets.source_view,
+            &model.buffer,
+        ));
         if initial_settings.window_maximized {
             let maximize_root = root.clone();
             glib::idle_add_local_once(move || {
@@ -1233,6 +1252,16 @@ impl Component for App {
                 if self.dismiss_active_modal() {
                     return;
                 }
+                if self.find_bar.as_ref().is_some_and(FindBar::close) {
+                    return;
+                }
+                if self
+                    .selection_toolbar
+                    .as_ref()
+                    .is_some_and(SelectionToolbarHandle::hide)
+                {
+                    return;
+                }
                 if self.source_control_visible {
                     self.hide_source_control();
                 }
@@ -1332,6 +1361,11 @@ impl Component for App {
                     self.request_explicit_save(path, false, None, false, None, &sender);
                 } else {
                     sender.input(AppMsg::SaveAsDialog);
+                }
+            }
+            AppMsg::ShowFind => {
+                if let Some(find_bar) = &self.find_bar {
+                    find_bar.open();
                 }
             }
             AppMsg::SaveAsDialog => {

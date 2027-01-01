@@ -16,6 +16,8 @@ const SELECTION_RELEASE_MS: u64 = 70;
 const SLIDE_DISTANCE: f64 = 5.0;
 const TOOLBAR_SPACING: i32 = 1;
 
+type ScheduleSync = Rc<dyn Fn(u64)>;
+
 #[derive(Default)]
 struct ToolbarAnimationState {
     animation: Option<adw::TimedAnimation>,
@@ -32,14 +34,34 @@ struct SelectionToolbar {
     state: Rc<RefCell<ToolbarAnimationState>>,
 }
 
-pub fn install_selection_toolbar(view: &sourceview5::View, buffer: &sourceview5::Buffer) {
-    let toolbar = SelectionToolbar::new(view, buffer);
-    toolbar.popover.set_parent(view);
+#[derive(Clone)]
+pub struct SelectionToolbarHandle {
+    toolbar: SelectionToolbar,
+}
 
+impl SelectionToolbarHandle {
+    pub fn hide(&self) -> bool {
+        let active = {
+            let state = self.toolbar.state.borrow();
+            state.visible || state.hiding
+        };
+        if active {
+            self.toolbar.hide();
+        }
+        active
+    }
+}
+
+pub fn install_selection_toolbar(
+    view: &sourceview5::View,
+    buffer: &sourceview5::Buffer,
+) -> SelectionToolbarHandle {
+    let toolbar = SelectionToolbar::new();
     let timeout_slot: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
     let pressed = Rc::new(Cell::new(false));
+    let applying_action = Rc::new(Cell::new(false));
 
-    let schedule_sync = {
+    let schedule_sync: ScheduleSync = {
         let toolbar = toolbar.clone();
         let view = view.downgrade();
         let buffer = buffer.downgrade();
@@ -64,10 +86,23 @@ pub fn install_selection_toolbar(view: &sourceview5::View, buffer: &sourceview5:
         })
     };
 
+    toolbar.populate_buttons(
+        view,
+        buffer,
+        Rc::clone(&applying_action),
+        Rc::clone(&schedule_sync),
+    );
+    toolbar.finish_layout();
+    toolbar.popover.set_parent(view);
+
     let mark_schedule = Rc::clone(&schedule_sync);
     let mark_pressed = Rc::clone(&pressed);
     let mark_toolbar = toolbar.clone();
+    let mark_applying = Rc::clone(&applying_action);
     buffer.connect_mark_set(move |buffer, _, _| {
+        if mark_applying.get() {
+            return;
+        }
         if buffer.selection_bounds().is_none() {
             mark_toolbar.hide();
             return;
@@ -78,7 +113,11 @@ pub fn install_selection_toolbar(view: &sourceview5::View, buffer: &sourceview5:
     });
 
     let changed_toolbar = toolbar.clone();
+    let changed_applying = Rc::clone(&applying_action);
     buffer.connect_changed(move |buffer| {
+        if changed_applying.get() {
+            return;
+        }
         if buffer.selection_bounds().is_none() {
             changed_toolbar.hide();
         }
@@ -117,7 +156,7 @@ pub fn install_selection_toolbar(view: &sourceview5::View, buffer: &sourceview5:
         }
     });
 
-    let focus_toolbar = toolbar;
+    let focus_toolbar = toolbar.clone();
     let map_view = view.downgrade();
     let map_buffer = buffer.downgrade();
     view.connect_map(move |_| {
@@ -131,6 +170,8 @@ pub fn install_selection_toolbar(view: &sourceview5::View, buffer: &sourceview5:
             toolbar.sync_selection(&view, &buffer);
         });
     });
+
+    SelectionToolbarHandle { toolbar }
 }
 
 impl SelectionToolbar {
@@ -154,7 +195,7 @@ impl SelectionToolbar {
         false
     }
 
-    fn new(view: &sourceview5::View, buffer: &sourceview5::Buffer) -> Self {
+    fn new() -> Self {
         let popover = gtk::Popover::new();
         popover.set_has_arrow(false);
         popover.set_autohide(false);
@@ -164,57 +205,6 @@ impl SelectionToolbar {
         let fixed = gtk::Fixed::new();
         let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, TOOLBAR_SPACING);
         toolbar.add_css_class("selection-toolbar");
-
-        add_toolbar_button(
-            &toolbar,
-            "format-text-bold-symbolic",
-            &tr("Bold"),
-            &tr("Wrap selection in \\textbf{…}"),
-            r"\textbf{",
-            "}",
-            buffer,
-        );
-        add_toolbar_button(
-            &toolbar,
-            "format-text-italic-symbolic",
-            &tr("Italic"),
-            &tr("Wrap selection in \\textit{…}"),
-            r"\textit{",
-            "}",
-            buffer,
-        );
-        add_toolbar_button(
-            &toolbar,
-            "format-text-underline-symbolic",
-            &tr("Underline"),
-            &tr("Wrap selection in \\underline{…}"),
-            r"\underline{",
-            "}",
-            buffer,
-        );
-
-        let separator = gtk::Separator::new(gtk::Orientation::Vertical);
-        separator.add_css_class("selection-toolbar-separator");
-        toolbar.append(&separator);
-
-        add_toolbar_button(
-            &toolbar,
-            "insert-link-symbolic",
-            &tr("Insert link"),
-            &tr("Wrap selection in \\href{URL}{…}"),
-            r"\href{URL}{",
-            "}",
-            buffer,
-        );
-        add_image_toolbar_button(&toolbar, buffer, view);
-
-        let (_, natural_width, _, _) = toolbar.measure(gtk::Orientation::Horizontal, -1);
-        let (_, natural_height, _, _) = toolbar.measure(gtk::Orientation::Vertical, natural_width);
-        let width = natural_width.max(1);
-        let height = natural_height.max(1);
-        fixed.set_size_request(width, height);
-        fixed.put(&toolbar, 0.0, 0.0);
-        popover.set_child(Some(&fixed));
 
         let state = Rc::new(RefCell::new(ToolbarAnimationState::default()));
         let closed_state = Rc::clone(&state);
@@ -233,6 +223,75 @@ impl SelectionToolbar {
         };
         selection_toolbar.set_progress(0.0);
         selection_toolbar
+    }
+
+    fn populate_buttons(
+        &self,
+        view: &sourceview5::View,
+        buffer: &sourceview5::Buffer,
+        applying_action: Rc<Cell<bool>>,
+        schedule_sync: ScheduleSync,
+    ) {
+        let context = ActionContext {
+            view: view.downgrade(),
+            buffer: buffer.clone(),
+            applying_action,
+            schedule_sync,
+        };
+        add_glyph_toolbar_button(
+            &self.toolbar,
+            ToolbarGlyph::Bold,
+            &tr("Bold"),
+            &tr("Wrap selection in \\textbf{…}"),
+            r"\textbf{",
+            "}",
+            &context,
+        );
+        add_glyph_toolbar_button(
+            &self.toolbar,
+            ToolbarGlyph::Italic,
+            &tr("Italic"),
+            &tr("Wrap selection in \\textit{…}"),
+            r"\textit{",
+            "}",
+            &context,
+        );
+        add_glyph_toolbar_button(
+            &self.toolbar,
+            ToolbarGlyph::Underline,
+            &tr("Underline"),
+            &tr("Wrap selection in \\underline{…}"),
+            r"\underline{",
+            "}",
+            &context,
+        );
+
+        let separator = gtk::Separator::new(gtk::Orientation::Vertical);
+        separator.add_css_class("selection-toolbar-separator");
+        self.toolbar.append(&separator);
+
+        add_symbolic_toolbar_button(
+            &self.toolbar,
+            "insert-link-symbolic",
+            &tr("Insert link"),
+            &tr("Wrap selection in \\href{URL}{…}"),
+            r"\href{URL}{",
+            "}",
+            &context,
+        );
+        add_image_toolbar_button(&self.toolbar, &context);
+    }
+
+    fn finish_layout(&self) {
+        let (_, natural_width, _, _) = self.toolbar.measure(gtk::Orientation::Horizontal, -1);
+        let (_, natural_height, _, _) = self
+            .toolbar
+            .measure(gtk::Orientation::Vertical, natural_width);
+        let width = natural_width.max(1);
+        let height = natural_height.max(1);
+        self.fixed.set_size_request(width, height);
+        self.fixed.put(&self.toolbar, 0.0, 0.0);
+        self.popover.set_child(Some(&self.fixed));
     }
 
     fn sync_selection(&self, view: &sourceview5::View, buffer: &sourceview5::Buffer) {
@@ -372,6 +431,23 @@ impl SelectionToolbar {
     }
 }
 
+#[derive(Clone, Copy)]
+enum ToolbarGlyph {
+    Bold,
+    Italic,
+    Underline,
+}
+
+impl ToolbarGlyph {
+    fn markup(self) -> &'static str {
+        match self {
+            Self::Bold => "<b>B</b>",
+            Self::Italic => "<i>I</i>",
+            Self::Underline => "<u>U</u>",
+        }
+    }
+}
+
 fn animation_target(fixed: &gtk::Fixed, toolbar: &gtk::Box) -> adw::CallbackAnimationTarget {
     let fixed = fixed.clone();
     let toolbar = toolbar.clone();
@@ -388,23 +464,80 @@ fn apply_progress(fixed: &gtk::Fixed, toolbar: &gtk::Box, progress: f64) {
     fixed.set_child_transform(toolbar, Some(&transform));
 }
 
-fn add_toolbar_button(
+#[derive(Clone)]
+struct ActionContext {
+    view: glib::WeakRef<sourceview5::View>,
+    buffer: sourceview5::Buffer,
+    applying_action: Rc<Cell<bool>>,
+    schedule_sync: ScheduleSync,
+}
+
+impl ActionContext {
+    fn run_action(&self, action: impl FnOnce(&sourceview5::Buffer) -> bool) {
+        self.applying_action.set(true);
+        let applied = action(&self.buffer);
+        self.applying_action.set(false);
+        if applied {
+            if let Some(view) = self.view.upgrade() {
+                view.grab_focus();
+            }
+            (self.schedule_sync)(0);
+        }
+    }
+}
+
+fn make_toolbar_button(
+    child: &impl IsA<gtk::Widget>,
+    accessible_label: &str,
+    tooltip: &str,
+) -> gtk::Button {
+    let button = gtk::Button::new();
+    button.set_child(Some(child));
+    button.add_css_class("flat");
+    button.set_can_focus(true);
+    button.set_tooltip_text(Some(tooltip));
+    button.update_property(&[gtk::accessible::Property::Label(accessible_label)]);
+    button
+}
+
+fn add_glyph_toolbar_button(
+    toolbar: &gtk::Box,
+    glyph: ToolbarGlyph,
+    accessible_label: &str,
+    tooltip: &str,
+    prefix: &'static str,
+    suffix: &'static str,
+    context: &ActionContext,
+) {
+    let label = gtk::Label::new(None);
+    label.set_markup(glyph.markup());
+    label.add_css_class("selection-toolbar-glyph");
+    label.set_halign(gtk::Align::Center);
+    label.set_valign(gtk::Align::Center);
+    let button = make_toolbar_button(&label, accessible_label, tooltip);
+    let context = context.clone();
+    button.connect_clicked(move |_| {
+        context.run_action(|buffer| apply_latex_to_selection(buffer, prefix, suffix));
+    });
+    toolbar.append(&button);
+}
+
+fn add_symbolic_toolbar_button(
     toolbar: &gtk::Box,
     icon_name: &str,
     accessible_label: &str,
     tooltip: &str,
     prefix: &'static str,
     suffix: &'static str,
-    buffer: &sourceview5::Buffer,
+    context: &ActionContext,
 ) {
-    let button = gtk::Button::from_icon_name(icon_name);
-    button.add_css_class("flat");
-    button.set_can_focus(true);
-    button.set_tooltip_text(Some(tooltip));
-    button.update_property(&[gtk::accessible::Property::Label(accessible_label)]);
-    let buffer = buffer.clone();
+    let image = gtk::Image::from_icon_name(icon_name);
+    image.set_pixel_size(15);
+    image.add_css_class("selection-toolbar-icon");
+    let button = make_toolbar_button(&image, accessible_label, tooltip);
+    let context = context.clone();
     button.connect_clicked(move |_| {
-        apply_latex_to_selection(&buffer, prefix, suffix);
+        context.run_action(|buffer| apply_latex_to_selection(buffer, prefix, suffix));
     });
     toolbar.append(&button);
 }
@@ -414,45 +547,51 @@ fn apply_latex_to_selection(buffer: &sourceview5::Buffer, prefix: &str, suffix: 
         return false;
     };
     let selected = buffer.text(&start, &end, true);
+    let selected_chars = selected.chars().count() as i32;
+    let prefix_chars = prefix.chars().count() as i32;
+    let base_offset = start.offset();
     let replacement = latex_wrap(prefix, &selected, suffix);
-    insert_latex_replacement(buffer, &replacement)
-}
-
-fn insert_latex_replacement(buffer: &sourceview5::Buffer, replacement: &str) -> bool {
-    if let Some((mut start, mut end)) = buffer.selection_bounds() {
-        buffer.begin_user_action();
-        buffer.delete(&mut start, &mut end);
-        buffer.insert(&mut start, replacement);
-        buffer.place_cursor(&start);
-        buffer.end_user_action();
-        return true;
+    replace_at(buffer, base_offset, Some((start, end)), &replacement);
+    if selected_chars > 0 {
+        let inner_start = buffer.iter_at_offset(base_offset + prefix_chars);
+        let inner_end = buffer.iter_at_offset(base_offset + prefix_chars + selected_chars);
+        buffer.select_range(&inner_start, &inner_end);
+    } else {
+        let inner = buffer.iter_at_offset(base_offset + prefix_chars);
+        buffer.place_cursor(&inner);
     }
-    let Some(mark) = buffer.mark("insert") else {
-        return false;
-    };
-    let mut iter = buffer.iter_at_mark(&mark);
-    buffer.begin_user_action();
-    buffer.insert(&mut iter, replacement);
-    buffer.place_cursor(&iter);
-    buffer.end_user_action();
     true
 }
 
-fn add_image_toolbar_button(
-    toolbar: &gtk::Box,
+fn replace_at(
     buffer: &sourceview5::Buffer,
-    view: &sourceview5::View,
+    base_offset: i32,
+    selection: Option<(gtk::TextIter, gtk::TextIter)>,
+    replacement: &str,
 ) {
-    let button = gtk::Button::from_icon_name("insert-image-symbolic");
-    button.add_css_class("flat");
-    button.set_can_focus(true);
-    button.set_tooltip_text(Some(&tr("Insert image (\\includegraphics{…})")));
-    button.update_property(&[gtk::accessible::Property::Label(&tr("Insert image"))]);
+    buffer.begin_user_action();
+    if let Some((mut start, mut end)) = selection {
+        buffer.delete(&mut start, &mut end);
+    }
+    let mut insert = buffer.iter_at_offset(base_offset);
+    buffer.insert(&mut insert, replacement);
+    buffer.end_user_action();
+}
 
-    let buffer = buffer.clone();
-    let view = view.downgrade();
+fn add_image_toolbar_button(toolbar: &gtk::Box, context: &ActionContext) {
+    let image = gtk::Image::from_icon_name("image-x-generic-symbolic");
+    image.set_pixel_size(15);
+    image.add_css_class("selection-toolbar-icon");
+    let button = make_toolbar_button(
+        &image,
+        &tr("Insert image"),
+        &tr("Insert image (\\includegraphics{…})"),
+    );
+
+    let context = context.clone();
     button.connect_clicked(move |_| {
-        let Some(parent) = view
+        let Some(parent) = context
+            .view
             .upgrade()
             .and_then(|view| view.root())
             .and_then(|root| root.downcast::<gtk::Window>().ok())
@@ -464,7 +603,7 @@ fn add_image_toolbar_button(
             .modal(true)
             .filters(&image_file_filters())
             .build();
-        let buffer = buffer.clone();
+        let context = context.clone();
         dialog.open(Some(&parent), gio::Cancellable::NONE, move |result| {
             let Ok(file) = result else {
                 return;
@@ -473,8 +612,27 @@ fn add_image_toolbar_button(
                 return;
             };
             let path = path.display().to_string();
-            let replacement = latex_wrap(r"\includegraphics{", &path, "}");
-            insert_latex_replacement(&buffer, &replacement);
+            let prefix = r"\includegraphics{";
+            let replacement = latex_wrap(prefix, &path, "}");
+            let prefix_chars = prefix.chars().count() as i32;
+            let path_chars = path.chars().count() as i32;
+            context.run_action(|buffer| {
+                let (base_offset, selection) = if let Some((start, end)) = buffer.selection_bounds()
+                {
+                    (start.offset(), Some((start, end)))
+                } else {
+                    let Some(mark) = buffer.mark("insert") else {
+                        return false;
+                    };
+                    let insert = buffer.iter_at_mark(&mark);
+                    (insert.offset(), None)
+                };
+                replace_at(buffer, base_offset, selection, &replacement);
+                let inner_start = buffer.iter_at_offset(base_offset + prefix_chars);
+                let inner_end = buffer.iter_at_offset(base_offset + prefix_chars + path_chars);
+                buffer.select_range(&inner_start, &inner_end);
+                true
+            });
         });
     });
     toolbar.append(&button);

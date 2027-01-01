@@ -3,6 +3,7 @@ mod diagnostics;
 mod file_load;
 mod file_ops;
 mod file_tree;
+mod find_bar;
 mod i18n;
 mod menu;
 mod modal;

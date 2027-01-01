@@ -20,9 +20,11 @@ use relm4::gtk::{self, gio, glib};
 use crate::diagnostics::Diagnostic;
 use crate::file_load::PendingFileLoad;
 use crate::file_tree::FileTree;
+use crate::find_bar::FindBar;
 use crate::modal::ModalHost;
 use crate::pdf_preview::{PdfPreview, PdfPreviewOutput};
 use crate::recovery;
+use crate::selection_toolbar::SelectionToolbarHandle;
 use crate::settings::SettingsStore;
 use crate::source_control::{GitConnectRequest, SourceControl};
 use crate::synctex::{SyncTexCancel, SyncTexEdit, SyncTexView};
@@ -98,6 +100,8 @@ enum PendingSaveKind {
 pub(crate) struct App {
     buffer: sourceview5::Buffer,
     source_view: Option<sourceview5::View>,
+    find_bar: Option<FindBar>,
+    selection_toolbar: Option<SelectionToolbarHandle>,
     active_pane: ActivePane,
     log_buffer: gtk::TextBuffer,
     log_end_mark: gtk::TextMark,
@@ -254,6 +258,7 @@ pub(crate) enum AppMsg {
     FileLoadTick(u64),
     ShowLoading(u64, PathBuf),
     Save,
+    ShowFind,
     SaveAsDialog,
     SaveAsCancelled,
     FileSaved(PathBuf),
