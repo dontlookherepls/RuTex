@@ -25,6 +25,9 @@ pub struct AppSettings {
     pub dark_editor: bool,
     pub word_wrap: bool,
     pub match_theme: bool,
+    pub spell_check_enabled: bool,
+    pub spell_check_italian: bool,
+    pub spell_check_english: bool,
     pub pdf_zoom: f64,
     pub pdf_fit_width: bool,
     pub paned_position: i32,
@@ -44,6 +47,9 @@ impl AppSettings {
             dark_editor,
             word_wrap: true,
             match_theme: true,
+            spell_check_enabled: true,
+            spell_check_italian: true,
+            spell_check_english: true,
             pdf_zoom: DEFAULT_PDF_ZOOM,
             pdf_fit_width: true,
             paned_position: 0,
@@ -83,6 +89,21 @@ impl AppSettings {
                 "match_theme" => {
                     if let Ok(parsed) = value.parse::<bool>() {
                         settings.match_theme = parsed;
+                    }
+                }
+                "spell_check_enabled" => {
+                    if let Ok(parsed) = value.parse::<bool>() {
+                        settings.spell_check_enabled = parsed;
+                    }
+                }
+                "spell_check_italian" => {
+                    if let Ok(parsed) = value.parse::<bool>() {
+                        settings.spell_check_italian = parsed;
+                    }
+                }
+                "spell_check_english" => {
+                    if let Ok(parsed) = value.parse::<bool>() {
+                        settings.spell_check_english = parsed;
                     }
                 }
                 "pdf_zoom" => {
@@ -158,10 +179,13 @@ impl AppSettings {
 
     pub fn serialize(&self) -> String {
         let mut text = format!(
-            "dark_editor={}\nword_wrap={}\nmatch_theme={}\npdf_zoom={:.4}\npdf_fit_width={}\npaned_position={}\nwindow_width={}\nwindow_height={}\nwindow_maximized={}\nlast_cursor_line={}\nlast_cursor_col={}\nlast_file={}\nlast_folder={}\n",
+            "dark_editor={}\nword_wrap={}\nmatch_theme={}\nspell_check_enabled={}\nspell_check_italian={}\nspell_check_english={}\npdf_zoom={:.4}\npdf_fit_width={}\npaned_position={}\nwindow_width={}\nwindow_height={}\nwindow_maximized={}\nlast_cursor_line={}\nlast_cursor_col={}\nlast_file={}\nlast_folder={}\n",
             self.dark_editor,
             self.word_wrap,
             self.match_theme,
+            self.spell_check_enabled,
+            self.spell_check_italian,
+            self.spell_check_english,
             self.pdf_zoom.clamp(MIN_PDF_ZOOM, MAX_PDF_ZOOM),
             self.pdf_fit_width,
             self.paned_position.max(0),
@@ -284,10 +308,14 @@ impl SettingsStore {
 }
 
 fn config_path() -> Option<PathBuf> {
+    config_dir().map(|directory| directory.join(SETTINGS_FILE))
+}
+
+pub(crate) fn config_dir() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".config")))?;
-    Some(base.join(SETTINGS_DIR).join(SETTINGS_FILE))
+    Some(base.join(SETTINGS_DIR))
 }
 
 #[cfg(test)]
@@ -350,6 +378,9 @@ mod tests {
             dark_editor: true,
             word_wrap: false,
             match_theme: false,
+            spell_check_enabled: false,
+            spell_check_italian: true,
+            spell_check_english: false,
             pdf_zoom: 1.75,
             pdf_fit_width: false,
             paned_position: 420,
@@ -366,6 +397,9 @@ mod tests {
         assert_eq!(parsed.dark_editor, settings.dark_editor);
         assert_eq!(parsed.word_wrap, settings.word_wrap);
         assert_eq!(parsed.match_theme, settings.match_theme);
+        assert_eq!(parsed.spell_check_enabled, settings.spell_check_enabled);
+        assert_eq!(parsed.spell_check_italian, settings.spell_check_italian);
+        assert_eq!(parsed.spell_check_english, settings.spell_check_english);
         assert!((parsed.pdf_zoom - settings.pdf_zoom).abs() < 0.001);
         assert_eq!(parsed.pdf_fit_width, settings.pdf_fit_width);
         assert_eq!(parsed.paned_position, settings.paned_position);

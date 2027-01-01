@@ -5,17 +5,19 @@ mod file_ops;
 mod file_tree;
 mod find_bar;
 mod i18n;
+mod latex_completion;
 mod menu;
-mod modal;
 mod open_queue;
 mod pdf_preview;
 mod persist;
 mod recovery;
 mod selection_toolbar;
 mod settings;
+mod settings_dialog;
 mod smooth_caret;
 mod smooth_scroll;
 mod source_control;
+mod spellcheck;
 mod style;
 mod synctex;
 mod wrap_width;
@@ -56,6 +58,7 @@ fn main() {
     });
     relm4::main_adw_application().connect_startup(|_| {
         i18n::init();
+        libspelling::init();
         if let Some(settings) = gtk::Settings::default() {
             settings.set_gtk_cursor_blink(false);
         }

@@ -21,13 +21,15 @@ use crate::diagnostics::Diagnostic;
 use crate::file_load::PendingFileLoad;
 use crate::file_tree::FileTree;
 use crate::find_bar::FindBar;
+use crate::latex_completion::LatexCompletionController;
 use crate::menu::PrimaryMenu;
-use crate::modal::ModalHost;
 use crate::pdf_preview::{PdfPreview, PdfPreviewOutput};
 use crate::recovery;
 use crate::selection_toolbar::SelectionToolbarHandle;
 use crate::settings::SettingsStore;
+use crate::settings_dialog::ModalHost;
 use crate::source_control::{GitConnectRequest, SourceControl};
+use crate::spellcheck::{PersonalDictionary, SpellOptions, SpellcheckController};
 use crate::synctex::{SyncTexCancel, SyncTexEdit, SyncTexView};
 use crate::wrap_width::WrapWidthQuantizer;
 use rutex_compiler::CompileCancel;
@@ -37,6 +39,7 @@ use writer::{WriteOutcome, WriteWorker};
 pub(crate) const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const PANEL_SHOW_MS: u32 = 180;
 const PANEL_HIDE_MS: u32 = 140;
+const SIDEBAR_TRANSITION_MS: u64 = 240;
 const OPEN_LOADING_DELAY_MS: u64 = 300;
 const LOG_FLUSH_INTERVAL_MS: u64 = 40;
 const LOG_FLUSH_MAX_BYTES: usize = 4096;
@@ -44,8 +47,6 @@ const AUTO_SAVE_DELAY_MS: u64 = 900;
 const MAX_LOG_CHARS: i32 = 200_000;
 const FILE_LOAD_MAX_STEPS_PER_TICK: usize = 16;
 const FILE_LOAD_TICK_BUDGET_MS: u64 = 6;
-const SIDEBAR_WIDTH: i32 = 300;
-const SIDEBAR_EDGE_MARGIN: i32 = 10;
 const PANED_HANDLE_WIDTH: i32 = 6;
 
 const SAMPLE_DOCUMENT: &str = r#"\documentclass{article}
@@ -104,6 +105,9 @@ pub(crate) struct App {
     source_view: Option<sourceview5::View>,
     find_bar: Option<FindBar>,
     selection_toolbar: Option<SelectionToolbarHandle>,
+    spellcheck: Option<SpellcheckController>,
+    latex_completion: Option<LatexCompletionController>,
+    personal_dictionary: Rc<RefCell<PersonalDictionary>>,
     active_pane: ActivePane,
     log_buffer: gtk::TextBuffer,
     log_end_mark: gtk::TextMark,
@@ -124,11 +128,16 @@ pub(crate) struct App {
     cursor_line: usize,
     cursor_col: usize,
     sidebar_visible: bool,
-    sidebar_revealer: gtk::Revealer,
+    sidebar_stack: adw::ViewStack,
+    sidebar_split_view: Option<adw::OverlaySplitView>,
+    sidebar_transition_source: Option<glib::SourceId>,
+    sidebar_transition_gen: u64,
+    main_overlay: Option<gtk::Overlay>,
     word_wrap: bool,
     wrap_width: Option<WrapWidthQuantizer>,
     dark_editor: bool,
     match_theme: bool,
+    spell_options: SpellOptions,
     settings: SettingsStore,
     primary_menu: PrimaryMenu,
     word_wrap_action: gio::SimpleAction,
@@ -151,11 +160,11 @@ pub(crate) struct App {
     file_loader: Option<PendingFileLoad>,
     file_load_restore_highlighting: Option<bool>,
     loading_dialog: Option<LoadingDialog>,
+    file_dialog: Option<gtk::FileDialog>,
     modal_host: ModalHost,
     about_dialog: Option<adw::AboutDialog>,
     source_control: SourceControl,
     source_control_visible: bool,
-    source_control_revealer: gtk::Revealer,
     git_busy: bool,
     git_cancel: Option<GitCancel>,
     git_refresh_cancel: Option<GitCancel>,
@@ -236,9 +245,12 @@ pub(crate) enum AppCmdMsg {
 pub(crate) enum AppMsg {
     OpenDialog,
     OpenFolderDialog,
+    FileDialogFinished,
     FolderOpened(PathBuf),
     TreeFileClicked(PathBuf),
     ToggleSidebar,
+    SidebarVisibilityChanged(bool),
+    SidebarTransitionSettled(u64),
     OpenRecent(PathBuf),
     OpenLogLine(String),
     StartupRestore,
@@ -279,6 +291,13 @@ pub(crate) enum AppMsg {
     ShowPdfInFolder,
     ReloadPdf,
     SetThemeMatch(bool),
+    SetSpellCheck(bool),
+    SetSpellItalian(bool),
+    SetSpellEnglish(bool),
+    ShowPersonalDictionary,
+    RemovePersonalWord(String),
+    PersonalDictionaryChanged(String),
+    SpellDictionaryError(String),
     PdfPreviewOutput(PdfPreviewOutput),
     ToggleSourceControl,
     ShowAbout,

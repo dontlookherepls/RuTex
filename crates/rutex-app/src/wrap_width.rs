@@ -12,6 +12,7 @@ pub struct WrapWidthQuantizer {
 struct State {
     source_view: sourceview5::View,
     enabled: Cell<bool>,
+    suspended: Cell<bool>,
     margin_end: Cell<i32>,
     cell_width: Cell<i32>,
     updating: Cell<bool>,
@@ -22,6 +23,7 @@ impl WrapWidthQuantizer {
         let state = Rc::new(State {
             source_view: view.clone(),
             enabled: Cell::new(enabled),
+            suspended: Cell::new(false),
             margin_end: Cell::new(0),
             cell_width: Cell::new(0),
             updating: Cell::new(false),
@@ -54,13 +56,19 @@ impl WrapWidthQuantizer {
         self.apply();
     }
 
+    pub fn set_suspended(&self, suspended: bool) {
+        if self.state.suspended.replace(suspended) != suspended && !suspended {
+            apply(&self.state);
+        }
+    }
+
     fn apply(&self) {
         apply(&self.state);
     }
 }
 
 fn apply(state: &State) {
-    if state.updating.get() {
+    if state.updating.get() || state.suspended.get() {
         return;
     }
     let current_margin = state.margin_end.get();

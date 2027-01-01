@@ -143,6 +143,9 @@ impl App {
 
     pub(super) fn show_log(&mut self) {
         self.log_visible = true;
+        if let Some(overlay) = &self.main_overlay {
+            update_log_panel_size(overlay, &self.log_droplet);
+        }
         self.log_view.scroll_mark_onscreen(&self.log_end_mark);
         animate_revealer(&self.log_revealer, true);
     }

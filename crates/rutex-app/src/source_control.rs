@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use relm4::gtk;
 use relm4::gtk::glib;
 use relm4::gtk::prelude::*;
+use relm4::{adw, gtk};
 use rutex_git::{ChangeKind, ChangedFile, GitStatus};
 
 use crate::i18n::{tr, tr_plural_count};
@@ -51,8 +51,7 @@ pub struct SourceControl {
     spinner: gtk::Spinner,
     refresh_btn: gtk::Button,
 
-    hint_box: gtk::Box,
-    hint_label: gtk::Label,
+    hint_box: adw::StatusPage,
     connect_btn: gtk::Button,
     connect_btn_label: gtk::Label,
 
@@ -99,19 +98,17 @@ impl SourceControl {
         on_open_file: impl Fn(PathBuf) + 'static,
     ) -> Self {
         let root_widget = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        root_widget.set_width_request(390);
-        root_widget.set_height_request(560);
-        root_widget.set_hexpand(false);
-        root_widget.set_vexpand(false);
+        root_widget.set_hexpand(true);
+        root_widget.set_vexpand(true);
         root_widget.set_overflow(gtk::Overflow::Hidden);
-        root_widget.add_css_class("folder-droplet");
-        root_widget.add_css_class("git-droplet");
+        root_widget.add_css_class("rutex-sidebar");
 
         // Header
         let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         header.add_css_class("rutex-sidebar-header");
+        header.add_css_class("rutex-panel-header");
 
-        let header_icon = gtk::Image::from_icon_name("folder-download-symbolic");
+        let header_icon = gtk::Image::from_icon_name("rutex-git-branch-symbolic");
         header_icon.add_css_class("dim-label");
 
         let title_col = gtk::Box::new(gtk::Orientation::Vertical, 1);
@@ -119,13 +116,14 @@ impl SourceControl {
         title_col.set_valign(gtk::Align::Center);
 
         let title_label = gtk::Label::new(Some(&tr("Source Control")));
-        title_label.add_css_class("heading");
+        title_label.add_css_class("rutex-panel-title");
         title_label.set_halign(gtk::Align::Start);
         title_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
 
         let subtitle_label = gtk::Label::new(Some(&tr("No folder open")));
         subtitle_label.add_css_class("dim-label");
         subtitle_label.add_css_class("caption");
+        subtitle_label.add_css_class("rutex-panel-subtitle");
         subtitle_label.set_halign(gtk::Align::Start);
         subtitle_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
 
@@ -155,29 +153,23 @@ impl SourceControl {
         header.append(&refresh_btn);
 
         // Body
-        let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        let body = gtk::Box::new(gtk::Orientation::Vertical, 10);
         body.add_css_class("git-panel-body");
         body.set_vexpand(true);
 
         // Not connected / hint
-        let hint_box = gtk::Box::new(gtk::Orientation::Vertical, 10);
-        let hint_label = gtk::Label::new(Some(&tr("Open a project folder to use source control.")));
-        hint_label.add_css_class("dim-label");
-        hint_label.add_css_class("git-hint-label");
-        hint_label.set_halign(gtk::Align::Start);
-        hint_label.set_xalign(0.0);
-        hint_label.set_wrap(true);
-        hint_label.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+        let hint_box = adw::StatusPage::new();
+        hint_box.set_icon_name(Some("folder-symbolic"));
+        hint_box.set_title(&tr("Source Control"));
+        hint_box.set_description(Some(&tr("Open a project folder to use source control.")));
+        hint_box.set_vexpand(true);
 
         let (connect_btn, connect_btn_label) = labeled_button(
             &tr("Connect Repository…"),
             "list-add-symbolic",
             &["suggested-action", "pill"],
         );
-        connect_btn.set_halign(gtk::Align::Start);
-
-        hint_box.append(&hint_label);
-        hint_box.append(&connect_btn);
+        hint_box.set_child(Some(&connect_btn));
 
         // Remote row
         let remote_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -337,7 +329,6 @@ impl SourceControl {
             spinner,
             refresh_btn,
             hint_box,
-            hint_label,
             connect_btn,
             connect_btn_label,
             remote_box,
@@ -470,7 +461,7 @@ impl SourceControl {
                 tr("This repository has no remote connected. Connect it to push and pull changes.")
             }
         };
-        self.hint_label.set_label(&hint_text);
+        self.hint_box.set_description(Some(&hint_text));
         self.connect_btn_label.set_label(&if status.is_repo {
             tr("Connect Repository…")
         } else {

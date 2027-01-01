@@ -11,15 +11,17 @@ use crate::diagnostics::parse_latex_diagnostic_with_fallback;
 use crate::file_load::PendingFileLoad;
 use crate::file_tree::FileTree;
 use crate::i18n::tr;
+use crate::latex_completion::LatexCompletionController;
 use crate::menu::build_primary_menu;
-use crate::modal::ModalHost;
 use crate::open_queue::drain_open_files;
 use crate::pdf_preview::PdfPreviewMsg;
 use crate::recovery;
 use crate::selection_toolbar::install_selection_toolbar;
+use crate::settings_dialog::ModalHost;
 use crate::smooth_caret::install_smooth_caret;
 use crate::smooth_scroll::install_smooth_scrolling;
 use crate::source_control::SourceControl;
+use crate::spellcheck::{PersonalDictionary, SpellOptions, SpellcheckController};
 use relm4::adw::prelude::*;
 use relm4::gtk::{gdk, gio, glib};
 use relm4::{
@@ -35,350 +37,332 @@ impl Component for App {
     type CommandOutput = AppCmdMsg;
 
     view! {
-        adw::ApplicationWindow {
-            set_title: Some("RuTex"),
-            set_default_width: 1100,
-            set_default_height: 720,
+    adw::ApplicationWindow {
+        set_title: Some("RuTex"),
+        set_default_width: 1100,
+        set_default_height: 720,
 
-            #[wrap(Some)]
-            #[name = "root_overlay"]
-            set_content = &gtk::Overlay {
-                set_hexpand: true,
-                set_vexpand: true,
+        #[wrap(Some)]
+        set_content = &adw::ToolbarView {
+            add_top_bar = &adw::HeaderBar {
+                #[name = "folder_toggle"]
+                pack_start = &gtk::ToggleButton {
+                    set_icon_name: "folder-symbolic",
+                    set_tooltip_text: Some(&tr("Toggle Project Files (Ctrl+Shift+E)")),
+                    add_css_class: "flat",
+                    #[watch]
+                    set_active: model.sidebar_visible,
+                    connect_clicked => AppMsg::ToggleSidebar,
+                },
 
-                #[wrap(Some)]
-                set_child = &adw::ToolbarView {
-                add_top_bar = &adw::HeaderBar {
+                #[name = "git_toggle"]
+                pack_start = &gtk::ToggleButton {
+                    set_tooltip_text: Some(&tr("Toggle Git / Source Control (Ctrl+Shift+G)")),
+                    add_css_class: "flat",
+                    #[watch]
+                    set_active: model.source_control_visible,
+                    connect_clicked => AppMsg::ToggleSourceControl,
+
                     #[wrap(Some)]
-                    set_title_widget = &adw::WindowTitle {
-                        #[watch]
-                        set_title: &window_title(&model.current_file, model.is_dirty),
-                    },
+                    set_child = &gtk::Overlay {
+                        #[wrap(Some)]
+                        set_child = &gtk::Image {
+                            set_icon_name: Some("rutex-git-branch-symbolic"),
+                            set_pixel_size: 16,
+                        },
 
-                    #[name = "menu_button"]
-                    pack_end = &gtk::MenuButton {
-                        set_icon_name: "open-menu-symbolic",
-                        set_tooltip_text: Some(&tr("Main Menu")),
+                        #[name = "git_indicator"]
+                        add_overlay = &gtk::Box {
+                            set_width_request: 8,
+                            set_height_request: 8,
+                            set_halign: gtk::Align::End,
+                            set_valign: gtk::Align::Start,
+                            set_margin_top: 2,
+                            set_margin_end: 1,
+                            set_can_target: false,
+                            set_focusable: false,
+                        },
                     },
                 },
 
                 #[wrap(Some)]
+                set_title_widget = &adw::WindowTitle {
+                    #[watch]
+                    set_title: &window_title(&model.current_file, model.is_dirty),
+                },
+
+                #[name = "menu_button"]
+                pack_end = &gtk::MenuButton {
+                    set_icon_name: "open-menu-symbolic",
+                    set_tooltip_text: Some(&tr("Main Menu")),
+                },
+            },
+
+            #[wrap(Some)]
+            #[name = "split_view"]
+            set_content = &adw::OverlaySplitView {
+                set_sidebar: Some(&model.sidebar_stack),
+                set_collapsed: true,
+                #[watch]
+                set_show_sidebar: model.sidebar_visible || model.source_control_visible,
+                set_min_sidebar_width: 230.0,
+                set_max_sidebar_width: 380.0,
+                set_sidebar_width_fraction: 0.28,
+                set_enable_hide_gesture: true,
+                set_enable_show_gesture: true,
+
+                #[wrap(Some)]
+                #[name = "main_overlay"]
                 set_content = &gtk::Overlay {
                     #[wrap(Some)]
                     #[name = "editor_paned"]
                     set_child = &gtk::Paned::new(gtk::Orientation::Horizontal) {
-                        set_wide_handle: true,
-                        set_position: 542,
+                    set_wide_handle: true,
+                    set_position: 542,
+                    set_hexpand: true,
+                    set_vexpand: true,
+                    set_margin_all: 8,
+
+                    #[wrap(Some)]
+                    #[name = "editor_overlay"]
+                    set_start_child = &gtk::Overlay {
+                        add_css_class: "rutex-pane",
+                        add_css_class: "rutex-editor",
+                        #[watch]
+                        set_class_active: ("rutex-editor-dark", model.dark_editor),
+                        #[watch]
+                        set_class_active: ("pane-active", model.active_pane == ActivePane::Editor),
+                        set_overflow: gtk::Overflow::Hidden,
+                        set_margin_end: 0,
+
+                        #[wrap(Some)]
+                        set_child = &gtk::ScrolledWindow {
+                            set_vexpand: true,
+                            set_hexpand: true,
+                            #[watch]
+                            set_hscrollbar_policy: if model.word_wrap {
+                                gtk::PolicyType::Never
+                            } else {
+                                gtk::PolicyType::Automatic
+                            },
+                            set_vscrollbar_policy: gtk::PolicyType::Automatic,
+
+                            #[name = "source_view"]
+                            sourceview5::View::with_buffer(&model.buffer) {
+                                set_monospace: true,
+                                set_show_line_numbers: false,
+                                set_highlight_current_line: true,
+                                set_cursor_visible: true,
+                                set_auto_indent: true,
+                                set_insert_spaces_instead_of_tabs: true,
+                                set_tab_width: 2,
+                                set_margin_all: 0,
+                                #[watch]
+                                set_wrap_mode: if model.word_wrap {
+                                    gtk::WrapMode::WordChar
+                                } else {
+                                    gtk::WrapMode::None
+                                },
+                            },
+                        },
+
+                        add_overlay = &model.caret_layer.clone() {
+                            set_can_target: false,
+                            set_hexpand: true,
+                            set_vexpand: true,
+                            set_halign: gtk::Align::Fill,
+                            set_valign: gtk::Align::Fill,
+                        },
+                    },
+
+                    #[wrap(Some)]
+                    set_end_child = &gtk::Box {
+                        add_css_class: "rutex-pane",
+                        #[watch]
+                        set_class_active: ("pane-active", model.active_pane == ActivePane::Pdf),
+                        set_overflow: gtk::Overflow::Hidden,
+                        set_margin_start: 0,
                         set_hexpand: true,
                         set_vexpand: true,
-                        set_margin_all: 8,
 
-                        #[wrap(Some)]
-                        #[name = "editor_overlay"]
-                        set_start_child = &gtk::Overlay {
-                            add_css_class: "rutex-pane",
-                            add_css_class: "rutex-editor",
-                            #[watch]
-                            set_class_active: ("rutex-editor-dark", model.dark_editor),
-                            #[watch]
-                            set_class_active: ("pane-active", model.active_pane == ActivePane::Editor),
-                            set_overflow: gtk::Overflow::Hidden,
-                            set_margin_end: 0,
-
-                            #[wrap(Some)]
-                            set_child = &gtk::ScrolledWindow {
-                                set_vexpand: true,
-                                set_hexpand: true,
-                                #[watch]
-                                set_hscrollbar_policy: if model.word_wrap {
-                                    gtk::PolicyType::Never
-                                } else {
-                                    gtk::PolicyType::Automatic
-                                },
-                                set_vscrollbar_policy: gtk::PolicyType::Automatic,
-
-                                #[name = "source_view"]
-                                sourceview5::View::with_buffer(&model.buffer) {
-                                    set_monospace: true,
-                                    set_show_line_numbers: false,
-                                    set_highlight_current_line: true,
-                                    set_cursor_visible: true,
-                                    set_auto_indent: true,
-                                    set_insert_spaces_instead_of_tabs: true,
-                                    set_tab_width: 2,
-                                    set_margin_all: 0,
-                                    #[watch]
-                                    set_wrap_mode: if model.word_wrap {
-                                        gtk::WrapMode::WordChar
-                                    } else {
-                                        gtk::WrapMode::None
-                                    },
-                                },
-                            },
-
-                            add_overlay = &model.caret_layer.clone() {
-                                set_can_target: false,
-                                set_hexpand: true,
-                                set_vexpand: true,
-                                set_halign: gtk::Align::Fill,
-                                set_valign: gtk::Align::Fill,
-                            },
-                        },
-
-                        #[wrap(Some)]
-                        set_end_child = &gtk::Box {
-                            add_css_class: "rutex-pane",
-                            #[watch]
-                            set_class_active: ("pane-active", model.active_pane == ActivePane::Pdf),
-                            set_overflow: gtk::Overflow::Hidden,
-                            set_margin_start: 0,
-                            set_hexpand: true,
-                            set_vexpand: true,
-
-                            append = model.pdf_preview.widget(),
-                        },
-                    },
-
-                    add_overlay = &model.sidebar_revealer.clone() {
-                        set_halign: gtk::Align::Start,
-                        set_valign: gtk::Align::Fill,
-                        set_margin_top: SIDEBAR_EDGE_MARGIN,
-                        set_margin_bottom: SIDEBAR_EDGE_MARGIN,
-                        set_margin_start: SIDEBAR_EDGE_MARGIN,
-                    },
-
-                    add_overlay = &model.source_control_revealer.clone() {
-                        set_halign: gtk::Align::Start,
-                        set_valign: gtk::Align::End,
-                        set_margin_start: 14,
-                        set_margin_bottom: 14,
-                    },
-
-                    add_overlay = &model.log_revealer.clone() {
-                        set_halign: gtk::Align::End,
-                        set_valign: gtk::Align::End,
-                        set_margin_end: 12,
-                        set_margin_bottom: 12,
-                        #[wrap(Some)]
-                        set_child = &model.log_droplet.clone() {
-                        set_orientation: gtk::Orientation::Vertical,
-                        set_width_request: 660,
-                        set_height_request: 340,
-                        add_css_class: "log-droplet",
-
-                        gtk::Box {
-                            set_orientation: gtk::Orientation::Horizontal,
-                            set_spacing: 6,
-                            set_margin_start: 12,
-                            set_margin_end: 6,
-                            set_margin_top: 8,
-                            set_margin_bottom: 8,
-                            add_css_class: "log-header",
-
-                            gtk::Label {
-                                set_label: "● ● ●",
-                                add_css_class: "log-dots",
-                                set_valign: gtk::Align::Center,
-                            },
-
-                            gtk::Image {
-                                set_icon_name: Some("utilities-terminal-symbolic"),
-                                add_css_class: "dim-label",
-                            },
-
-                            gtk::Label {
-                                set_label: &tr("Terminal"),
-                                add_css_class: "heading",
-                                add_css_class: "log-title",
-                                set_hexpand: true,
-                                set_halign: gtk::Align::Start,
-                            },
-
-                            #[name = "log_close_button"]
-                            gtk::Button {
-                                set_icon_name: "window-close-symbolic",
-                                set_tooltip_text: Some(&tr("Close Terminal")),
-                                add_css_class: "flat",
-                                add_css_class: "terminal-close",
-                                connect_clicked => AppMsg::ToggleLog,
-                            },
-                        },
-
-                        gtk::ScrolledWindow {
-                            set_vexpand: true,
-                            set_hexpand: true,
-                            set_policy: (gtk::PolicyType::Automatic, gtk::PolicyType::Automatic),
-
-                            #[local_ref]
-                            log_view -> gtk::TextView {
-                                set_editable: false,
-                                set_cursor_visible: false,
-                                set_monospace: true,
-                                set_wrap_mode: gtk::WrapMode::None,
-                                set_margin_all: 12,
-                                set_left_margin: 14,
-                                set_right_margin: 14,
-                                set_pixels_below_lines: 2,
-                                add_css_class: "terminal-view",
-                            },
-                        },
-                    },
+                        append = model.pdf_preview.widget(),
                     },
                 },
 
-                add_bottom_bar = &gtk::Box {
-                    set_orientation: gtk::Orientation::Horizontal,
-                    set_spacing: 6,
-                    add_css_class: "rutex-bottom-bar",
-
-                    gtk::ToggleButton {
-                        set_tooltip_text: Some(&tr("Toggle Project Files (Ctrl+Shift+E)")),
-                        add_css_class: "flat",
-                        add_css_class: "panel-pill",
-                        set_valign: gtk::Align::Center,
-                        #[watch]
-                        set_active: model.sidebar_visible,
-                        connect_clicked => AppMsg::ToggleSidebar,
-
-                        #[wrap(Some)]
-                        set_child = &gtk::Box {
-                            set_orientation: gtk::Orientation::Horizontal,
-                            set_spacing: 4,
-                            set_halign: gtk::Align::Center,
-                            set_valign: gtk::Align::Center,
-
-                            gtk::Image {
-                                #[watch]
-                                set_icon_name: Some(if model.sidebar_visible {
-                                    "folder-open-symbolic"
-                                } else {
-                                    "folder-symbolic"
-                                }),
-                                set_pixel_size: 16,
-                            },
-
-                            gtk::Label {
-                                set_label: &tr("folder"),
-                                add_css_class: "panel-pill-label",
-                            },
-                        },
-                    },
-
-                    #[local_ref]
-                    git_button -> gtk::ToggleButton {
-                        set_tooltip_text: Some(&tr("Toggle Git / Source Control (Ctrl+Shift+G)")),
-                        add_css_class: "flat",
-                        add_css_class: "panel-pill",
-                        set_valign: gtk::Align::Center,
-                        #[watch]
-                        set_active: model.source_control_visible,
-                        connect_clicked => AppMsg::ToggleSourceControl,
-                    },
-
-                    gtk::Label {
-                        set_label: "|",
-                        add_css_class: "bottom-bar-separator",
-                        add_css_class: "dim-label",
-                        set_valign: gtk::Align::Center,
-                    },
+                    add_overlay = &model.log_revealer.clone() {
+                    set_halign: gtk::Align::End,
+                    set_valign: gtk::Align::End,
+                    set_margin_end: 12,
+                    set_margin_bottom: 12,
+                    #[wrap(Some)]
+                    set_child = &model.log_droplet.clone() {
+                    set_orientation: gtk::Orientation::Vertical,
+                    set_width_request: 660,
+                    set_height_request: 340,
+                    add_css_class: "log-droplet",
 
                     gtk::Box {
                         set_orientation: gtk::Orientation::Horizontal,
-                        set_spacing: 8,
+                        set_spacing: 6,
+                        set_margin_start: 12,
+                        set_margin_end: 6,
+                        set_margin_top: 8,
+                        set_margin_bottom: 8,
+                        add_css_class: "log-header",
+
+                        gtk::Label {
+                            set_label: "● ● ●",
+                            add_css_class: "log-dots",
+                            set_valign: gtk::Align::Center,
+                        },
+
+                        gtk::Image {
+                            set_icon_name: Some("utilities-terminal-symbolic"),
+                            add_css_class: "dim-label",
+                        },
+
+                        gtk::Label {
+                            set_label: &tr("Terminal"),
+                            add_css_class: "heading",
+                            add_css_class: "log-title",
+                            set_hexpand: true,
+                            set_halign: gtk::Align::Start,
+                        },
+
+                        #[name = "log_close_button"]
+                        gtk::Button {
+                            set_icon_name: "window-close-symbolic",
+                            set_tooltip_text: Some(&tr("Close Terminal")),
+                            add_css_class: "flat",
+                            add_css_class: "terminal-close",
+                            connect_clicked => AppMsg::ToggleLog,
+                        },
+                    },
+
+                    gtk::ScrolledWindow {
+                        set_vexpand: true,
                         set_hexpand: true,
+                        set_policy: (gtk::PolicyType::Automatic, gtk::PolicyType::Automatic),
+
+                        #[local_ref]
+                        log_view -> gtk::TextView {
+                            set_editable: false,
+                            set_cursor_visible: false,
+                            set_monospace: true,
+                            set_wrap_mode: gtk::WrapMode::None,
+                            set_margin_all: 12,
+                            set_left_margin: 14,
+                            set_right_margin: 14,
+                            set_pixels_below_lines: 2,
+                            add_css_class: "terminal-view",
+                        },
+                    },
+                    },
+                },
+                },
+                },
+
+            add_bottom_bar = &gtk::Box {
+                set_orientation: gtk::Orientation::Horizontal,
+                set_spacing: 6,
+                add_css_class: "rutex-bottom-bar",
+
+                gtk::Box {
+                    set_orientation: gtk::Orientation::Horizontal,
+                    set_spacing: 8,
+                    set_hexpand: true,
+                    set_halign: gtk::Align::Start,
+
+                    gtk::Label {
+                        #[watch]
+                        set_label: &model.status_text,
+                        add_css_class: "dim-label",
+                        add_css_class: "caption",
+                        add_css_class: "status-indicator",
+                        set_ellipsize: gtk::pango::EllipsizeMode::End,
+                        set_margin_start: 2,
                         set_halign: gtk::Align::Start,
-
-                        gtk::Label {
-                            #[watch]
-                            set_label: &model.status_text,
-                            add_css_class: "dim-label",
-                            add_css_class: "caption",
-                            add_css_class: "status-indicator",
-                            set_ellipsize: gtk::pango::EllipsizeMode::End,
-                            set_margin_start: 2,
-                            set_halign: gtk::Align::Start,
-                        },
-
-                        gtk::Label {
-                            #[watch]
-                            set_label: &page_count_text(model.pdf_page_count),
-                            #[watch]
-                            set_visible: model.pdf_page_count > 0,
-                            add_css_class: "dim-label",
-                            add_css_class: "caption",
-                            set_halign: gtk::Align::Start,
-                        },
                     },
 
                     gtk::Label {
                         #[watch]
-                        set_label: &format!(
-                            "{} {}, {} {}",
-                            tr("Ln"),
-                            model.cursor_line,
-                            tr("Col"),
-                            model.cursor_col
-                        ),
+                        set_label: &page_count_text(model.pdf_page_count),
+                        #[watch]
+                        set_visible: model.pdf_page_count > 0,
                         add_css_class: "dim-label",
                         add_css_class: "caption",
-                        add_css_class: "numeric",
-                        set_margin_end: 6,
+                        set_halign: gtk::Align::Start,
                     },
+                },
 
-                    #[name = "terminal_toggle"]
-                    gtk::ToggleButton {
-                        set_icon_name: "utilities-terminal-symbolic",
-                        set_tooltip_text: Some(&tr("Toggle Terminal")),
-                        add_css_class: "flat",
-                        #[watch]
-                        set_active: model.log_visible,
-                        connect_clicked => AppMsg::ToggleLog,
-                    },
+                gtk::Label {
+                    #[watch]
+                    set_label: &format!(
+                        "{} {}, {} {}",
+                        tr("Ln"),
+                        model.cursor_line,
+                        tr("Col"),
+                        model.cursor_col
+                    ),
+                    add_css_class: "dim-label",
+                    add_css_class: "caption",
+                    add_css_class: "numeric",
+                    set_margin_end: 6,
+                },
 
-                    gtk::Button {
-                        #[watch]
-                        set_tooltip_text: Some(&if model.is_compiling {
-                            tr("Cancel compilation")
-                        } else {
-                            tr("Compile (Ctrl+B / F5)")
-                        }),
-                        add_css_class: "flat",
-                        add_css_class: "panel-pill",
+                #[name = "terminal_toggle"]
+                gtk::ToggleButton {
+                    set_icon_name: "utilities-terminal-symbolic",
+                    set_tooltip_text: Some(&tr("Toggle Terminal")),
+                    add_css_class: "flat",
+                    #[watch]
+                    set_active: model.log_visible,
+                    connect_clicked => AppMsg::ToggleLog,
+                },
+
+                gtk::Button {
+                    #[watch]
+                    set_tooltip_text: Some(&if model.is_compiling {
+                        tr("Cancel compilation")
+                    } else {
+                        tr("Compile (Ctrl+B / F5)")
+                    }),
+                    add_css_class: "flat",
+                    add_css_class: "panel-pill",
+                    set_valign: gtk::Align::Center,
+                    connect_clicked => AppMsg::Compile,
+
+                    #[wrap(Some)]
+                    set_child = &gtk::Box {
+                        set_orientation: gtk::Orientation::Horizontal,
+                        set_spacing: 4,
+                        set_halign: gtk::Align::Center,
                         set_valign: gtk::Align::Center,
-                        connect_clicked => AppMsg::Compile,
 
-                        #[wrap(Some)]
-                        set_child = &gtk::Box {
-                            set_orientation: gtk::Orientation::Horizontal,
-                            set_spacing: 4,
-                            set_halign: gtk::Align::Center,
-                            set_valign: gtk::Align::Center,
+                        gtk::Image {
+                            #[watch]
+                            set_icon_name: Some(if model.is_compiling {
+                                "media-playback-stop-symbolic"
+                            } else {
+                                "media-playback-start-symbolic"
+                            }),
+                            set_pixel_size: 16,
+                        },
 
-                            gtk::Image {
-                                #[watch]
-                                set_icon_name: Some(if model.is_compiling {
-                                    "media-playback-stop-symbolic"
-                                } else {
-                                    "media-playback-start-symbolic"
-                                }),
-                                set_pixel_size: 16,
+                        gtk::Label {
+                            #[watch]
+                            set_label: &if model.is_compiling {
+                                tr("cancel")
+                            } else {
+                                tr("compile")
                             },
-
-                            gtk::Label {
-                                #[watch]
-                                set_label: &if model.is_compiling {
-                                    tr("cancel")
-                                } else {
-                                    tr("compile")
-                                },
-                                add_css_class: "panel-pill-label",
-                            },
+                            add_css_class: "panel-pill-label",
                         },
                     },
                 },
-                },
             },
-        }
+            },
+        },
     }
 
     fn init(
@@ -397,6 +381,7 @@ impl Component for App {
         let initial_dark_editor = adw::StyleManager::default().is_dark();
         let settings = SettingsStore::load(initial_dark_editor);
         let initial_settings = settings.get();
+        let personal_dictionary = Rc::new(RefCell::new(PersonalDictionary::load()));
         let initial_dark_editor = initial_settings.dark_editor;
         root.set_default_size(
             initial_settings.window_width.max(320),
@@ -516,10 +501,11 @@ impl Component for App {
             },
         );
 
-        let source_control_revealer = new_revealer(
-            source_control.widget(),
-            gtk::RevealerTransitionType::Crossfade,
-        );
+        let sidebar_stack = adw::ViewStack::new();
+        sidebar_stack.set_vexpand(true);
+        sidebar_stack.set_hexpand(true);
+        sidebar_stack.add_named(file_tree.widget(), Some("files"));
+        sidebar_stack.add_named(source_control.widget(), Some("git"));
 
         let pdf_preview = PdfPreview::builder()
             .launch(settings.clone())
@@ -733,19 +719,9 @@ impl Component for App {
             maximized_settings.schedule_save();
         });
 
-        let sidebar_box = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        sidebar_box.set_overflow(gtk::Overflow::Hidden);
-        sidebar_box.set_hexpand(false);
-        sidebar_box.set_vexpand(true);
-        sidebar_box.set_size_request(SIDEBAR_WIDTH, -1);
-        sidebar_box.add_css_class("folder-droplet");
-        sidebar_box.add_css_class("git-droplet");
-        sidebar_box.add_css_class("rutex-folder-view");
-        sidebar_box.append(file_tree.widget());
-        let sidebar_revealer = new_revealer(&sidebar_box, gtk::RevealerTransitionType::SlideRight);
-
+        log_droplet.set_overflow(gtk::Overflow::Hidden);
         let log_revealer = gtk::Revealer::new();
-        configure_revealer(&log_revealer, gtk::RevealerTransitionType::Crossfade);
+        configure_revealer(&log_revealer, gtk::RevealerTransitionType::SlideUp);
 
         let primary_menu = build_primary_menu(sender.clone());
         let modal_host = ModalHost::new(sender.clone());
@@ -755,6 +731,9 @@ impl Component for App {
             source_view: None,
             find_bar: None,
             selection_toolbar: None,
+            spellcheck: None,
+            latex_completion: None,
+            personal_dictionary: Rc::clone(&personal_dictionary),
             active_pane: ActivePane::Editor,
             log_buffer,
             log_end_mark,
@@ -775,11 +754,20 @@ impl Component for App {
             cursor_line,
             cursor_col,
             sidebar_visible: false,
-            sidebar_revealer,
+            sidebar_stack,
+            sidebar_split_view: None,
+            sidebar_transition_source: None,
+            sidebar_transition_gen: 0,
+            main_overlay: None,
             word_wrap: initial_settings.word_wrap,
             wrap_width: None,
             dark_editor: initial_dark_editor,
             match_theme: initial_settings.match_theme,
+            spell_options: SpellOptions {
+                enabled: initial_settings.spell_check_enabled,
+                italian: initial_settings.spell_check_italian,
+                english: initial_settings.spell_check_english,
+            },
             settings: settings.clone(),
             primary_menu,
             word_wrap_action: word_wrap_action.clone(),
@@ -810,11 +798,11 @@ impl Component for App {
             file_loader: None,
             file_load_restore_highlighting: None,
             loading_dialog: None,
+            file_dialog: None,
             modal_host,
             about_dialog: None,
             source_control,
             source_control_visible: false,
-            source_control_revealer,
             git_busy: false,
             git_cancel: None,
             git_refresh_cancel: None,
@@ -832,12 +820,37 @@ impl Component for App {
             pending_recovery: std::collections::VecDeque::new(),
         };
 
-        let git_button = make_git_button();
         let widgets = view_output!();
+        model.sidebar_split_view = Some(widgets.split_view.clone());
+        model.main_overlay = Some(widgets.main_overlay.clone());
+        widgets
+            .main_overlay
+            .set_measure_overlay(&model.log_revealer, false);
+        attach_log_panel_resize(
+            &widgets.main_overlay,
+            &model.log_revealer,
+            &model.log_droplet,
+        );
         let main_menu_label = tr("Main Menu");
         widgets
             .menu_button
             .update_property(&[gtk::accessible::Property::Label(&main_menu_label)]);
+        let folder_toggle_label = tr("Toggle Project Files (Ctrl+Shift+E)");
+        widgets
+            .folder_toggle
+            .update_property(&[gtk::accessible::Property::Label(&folder_toggle_label)]);
+        let git_toggle_label = tr("Toggle Git / Source Control (Ctrl+Shift+G)");
+        widgets
+            .git_toggle
+            .update_property(&[gtk::accessible::Property::Label(&git_toggle_label)]);
+        set_git_badge_state(&widgets.git_indicator, "clean");
+        let split_visibility_sender = sender.clone();
+        widgets
+            .split_view
+            .connect_show_sidebar_notify(move |split_view| {
+                split_visibility_sender
+                    .input(AppMsg::SidebarVisibilityChanged(split_view.shows_sidebar()));
+            });
         let close_terminal_label = tr("Close Terminal");
         widgets
             .log_close_button
@@ -846,7 +859,6 @@ impl Component for App {
         widgets
             .terminal_toggle
             .update_property(&[gtk::accessible::Property::Label(&terminal_toggle_label)]);
-        widgets.root_overlay.add_overlay(model.modal_host.root());
         widgets
             .menu_button
             .set_popover(Some(model.primary_menu.popover()));
@@ -927,21 +939,6 @@ impl Component for App {
                 paned.set_position(initial_paned_position(width, saved_paneda_position));
             });
         });
-
-        let compact_panel = adw::Breakpoint::new(
-            adw::BreakpointCondition::parse("max-width: 720sp")
-                .expect("valid breakpoint condition"),
-        );
-        let source_panel = model.source_control.widget();
-        let compact_width = glib::Value::from(320i32);
-        let compact_height = glib::Value::from(360i32);
-        let compact_margin_start = glib::Value::from(8i32);
-        let compact_margin_bottom = glib::Value::from(8i32);
-        compact_panel.add_setter(source_panel, "width-request", Some(&compact_width));
-        compact_panel.add_setter(source_panel, "height-request", Some(&compact_height));
-        compact_panel.add_setter(source_panel, "margin-start", Some(&compact_margin_start));
-        compact_panel.add_setter(source_panel, "margin-bottom", Some(&compact_margin_bottom));
-        root.add_breakpoint(compact_panel);
 
         let key_controller = gtk::EventControllerKey::new();
         key_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -1029,6 +1026,25 @@ impl Component for App {
             &widgets.source_view,
             &model.buffer,
         ));
+        let dictionary_added_sender = sender.clone();
+        let dictionary_error_sender = sender.clone();
+        model.spellcheck = Some(SpellcheckController::install(
+            &widgets.source_view,
+            &model.buffer,
+            model.spell_options,
+            Rc::clone(&model.personal_dictionary),
+            move |word| {
+                dictionary_added_sender.input(AppMsg::PersonalDictionaryChanged(word));
+            },
+            move |error| {
+                dictionary_error_sender.input(AppMsg::SpellDictionaryError(error));
+            },
+        ));
+        model.latex_completion = Some(LatexCompletionController::install(
+            &widgets.source_view,
+            &widgets.editor_overlay,
+            &model.buffer,
+        ));
         if initial_settings.window_maximized {
             let maximize_root = root.clone();
             glib::idle_add_local_once(move || {
@@ -1088,10 +1104,32 @@ impl Component for App {
             },
             AppMsg::ToggleSidebar => {
                 if self.sidebar_visible {
-                    self.hide_sidebar();
+                    self.hide_sidebar(&sender);
                 } else {
                     self.show_sidebar(&sender);
                 }
+            }
+            AppMsg::SidebarVisibilityChanged(showing) => {
+                if showing {
+                    if self.sidebar_stack.visible_child_name().as_deref() == Some("git") {
+                        if !self.source_control_visible {
+                            self.show_source_control(&sender);
+                        }
+                    } else if !self.sidebar_visible {
+                        self.show_sidebar(&sender);
+                    }
+                } else if self.sidebar_visible || self.source_control_visible {
+                    self.begin_sidebar_transition(&sender);
+                    self.sidebar_visible = false;
+                    self.source_control_visible = false;
+                    if let Some(source) = self.git_refresh_source.take() {
+                        source.remove();
+                    }
+                    self.focus_editor();
+                }
+            }
+            AppMsg::SidebarTransitionSettled(generation) => {
+                self.finish_sidebar_transition(generation);
             }
             AppMsg::SetWordWrap(active) => {
                 self.word_wrap = active;
@@ -1193,7 +1231,7 @@ impl Component for App {
                 self.start_synctex_forward(&sender);
             }
             AppMsg::ShowSettings => {
-                self.show_settings_dialog();
+                self.show_settings_dialog(root);
             }
             AppMsg::DismissModals => {
                 self.dismiss_active_modal();
@@ -1208,6 +1246,9 @@ impl Component for App {
                     settings.last_cursor_line = line.max(1).min(i32::MAX as usize) as i32;
                     settings.last_cursor_col = col.max(1).min(i32::MAX as usize) as i32;
                 });
+            }
+            AppMsg::FileDialogFinished => {
+                self.file_dialog = None;
             }
             AppMsg::OpenFolderDialog => {
                 self.dismiss_active_modal();
@@ -1224,21 +1265,29 @@ impl Component for App {
                     dialog.set_initial_folder(Some(&gio::File::for_path(dir)));
                 }
 
+                self.file_dialog = Some(dialog.clone());
                 let folder_sender = sender.clone();
                 dialog.select_folder(Some(root), gio::Cancellable::NONE, move |res| {
+                    folder_sender.input(AppMsg::FileDialogFinished);
                     if let Ok(file) = res
                         && let Some(path) = file.path()
                     {
-                        folder_sender.input(AppMsg::FolderOpened(path));
+                        let folder_sender = folder_sender.clone();
+                        glib::idle_add_local_once(move || {
+                            folder_sender.input(AppMsg::FolderOpened(path));
+                        });
                     }
                 });
             }
             AppMsg::FolderOpened(dir) => {
+                trace_folder(&format!("open start: {}", dir.display()));
                 let folder_string = dir.to_string_lossy().into_owned();
                 self.settings
                     .update(|settings| settings.last_folder = folder_string);
-                self.settings.save_now();
+                self.settings.schedule_save();
+                trace_folder("settings updated");
                 self.file_tree.set_root_dir(dir);
+                trace_folder("file tree refresh scheduled");
                 // Cancel any in-flight Git work from the previously open folder.
                 if let Some(cancel) = self.git_cancel.take() {
                     cancel.cancel();
@@ -1259,7 +1308,9 @@ impl Component for App {
                 self.source_control.set_status_ready(true);
                 self.source_control
                     .set_status(&self.git_status, project.as_deref(), None);
+                trace_folder("source control reset");
                 self.show_sidebar(&sender);
+                trace_folder("open end");
             }
             AppMsg::TreeFileClicked(path) => {
                 let is_pdf = path
@@ -1287,6 +1338,13 @@ impl Component for App {
                 if self.dismiss_about_dialog() {
                     return;
                 }
+                if self
+                    .latex_completion
+                    .as_ref()
+                    .is_some_and(LatexCompletionController::close)
+                {
+                    return;
+                }
                 if self.find_bar.as_ref().is_some_and(FindBar::close) {
                     return;
                 }
@@ -1298,10 +1356,10 @@ impl Component for App {
                     return;
                 }
                 if self.source_control_visible {
-                    self.hide_source_control();
+                    self.hide_source_control(&sender);
                 }
                 if self.sidebar_visible {
-                    self.hide_sidebar();
+                    self.hide_sidebar(&sender);
                 }
                 if self.log_visible {
                     self.hide_log();
@@ -1332,6 +1390,67 @@ impl Component for App {
                 self.settings.save_now();
                 self.pdf_preview.emit(PdfPreviewMsg::SetThemeMatch(active));
             }
+            AppMsg::SetSpellCheck(active) => {
+                self.spell_options.enabled = active;
+                self.settings
+                    .update(|settings| settings.spell_check_enabled = active);
+                self.settings.save_now();
+                if let Some(spellcheck) = &self.spellcheck {
+                    spellcheck.set_options(self.spell_options);
+                }
+            }
+            AppMsg::SetSpellItalian(active) => {
+                self.spell_options.italian = active;
+                self.settings
+                    .update(|settings| settings.spell_check_italian = active);
+                self.settings.save_now();
+                if let Some(spellcheck) = &self.spellcheck {
+                    spellcheck.set_options(self.spell_options);
+                }
+            }
+            AppMsg::SetSpellEnglish(active) => {
+                self.spell_options.english = active;
+                self.settings
+                    .update(|settings| settings.spell_check_english = active);
+                self.settings.save_now();
+                if let Some(spellcheck) = &self.spellcheck {
+                    spellcheck.set_options(self.spell_options);
+                }
+            }
+            AppMsg::ShowPersonalDictionary => {
+                self.show_personal_dictionary(root);
+            }
+            AppMsg::RemovePersonalWord(word) => {
+                let removal = self.personal_dictionary.borrow_mut().remove(&word);
+                match removal {
+                    Ok(true) => {
+                        self.status_text =
+                            format!("{}: {word}", tr("Removed from personal dictionary"));
+                        self.modal_host
+                            .update_dictionary(self.personal_dictionary.borrow().words());
+                        if let Some(spellcheck) = &self.spellcheck {
+                            spellcheck.recheck_all();
+                        }
+                    }
+                    Ok(false) => {}
+                    Err(error) => {
+                        self.status_text =
+                            format!("{}: {error}", tr("Could not update personal dictionary"));
+                    }
+                }
+            }
+            AppMsg::PersonalDictionaryChanged(word) => {
+                self.status_text = format!("{}: {word}", tr("Added to personal dictionary"));
+                self.modal_host
+                    .update_dictionary(self.personal_dictionary.borrow().words());
+                if let Some(spellcheck) = &self.spellcheck {
+                    spellcheck.recheck_all();
+                }
+            }
+            AppMsg::SpellDictionaryError(error) => {
+                self.status_text =
+                    format!("{}: {error}", tr("Could not update personal dictionary"));
+            }
             AppMsg::PdfPreviewOutput(output) => match output {
                 PdfPreviewOutput::PageCount(count) => {
                     self.pdf_page_count = count;
@@ -1349,6 +1468,13 @@ impl Component for App {
                 self.show_open_dialog(&sender, root);
             }
             AppMsg::FileOpened(path) => {
+                if path.is_dir() {
+                    let folder_sender = sender.clone();
+                    glib::idle_add_local_once(move || {
+                        folder_sender.input(AppMsg::FolderOpened(path));
+                    });
+                    return;
+                }
                 if self.file_load_restore_highlighting.is_some() {
                     self.finish_file_load();
                     self.clear_buffer_irreversibly();
@@ -1422,8 +1548,10 @@ impl Component for App {
                     dialog.set_initial_name(Some("Untitled.tex"));
                 }
 
+                self.file_dialog = Some(dialog.clone());
                 let save_sender = sender.clone();
                 dialog.save(Some(root), gio::Cancellable::NONE, move |res| {
+                    save_sender.input(AppMsg::FileDialogFinished);
                     let path = res.ok().and_then(|file| file.path());
                     if let Some(path) = path {
                         save_sender.input(AppMsg::FileSaved(path));
@@ -1470,7 +1598,7 @@ impl Component for App {
             }
             AppMsg::ToggleSourceControl => {
                 if self.source_control_visible {
-                    self.hide_source_control();
+                    self.hide_source_control(&sender);
                 } else {
                     self.show_source_control(&sender);
                 }

@@ -1,4 +1,3 @@
-use super::helpers::*;
 use super::*;
 
 use std::path::{Path, PathBuf};
@@ -65,17 +64,19 @@ impl App {
     }
 
     pub(super) fn show_source_control(&mut self, sender: &ComponentSender<Self>) {
-        if self.sidebar_visible {
-            self.hide_sidebar();
-        }
+        self.sidebar_visible = false;
         self.source_control_visible = true;
-        animate_revealer(&self.source_control_revealer, true);
+        self.sidebar_stack.set_visible_child_name("git");
+        self.begin_sidebar_transition(sender);
+        if let Some(split_view) = &self.sidebar_split_view {
+            split_view.set_show_sidebar(true);
+        }
         self.git_need_fetch = true;
         self.source_control.set_status_ready(false);
         self.refresh_git_status(sender, false);
     }
 
-    pub(super) fn hide_source_control(&mut self) {
+    pub(super) fn hide_source_control(&mut self, sender: &ComponentSender<Self>) {
         if !self.source_control_visible {
             return;
         }
@@ -83,7 +84,11 @@ impl App {
         if let Some(source) = self.git_refresh_source.take() {
             source.remove();
         }
-        animate_revealer(&self.source_control_revealer, false);
+        self.begin_sidebar_transition(sender);
+        if let Some(split_view) = &self.sidebar_split_view {
+            split_view.set_show_sidebar(false);
+        }
+        self.focus_editor();
     }
 
     pub(super) fn cancel_git_debounce(&mut self) {

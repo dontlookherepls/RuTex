@@ -9,11 +9,11 @@ use std::sync::mpsc::{self, TryRecvError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use relm4::gtk;
 use relm4::gtk::glib;
 use relm4::gtk::prelude::*;
+use relm4::{adw, gtk};
 
-use crate::app::helpers::animations_enabled;
+use crate::app::helpers::{animations_enabled, trace_folder};
 use crate::i18n::{tr, tr_plural_count};
 
 const TREE_ANIMATION_MS: u32 = 180;
@@ -21,6 +21,7 @@ const FOLDER_ICON_ANIMATION_MS: u32 = 140;
 const SEARCH_DEBOUNCE_MS: u64 = 160;
 const TREE_RENDER_BATCH_SIZE: usize = 24;
 const TREE_RENDER_BUDGET_MS: u64 = 4;
+const TREE_RENDER_YIELD_MS: u64 = 1;
 const GUIDE_CELL_WIDTH: i32 = 18;
 const TREE_ROW_HEIGHT: i32 = 28;
 const TREE_ICON_SIZE: i32 = 18;
@@ -80,19 +81,31 @@ impl FileTree {
         root_widget.set_overflow(gtk::Overflow::Hidden);
         root_widget.add_css_class("rutex-sidebar");
 
-        let header = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let header = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         header.add_css_class("rutex-sidebar-header");
+        header.add_css_class("rutex-panel-header");
 
         let folder_icon = gtk::Image::from_icon_name("folder-open-symbolic");
         folder_icon.add_css_class("dim-label");
+        folder_icon.set_valign(gtk::Align::Center);
+
+        let title_col = gtk::Box::new(gtk::Orientation::Vertical, 1);
+        title_col.set_hexpand(true);
+        title_col.set_valign(gtk::Align::Center);
+
+        let title_label = gtk::Label::new(Some(&tr("Files")));
+        title_label.add_css_class("rutex-panel-title");
+        title_label.set_halign(gtk::Align::Start);
 
         let path_label = gtk::Label::new(Some(&tr("No folder selected")));
         path_label.add_css_class("file-tree-path");
-        path_label.set_hexpand(true);
-        path_label.set_halign(gtk::Align::Fill);
+        path_label.add_css_class("rutex-panel-subtitle");
+        path_label.set_halign(gtk::Align::Start);
         path_label.set_xalign(0.0);
         path_label.set_max_width_chars(1);
         path_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+        title_col.append(&title_label);
+        title_col.append(&path_label);
 
         let refresh_btn = gtk::Button::from_icon_name("view-refresh-symbolic");
         let refresh_label = tr("Refresh Folder");
@@ -125,7 +138,7 @@ impl FileTree {
         });
 
         header.append(&folder_icon);
-        header.append(&path_label);
+        header.append(&title_col);
         header.append(&pdf_toggle_btn);
         header.append(&refresh_btn);
         header.append(&open_folder_btn);
@@ -135,6 +148,7 @@ impl FileTree {
         search_entry.add_css_class("file-tree-search");
 
         let list_box = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        list_box.set_vexpand(true);
         list_box.set_margin_top(4);
         list_box.set_margin_bottom(8);
         list_box.set_margin_start(4);
@@ -240,9 +254,11 @@ impl FileTree {
         if let Some(previous) = self.search_source.borrow_mut().take() {
             previous.remove();
         }
-        self.search_entry.set_text("");
-        if let Some(previous) = self.search_source.borrow_mut().take() {
-            previous.remove();
+        if !self.search_entry.text().is_empty() {
+            self.search_entry.set_text("");
+            if let Some(previous) = self.search_source.borrow_mut().take() {
+                previous.remove();
+            }
         }
         self.refresh();
     }
@@ -303,6 +319,7 @@ impl FileTree {
 
         let (tx, rx) = mpsc::channel();
         let scan_dir = dir.clone();
+        trace_folder("scan thread spawn");
         thread::spawn(move || {
             let result = if query.is_empty() {
                 ScanResult::Tree(scan_directory(
@@ -321,6 +338,7 @@ impl FileTree {
                 matches.sort_by_key(|path| file_sort_key(path));
                 ScanResult::Search(matches)
             };
+            trace_folder("scan thread finished");
             let _ = tx.send(result);
         });
 
@@ -332,6 +350,7 @@ impl FileTree {
                     if tree.scan_generation.get() != generation {
                         return glib::ControlFlow::Break;
                     }
+                    trace_folder("scan result received");
                     match result {
                         ScanResult::Tree(entries) => {
                             let (dir_count, file_count) =
@@ -343,6 +362,7 @@ impl FileTree {
                             tree.render_search_matches(matches);
                         }
                     }
+                    trace_folder("scan result rendered");
                     glib::ControlFlow::Break
                 }
                 Err(TryRecvError::Empty) => glib::ControlFlow::Continue,
@@ -360,9 +380,11 @@ impl FileTree {
     fn render_search_matches(&self, matches: Vec<PathBuf>) {
         if matches.is_empty() {
             let empty = gtk::Label::new(Some(&tr("No matching files")));
-            empty.add_css_class("dim-label");
-            empty.add_css_class("caption");
-            empty.set_margin_top(20);
+            empty.add_css_class("rutex-empty-message");
+            empty.set_halign(gtk::Align::Center);
+            empty.set_valign(gtk::Align::Center);
+            empty.set_margin_top(28);
+            empty.set_margin_bottom(28);
             self.list_box.append(&empty);
             self.footer_label.set_label(&tr("0 matches"));
         } else {
@@ -387,7 +409,7 @@ impl FileTree {
         let queue = Rc::new(RefCell::new(VecDeque::from(matches)));
         let tree = self.clone();
         let container = self.list_box.clone();
-        glib::idle_add_local(move || {
+        glib::timeout_add_local(Duration::from_millis(TREE_RENDER_YIELD_MS), move || {
             if tree.scan_generation.get() != generation {
                 return glib::ControlFlow::Break;
             }
@@ -419,40 +441,19 @@ impl FileTree {
     }
 
     fn show_empty_state(&self) {
-        let empty = gtk::Box::new(gtk::Orientation::Vertical, 10);
-        empty.set_valign(gtk::Align::Center);
-        empty.set_halign(gtk::Align::Center);
-        empty.set_margin_top(48);
-        empty.set_margin_bottom(48);
-        empty.set_margin_start(24);
-        empty.set_margin_end(24);
-
-        let icon = gtk::Image::from_icon_name("folder-symbolic");
-        icon.set_pixel_size(40);
-        icon.add_css_class("dim-label");
-
-        let heading = gtk::Label::new(Some(&tr("No Folder Open")));
-        heading.add_css_class("title-4");
-
-        let desc = gtk::Label::new(Some(&tr("Open a folder to browse its files.")));
-        desc.add_css_class("dim-label");
-        desc.add_css_class("caption");
-        desc.set_justify(gtk::Justification::Center);
-        desc.set_wrap(true);
-
+        let empty = adw::StatusPage::new();
+        empty.set_icon_name(Some("folder-symbolic"));
+        empty.set_title(&tr("No Folder Open"));
+        empty.set_description(Some(&tr("Open a folder to browse its files.")));
+        empty.set_vexpand(true);
         let btn = gtk::Button::with_label(&tr("Open Folder…"));
         btn.add_css_class("pill");
         btn.add_css_class("suggested-action");
-        btn.set_margin_top(4);
         let open_cb = Rc::clone(&self.on_open_folder);
         btn.connect_clicked(move |_| {
             open_cb();
         });
-
-        empty.append(&icon);
-        empty.append(&heading);
-        empty.append(&desc);
-        empty.append(&btn);
+        empty.set_child(Some(&btn));
         self.list_box.append(&empty);
     }
 
@@ -464,8 +465,7 @@ impl FileTree {
     ) -> (usize, usize) {
         if entries.is_empty() {
             let empty = gtk::Label::new(Some(&tr("Empty folder")));
-            empty.add_css_class("dim-label");
-            empty.add_css_class("caption");
+            empty.add_css_class("rutex-empty-message");
             empty.set_halign(gtk::Align::Start);
             empty.set_margin_top(4);
             empty.set_margin_bottom(4);
@@ -501,7 +501,7 @@ impl FileTree {
         let generation = self.scan_generation.get();
         let queue = Rc::new(RefCell::new(VecDeque::from(entries)));
         let tree = self.clone();
-        glib::idle_add_local(move || {
+        glib::timeout_add_local(Duration::from_millis(TREE_RENDER_YIELD_MS), move || {
             if tree.scan_generation.get() != generation {
                 return glib::ControlFlow::Break;
             }
@@ -518,6 +518,7 @@ impl FileTree {
                 processed += 1;
             }
             if queue.borrow().is_empty() {
+                trace_folder("chunked tree render finished");
                 glib::ControlFlow::Break
             } else {
                 glib::ControlFlow::Continue

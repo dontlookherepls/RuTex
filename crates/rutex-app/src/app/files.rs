@@ -482,8 +482,15 @@ impl App {
     }
 
     pub(super) fn restore_session_file(&mut self, sender: &ComponentSender<Self>) {
-        if let Some(path) = drain_open_files().into_iter().find(|path| path.is_file()) {
-            sender.input(AppMsg::FileOpened(path));
+        if let Some(path) = drain_open_files()
+            .into_iter()
+            .find(|path| path.is_file() || path.is_dir())
+        {
+            if path.is_dir() {
+                sender.input(AppMsg::FolderOpened(path));
+            } else {
+                sender.input(AppMsg::FileOpened(path));
+            }
             return;
         }
         let settings = self.settings.get();

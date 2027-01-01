@@ -2,13 +2,26 @@ use super::*;
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use crate::i18n::tr;
+use crate::pdf_preview::PdfPreviewMsg;
 use relm4::adw::prelude::*;
 use relm4::gtk::{gio, glib};
-use relm4::{ComponentSender, gtk};
+use relm4::{ComponentController, ComponentSender, gtk};
 use sourceview5::prelude::*;
+
+pub(super) fn set_git_badge_state(widget: &impl IsA<gtk::Widget>, state: &str) {
+    for class in ["git-badge-clean", "git-badge-modified", "git-badge-error"] {
+        widget.remove_css_class(class);
+    }
+
+    widget.add_css_class(match state {
+        "modified" => "git-badge-modified",
+        "error" => "git-badge-error",
+        _ => "git-badge-clean",
+    });
+}
 
 pub(super) fn initial_paned_position(width: i32, saved_position: i32) -> i32 {
     let max = (width - PANED_HANDLE_WIDTH).max(1);
@@ -170,16 +183,6 @@ pub(super) fn configure_revealer(
     });
 }
 
-pub(super) fn new_revealer(
-    child: &impl IsA<gtk::Widget>,
-    transition_type: gtk::RevealerTransitionType,
-) -> gtk::Revealer {
-    let revealer = gtk::Revealer::new();
-    configure_revealer(&revealer, transition_type);
-    revealer.set_child(Some(child));
-    revealer
-}
-
 pub(super) fn animate_revealer(revealer: &gtk::Revealer, show: bool) {
     let duration = if !animations_enabled() {
         0
@@ -199,58 +202,47 @@ pub(super) fn animate_revealer(revealer: &gtk::Revealer, show: bool) {
     }
 }
 
-pub(super) fn make_git_button() -> gtk::ToggleButton {
-    let button = gtk::ToggleButton::new();
+pub(crate) fn trace_folder(message: &str) {
+    if std::env::var_os("RUTEX_TRACE_FOLDER").is_some() {
+        eprintln!("[folder] {message}");
+    }
+}
 
-    let content = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    content.set_halign(gtk::Align::Center);
-    content.set_valign(gtk::Align::Center);
+pub(super) fn update_log_panel_size(overlay: &gtk::Overlay, droplet: &gtk::Box) {
+    let overlay_width = overlay.width();
+    let overlay_height = overlay.height();
+    if overlay_width <= 0 || overlay_height <= 0 {
+        return;
+    }
+    let width = (overlay_width - 24).clamp(1, 660);
+    let height = (overlay_height - 24).clamp(1, 340);
+    if droplet.width_request() != width || droplet.height_request() != height {
+        droplet.set_size_request(width, height);
+    }
+}
 
-    let glyph = gtk::DrawingArea::new();
-    glyph.set_content_width(16);
-    glyph.set_content_height(16);
-    glyph.set_halign(gtk::Align::Center);
-    glyph.set_valign(gtk::Align::Center);
-    glyph.set_draw_func(|area, cr, _width, height| {
-        let color = area.color();
-        cr.set_source_rgba(
-            color.red() as f64,
-            color.green() as f64,
-            color.blue() as f64,
-            color.alpha() as f64,
-        );
-        cr.set_line_width(1.6);
-        cr.set_line_cap(gtk::cairo::LineCap::Round);
-        cr.set_line_join(gtk::cairo::LineJoin::Round);
-
-        let top = 3.0_f64;
-        let bottom = height as f64 - 3.0;
-        let stem_x = 5.0_f64;
-
-        // Main branch.
-        cr.move_to(stem_x, top);
-        cr.line_to(stem_x, bottom);
-        let _ = cr.stroke();
-
-        // Side branch curving out from the main branch.
-        cr.move_to(stem_x, 8.5);
-        cr.curve_to(stem_x + 3.4, 8.5, 11.0, 7.6, 11.0, 5.0);
-        let _ = cr.stroke();
-
-        // Commit nodes.
-        for (x, y) in [(stem_x, top), (stem_x, bottom), (11.0, 4.5)] {
-            cr.arc(x, y, 1.7, 0.0, std::f64::consts::TAU);
-            let _ = cr.fill();
-        }
-    });
-
-    let label = gtk::Label::new(Some(&tr("git")));
-    label.add_css_class("panel-pill-label");
-
-    content.append(&glyph);
-    content.append(&label);
-    button.set_child(Some(&content));
-    button
+pub(super) fn attach_log_panel_resize(
+    overlay: &gtk::Overlay,
+    revealer: &gtk::Revealer,
+    droplet: &gtk::Box,
+) {
+    for property in ["width", "height"] {
+        let overlay_weak = overlay.downgrade();
+        let revealer_weak = revealer.downgrade();
+        let droplet_weak = droplet.downgrade();
+        overlay.connect_notify_local(Some(property), move |_, _| {
+            let (Some(overlay), Some(revealer), Some(droplet)) = (
+                overlay_weak.upgrade(),
+                revealer_weak.upgrade(),
+                droplet_weak.upgrade(),
+            ) else {
+                return;
+            };
+            if revealer.is_visible() || revealer.reveals_child() {
+                update_log_panel_size(&overlay, &droplet);
+            }
+        });
+    }
 }
 
 pub(super) fn read_file_mtime(path: &Path) -> Option<SystemTime> {
@@ -301,21 +293,79 @@ impl App {
         }
     }
 
-    pub(super) fn show_sidebar(&mut self, sender: &ComponentSender<Self>) {
-        let _ = sender;
-        if self.source_control_visible {
-            self.hide_source_control();
+    pub(super) fn begin_sidebar_transition(&mut self, sender: &ComponentSender<Self>) {
+        trace_folder("sidebar transition begin");
+        if let Some(completion) = &self.latex_completion {
+            completion.close();
         }
-        self.sidebar_visible = true;
-        animate_revealer(&self.sidebar_revealer, true);
+        if let Some(toolbar) = &self.selection_toolbar {
+            toolbar.set_transitioning(true);
+        }
+        self.sidebar_transition_gen = self.sidebar_transition_gen.wrapping_add(1);
+        let generation = self.sidebar_transition_gen;
+        if let Some(source) = self.sidebar_transition_source.take() {
+            source.remove();
+        }
+        if !animations_enabled() {
+            self.finish_sidebar_transition(generation);
+            return;
+        }
+        if let Some(wrap) = &self.wrap_width {
+            wrap.set_suspended(true);
+        }
+        self.pdf_preview
+            .emit(PdfPreviewMsg::SetViewportResizeDeferred(true));
+        let transition_sender = sender.clone();
+        let source =
+            glib::timeout_add_local_once(Duration::from_millis(SIDEBAR_TRANSITION_MS), move || {
+                transition_sender.input(AppMsg::SidebarTransitionSettled(generation));
+            });
+        self.sidebar_transition_source = Some(source);
     }
 
-    pub(super) fn hide_sidebar(&mut self) {
+    pub(super) fn finish_sidebar_transition(&mut self, generation: u64) {
+        if generation != self.sidebar_transition_gen {
+            return;
+        }
+        self.sidebar_transition_source = None;
+        if let Some(wrap) = &self.wrap_width {
+            wrap.set_suspended(false);
+        }
+        self.pdf_preview
+            .emit(PdfPreviewMsg::SetViewportResizeDeferred(false));
+        if let Some(toolbar) = &self.selection_toolbar {
+            toolbar.set_transitioning(false);
+        }
+        if let Some(overlay) = &self.main_overlay {
+            update_log_panel_size(overlay, &self.log_droplet);
+        }
+        trace_folder("sidebar transition finished");
+    }
+
+    pub(super) fn show_sidebar(&mut self, sender: &ComponentSender<Self>) {
+        if self.source_control_visible {
+            self.source_control_visible = false;
+            if let Some(source) = self.git_refresh_source.take() {
+                source.remove();
+            }
+        }
+        self.sidebar_visible = true;
+        self.sidebar_stack.set_visible_child_name("files");
+        self.begin_sidebar_transition(sender);
+        if let Some(split_view) = &self.sidebar_split_view {
+            split_view.set_show_sidebar(true);
+        }
+    }
+
+    pub(super) fn hide_sidebar(&mut self, sender: &ComponentSender<Self>) {
         if !self.sidebar_visible {
             return;
         }
         self.sidebar_visible = false;
-        animate_revealer(&self.sidebar_revealer, false);
+        self.begin_sidebar_transition(sender);
+        if let Some(split_view) = &self.sidebar_split_view {
+            split_view.set_show_sidebar(false);
+        }
         self.focus_editor();
     }
 

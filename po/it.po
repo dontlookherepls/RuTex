@@ -30,6 +30,9 @@ msgstr "Informazioni su RuTex"
 msgid "Access token (optional)"
 msgstr "Token di accesso (opzionale)"
 
+msgid "Add to Personal Dictionary"
+msgstr "Inserisci nel dizionario"
+
 msgid ""
 "Added desktop and command-line file opening, durable atomic saves and per-"
 "document recovery, cancellable Git operations with safer credentials and "
@@ -41,6 +44,9 @@ msgstr ""
 "credenziali più sicure e commit/invio selettivo, ricerca SyncTeX, fit-width "
 "PDF reattivo, diagnostica cliccabile, traduzioni italiane e test "
 "automatizzati."
+
+msgid "Added to personal dictionary"
+msgstr "Aggiunta al dizionario personale"
 
 msgid "All Files"
 msgstr "Tutti i file"
@@ -59,6 +65,12 @@ msgstr "Salvataggio automatico fallito; snapshot di recupero salvata"
 
 msgid "Auto-saved"
 msgstr "Salvato automaticamente"
+
+msgid "Back"
+msgstr ""
+
+msgid "Back to Settings"
+msgstr "Torna alle impostazioni"
 
 msgid "Bold"
 msgstr "Grassetto"
@@ -87,11 +99,11 @@ msgstr "Annullamento compilazione…"
 msgid "Cannot open binary file as text"
 msgstr "Impossibile aprire un file binario come testo"
 
+msgid "Check Italian and English prose while ignoring LaTeX syntax."
+msgstr "Controlla il testo in italiano e inglese ignorando la sintassi LaTeX."
+
 msgid "Clean"
 msgstr "Pulito"
-
-msgid "Close"
-msgstr "Chiudi"
 
 msgid "Close Terminal"
 msgstr "Chiudi terminale"
@@ -180,8 +192,14 @@ msgstr "Connesso al repository Git"
 msgid "Connecting to repository…"
 msgstr "Connessione al repository…"
 
+msgid "Copy"
+msgstr ""
+
 msgid "Could not save the current file before pushing."
 msgstr "Impossibile salvare il file corrente prima dell’invio."
+
+msgid "Could not update personal dictionary"
+msgstr "Impossibile aggiornare il dizionario personale"
 
 msgid "Ctrl+Click to jump to source (SyncTeX)"
 msgstr "Ctrl+clic per risalire al sorgente (SyncTeX)"
@@ -190,11 +208,11 @@ msgid "Current file has unsaved changes and was not reloaded after"
 msgstr ""
 "Il file corrente contiene modifiche non salvate e non è stato ricaricato dopo"
 
+msgid "Cut"
+msgstr ""
+
 msgid "Diagnostic file not found"
 msgstr "File della diagnostica non trovato"
-
-msgid "Dialog"
-msgstr "Dialogo"
 
 msgid "Discard"
 msgstr "Scarta"
@@ -225,6 +243,12 @@ msgstr "Cartella vuota"
 
 msgid "Enable dark editor"
 msgstr "Abilita editor scuro"
+
+msgid "Enable spell checking"
+msgstr "Attiva il controllo ortografico"
+
+msgid "English"
+msgstr "Inglese"
 
 msgid ""
 "Enter the URL of your repository. For private repositories over HTTPS, add "
@@ -265,6 +289,9 @@ msgstr "File modificato su disco; snapshot di recupero salvata"
 
 msgid "File not found"
 msgstr "File non trovato"
+
+msgid "Files"
+msgstr "File"
 
 msgid "Filter files…"
 msgstr "Filtra file…"
@@ -335,6 +362,9 @@ msgstr "Inserisci immagine (\\includegraphics{…})"
 msgid "Insert link"
 msgstr "Inserisci link"
 
+msgid "Italiano"
+msgstr "Italiano"
+
 msgid "Italic"
 msgstr "Corsivo"
 
@@ -346,6 +376,9 @@ msgstr "Riga"
 
 msgid "Main Menu"
 msgstr "Menu principale"
+
+msgid "Manage…"
+msgstr "Gestisci…"
 
 msgid "Match GTK colors"
 msgstr "Usa i colori GTK"
@@ -438,6 +471,12 @@ msgstr "Apri…"
 msgid "PDF Preview"
 msgstr "Anteprima PDF"
 
+msgid "Paste"
+msgstr ""
+
+msgid "Personal Dictionary"
+msgstr "Dizionario personale"
+
 msgid "Personal access token / password (optional)"
 msgstr "Token di accesso personale / password (opzionale)"
 
@@ -510,6 +549,9 @@ msgstr "Documento non salvato recuperato"
 msgid "Recovery snapshot saved"
 msgstr "Snapshot di recupero salvato"
 
+msgid "Redo"
+msgstr ""
+
 msgid "Refresh Folder"
 msgstr "Aggiorna cartella"
 
@@ -518,6 +560,12 @@ msgstr "Aggiorna stato Git"
 
 msgid "Reload PDF"
 msgstr "Ricarica PDF"
+
+msgid "Remove word"
+msgstr "Rimuovi parola"
+
+msgid "Removed from personal dictionary"
+msgstr "Rimossa dal dizionario personale"
 
 msgid "Repository URL"
 msgstr "URL repository"
@@ -561,6 +609,9 @@ msgstr "Scansione…"
 msgid "Search in document (Ctrl+F)"
 msgstr "Cerca nel documento (Ctrl+F)"
 
+msgid "Select All"
+msgstr ""
+
 msgid "Select the files to include in the commit and push:"
 msgstr "Seleziona i file da includere nel commit e nell’invio:"
 
@@ -575,6 +626,9 @@ msgstr "Mostra il PDF nella cartella"
 
 msgid "Source Control"
 msgstr "Controllo del codice sorgente"
+
+msgid "Spell Checking"
+msgstr "Controllo ortografico"
 
 msgid "SyncTeX cancelled"
 msgstr "SyncTeX annullato"
@@ -636,6 +690,12 @@ msgstr "Impossibile mostrare il PDF"
 msgid "Underline"
 msgstr "Sottolineato"
 
+msgid "Underline words not found in the selected dictionaries."
+msgstr "Sottolinea le parole non presenti nei dizionari selezionati."
+
+msgid "Undo"
+msgstr ""
+
 msgid "Unsaved changes in "
 msgstr "Modifiche non salvate in "
 
@@ -645,14 +705,26 @@ msgstr "Senza titolo.tex"
 msgid "Up to date with"
 msgstr "Aggiornato rispetto a"
 
+msgid "Use the English (en_US) dictionary."
+msgstr "Usa il dizionario inglese (en_US)."
+
+msgid "Use the Italian (it_IT) dictionary."
+msgstr "Usa il dizionario italiano (it_IT)."
+
 msgid "Use the dark editor color scheme."
 msgstr "Usa lo schema scuro dell’editor."
 
 msgid "Username (optional)"
 msgstr "Nome utente (opzionale)"
 
+msgid "View or remove words you added."
+msgstr "Visualizza o rimuovi le parole aggiunte."
+
 msgid "Word wrap"
 msgstr "A capo automatico"
+
+msgid "Words in this list are not marked as misspelled."
+msgstr "Le parole in questo elenco non vengono segnalate come errori."
 
 msgid "Wrap long lines to fit the editor pane."
 msgstr "Manda a capo le righe lunghe nel pannello dell’editor."
@@ -668,6 +740,9 @@ msgstr "Avvolgi la selezione in \\textit{…}"
 
 msgid "Wrap selection in \\underline{…}"
 msgstr "Avvolgi la selezione in \\underline{…}"
+
+msgid "Your personal dictionary is empty."
+msgstr "Il dizionario personale è vuoto."
 
 msgid "Zoom In"
 msgstr "Ingrandisci"
@@ -770,6 +845,12 @@ msgstr[1] "{count} corrispondenze"
 
 msgid "© 2026 RuTex Contributors"
 msgstr "© 2026 Contributori RuTex"
+
+#~ msgid "Close"
+#~ msgstr "Chiudi"
+
+#~ msgid "Dialog"
+#~ msgstr "Dialogo"
 
 #~ msgid "Issue Tracker"
 #~ msgstr "Segnalazioni"

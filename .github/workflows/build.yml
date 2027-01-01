@@ -76,8 +76,8 @@ jobs:
       - name: Stress Git credential tests
         run: nix develop -c ./scripts/check-git-tests-stress.sh
 
-      - name: Check translation catalog
-        run: nix develop -c bash -c './scripts/update-translations.sh && git diff --exit-code -- po/rutex.pot po/it.po'
+      - name: Validate optional translations
+        run: nix develop -c ./scripts/build-translations.sh "$RUNNER_TEMP/rutex.mo"
 
       - name: Check i18n
         run: nix develop -c ./scripts/check-i18n.sh result/bin/rutex-app

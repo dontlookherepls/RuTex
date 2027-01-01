@@ -225,9 +225,19 @@ impl App {
         dialog.present(Some(root));
     }
 
-    pub(super) fn show_settings_dialog(&mut self) {
+    pub(super) fn show_settings_dialog(&mut self, root: &adw::ApplicationWindow) {
+        self.modal_host.show_settings(
+            root,
+            self.dark_editor,
+            self.word_wrap,
+            self.match_theme,
+            self.spell_options,
+        );
+    }
+
+    pub(super) fn show_personal_dictionary(&self, root: &adw::ApplicationWindow) {
         self.modal_host
-            .show_settings(self.dark_editor, self.word_wrap, self.match_theme);
+            .show_dictionary(root, self.personal_dictionary.borrow().words());
     }
 
     pub(super) fn dismiss_active_modal(&mut self) -> bool {
@@ -263,15 +273,16 @@ impl App {
         dialog.set_copyright(&tr("© 2026 RuTex Contributors"));
         dialog.set_license_type(gtk::License::Gpl30);
         dialog.set_release_notes_version(APP_VERSION);
-        dialog.set_release_notes(&tr(
+        let release_notes = gtk::glib::markup_escape_text(&tr(
             "Added desktop and command-line file opening, durable atomic saves and per-document recovery, cancellable Git operations with safer credentials and selective commit/push, SyncTeX search, responsive PDF fit-width, clickable diagnostics, Italian translations, and automated tests.",
         ));
+        dialog.set_release_notes(&format!("<p>{release_notes}</p>"));
         self.about_dialog = Some(dialog.clone());
         dialog.present(Some(root));
     }
 
     pub(super) fn show_open_dialog(
-        &self,
+        &mut self,
         sender: &ComponentSender<Self>,
         root: &adw::ApplicationWindow,
     ) {
@@ -285,8 +296,10 @@ impl App {
             dialog.set_initial_folder(Some(&gio::File::for_path(dir)));
         }
 
+        self.file_dialog = Some(dialog.clone());
         let open_sender = sender.clone();
         dialog.open(Some(root), gio::Cancellable::NONE, move |res| {
+            open_sender.input(AppMsg::FileDialogFinished);
             if let Ok(file) = res
                 && let Some(path) = file.path()
             {

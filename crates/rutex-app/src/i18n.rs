@@ -24,15 +24,13 @@ pub fn init() {
         setlocale(LC_ALL, empty.as_ptr().cast());
     }
     let domain = DOMAIN_C.get_or_init(|| CString::new("rutex").expect("valid domain"));
-    let Some(locale_dir) = locale_dir() else {
-        return;
-    };
-    let Ok(locale_c) = CString::new(locale_dir.to_string_lossy().as_bytes()) else {
-        return;
-    };
-    let locale_c = LOCALE_DIR_C.get_or_init(|| locale_c);
     unsafe {
-        bindtextdomain(domain.as_ptr(), locale_c.as_ptr());
+        if let Some(locale_dir) = locale_dir()
+            && let Ok(locale_c) = CString::new(locale_dir.to_string_lossy().as_bytes())
+        {
+            let locale_c = LOCALE_DIR_C.get_or_init(|| locale_c);
+            bindtextdomain(domain.as_ptr(), locale_c.as_ptr());
+        }
         let codeset = CString::new("UTF-8").expect("valid codeset");
         bind_textdomain_codeset(domain.as_ptr(), codeset.as_ptr());
         textdomain(domain.as_ptr());
@@ -80,10 +78,7 @@ pub fn tr_plural_count(singular: &str, plural: &str, count: usize) -> String {
 
 fn locale_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("RUTEX_LOCALEDIR") {
-        let path = PathBuf::from(dir);
-        if path.is_dir() {
-            return Some(path);
-        }
+        return Some(PathBuf::from(dir));
     }
     let exe = std::env::current_exe().ok()?;
     let prefix = exe.parent()?.parent()?;

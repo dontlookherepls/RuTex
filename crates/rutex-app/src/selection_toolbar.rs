@@ -1,16 +1,12 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use relm4::adw::prelude::*;
 use relm4::gtk::{self, gdk, gio, glib};
 
-use crate::app::helpers::animations_enabled;
 use crate::i18n::tr;
 
-const SHOW_DURATION_MS: u64 = 150;
-const HIDE_DURATION_MS: u64 = 110;
-const FADE_TICK_MS: u64 = 16;
 const SELECTION_SETTLE_MS: u64 = 220;
 const SELECTION_RELEASE_MS: u64 = 70;
 const TOOLBAR_SPACING: i32 = 1;
@@ -19,36 +15,36 @@ const TOOLBAR_EDGE_MARGIN: i32 = 6;
 
 type ScheduleSync = Rc<dyn Fn(u64)>;
 
-#[derive(Default)]
-struct ToolbarAnimationState {
-    animation_source: Option<glib::SourceId>,
-    generation: u64,
-    visible: bool,
-    hiding: bool,
-}
-
 #[derive(Clone)]
 struct SelectionToolbar {
-    overlay: gtk::Overlay,
+    layer: gtk::Fixed,
     toolbar: gtk::Box,
-    state: Rc<RefCell<ToolbarAnimationState>>,
+    state: Rc<Cell<bool>>,
 }
 
 #[derive(Clone)]
 pub struct SelectionToolbarHandle {
     toolbar: SelectionToolbar,
+    suspended: Rc<Cell<bool>>,
+    schedule_sync: ScheduleSync,
 }
 
 impl SelectionToolbarHandle {
     pub fn hide(&self) -> bool {
-        let active = {
-            let state = self.toolbar.state.borrow();
-            state.visible || state.hiding
-        };
+        let active = self.toolbar.state.get();
         if active {
             self.toolbar.hide();
         }
         active
+    }
+
+    pub fn set_transitioning(&self, transitioning: bool) {
+        self.suspended.set(transitioning);
+        if transitioning {
+            self.toolbar.hide();
+        } else {
+            (self.schedule_sync)(0);
+        }
     }
 }
 
@@ -61,27 +57,46 @@ pub fn install_selection_toolbar(
     let timeout_slot: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
     let pressed = Rc::new(Cell::new(false));
     let applying_action = Rc::new(Cell::new(false));
+    let suspended = Rc::new(Cell::new(false));
+    let sync_generation = Rc::new(Cell::new(0u64));
 
     let schedule_sync: ScheduleSync = {
         let toolbar = toolbar.clone();
         let view = view.downgrade();
         let buffer = buffer.downgrade();
         let timeout_slot = Rc::clone(&timeout_slot);
+        let suspended = Rc::clone(&suspended);
+        let sync_generation = Rc::clone(&sync_generation);
         Rc::new(move |delay_ms: u64| {
+            if suspended.get() {
+                return;
+            }
             if let Some(previous) = timeout_slot.borrow_mut().take() {
                 previous.remove();
             }
+            let generation = sync_generation.get().wrapping_add(1);
+            sync_generation.set(generation);
             let toolbar = toolbar.clone();
             let view = view.clone();
             let buffer = buffer.clone();
             let timeout_slot = Rc::clone(&timeout_slot);
             let callback_slot = Rc::clone(&timeout_slot);
+            let idle_suspended = Rc::clone(&suspended);
+            let idle_generation = Rc::clone(&sync_generation);
             let source = glib::timeout_add_local_once(Duration::from_millis(delay_ms), move || {
                 callback_slot.borrow_mut().take();
-                let (Some(view), Some(buffer)) = (view.upgrade(), buffer.upgrade()) else {
+                if idle_suspended.get() || idle_generation.get() != generation {
                     return;
-                };
-                toolbar.sync_selection(&view, &buffer);
+                }
+                glib::idle_add_local_once(move || {
+                    if idle_suspended.get() || idle_generation.get() != generation {
+                        return;
+                    }
+                    let (Some(view), Some(buffer)) = (view.upgrade(), buffer.upgrade()) else {
+                        return;
+                    };
+                    toolbar.sync_selection(&view, &buffer);
+                });
             });
             *timeout_slot.borrow_mut() = Some(source);
         })
@@ -170,7 +185,33 @@ pub fn install_selection_toolbar(
         });
     });
 
-    SelectionToolbarHandle { toolbar }
+    let resize_schedule = Rc::clone(&schedule_sync);
+    view.connect_notify_local(Some("width"), move |_, _| resize_schedule(0));
+    let resize_schedule = Rc::clone(&schedule_sync);
+    view.connect_notify_local(Some("height"), move |_, _| resize_schedule(0));
+    let resize_schedule = Rc::clone(&schedule_sync);
+    overlay.connect_notify_local(Some("width"), move |_, _| resize_schedule(0));
+    let resize_schedule = Rc::clone(&schedule_sync);
+    overlay.connect_notify_local(Some("height"), move |_, _| resize_schedule(0));
+    if let Some(scrolled) = view
+        .ancestor(gtk::ScrolledWindow::static_type())
+        .and_then(|widget| widget.downcast::<gtk::ScrolledWindow>().ok())
+    {
+        let scroll_schedule = Rc::clone(&schedule_sync);
+        scrolled
+            .vadjustment()
+            .connect_value_changed(move |_| scroll_schedule(0));
+        let scroll_schedule = Rc::clone(&schedule_sync);
+        scrolled
+            .hadjustment()
+            .connect_value_changed(move |_| scroll_schedule(0));
+    }
+
+    SelectionToolbarHandle {
+        toolbar,
+        suspended,
+        schedule_sync,
+    }
 }
 
 impl SelectionToolbar {
@@ -195,18 +236,27 @@ impl SelectionToolbar {
     }
 
     fn new(overlay: &gtk::Overlay) -> Self {
+        let layer = gtk::Fixed::new();
+        layer.set_halign(gtk::Align::Fill);
+        layer.set_valign(gtk::Align::Fill);
+        layer.set_hexpand(true);
+        layer.set_vexpand(true);
+        layer.set_can_target(false);
+        overlay.add_overlay(&layer);
+        overlay.set_measure_overlay(&layer, false);
+
         let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, TOOLBAR_SPACING);
         toolbar.add_css_class("selection-toolbar");
         toolbar.set_halign(gtk::Align::Start);
         toolbar.set_valign(gtk::Align::Start);
         toolbar.set_visible(false);
         toolbar.set_can_target(false);
-        overlay.add_overlay(&toolbar);
+        layer.put(&toolbar, 0.0, 0.0);
 
         Self {
-            overlay: overlay.clone(),
+            layer,
             toolbar,
-            state: Rc::new(RefCell::new(ToolbarAnimationState::default())),
+            state: Rc::new(Cell::new(false)),
         }
     }
 
@@ -272,14 +322,34 @@ impl SelectionToolbar {
             self.hide();
             return;
         }
-        let Some((_start, end)) = buffer.selection_bounds() else {
+        let Some((start, end)) = buffer.selection_bounds() else {
             self.hide();
             return;
         };
-        let location = view.iter_location(&end);
+        let Some(insert_mark) = buffer.mark("insert") else {
+            self.hide();
+            return;
+        };
+        let active = buffer.iter_at_mark(&insert_mark);
+        let start_location = view.iter_location(&start);
+        let end_location = view.iter_location(&end);
+        let active_location = view.iter_location(&active);
+        let spans_visual_lines =
+            start.line() != end.line() || start_location.y() != end_location.y();
+        let anchor = active_selection_rect(
+            &start_location,
+            &end_location,
+            &active_location,
+            spans_visual_lines,
+        );
         let (x, y) =
-            view.buffer_to_window_coords(gtk::TextWindowType::Widget, location.x(), location.y());
-        let rect = gdk::Rectangle::new(x, y, location.width().max(1), location.height().max(1));
+            view.buffer_to_window_coords(gtk::TextWindowType::Widget, anchor.x(), anchor.y());
+        let (right, bottom) = view.buffer_to_window_coords(
+            gtk::TextWindowType::Widget,
+            anchor.x() + anchor.width(),
+            anchor.y() + anchor.height(),
+        );
+        let rect = gdk::Rectangle::new(x, y, (right - x).max(1), (bottom - y).max(1));
         if rect.y() + rect.height() < 0
             || rect.y() > view.height()
             || rect.x() + rect.width() < 0
@@ -298,48 +368,48 @@ impl SelectionToolbar {
     ) -> Option<(i32, i32)> {
         let (_, toolbar_w, _, _) = self.toolbar.measure(gtk::Orientation::Horizontal, -1);
         let (_, toolbar_h, _, _) = self.toolbar.measure(gtk::Orientation::Vertical, toolbar_w);
-        let overlay_w = self.overlay.width();
-        let overlay_h = self.overlay.height();
-        if overlay_w <= 0 || overlay_h <= 0 || toolbar_w <= 0 || toolbar_h <= 0 {
+        let viewport_w = self.layer.width();
+        let viewport_h = self.layer.height();
+        if viewport_w <= 0 || viewport_h <= 0 || toolbar_w <= 0 || toolbar_h <= 0 {
             return None;
         }
-        let point = view.compute_point(
-            &self.overlay,
+
+        let top_left = view.compute_point(
+            &self.layer,
             &gtk::graphene::Point::new(rect.x() as f32, rect.y() as f32),
         )?;
-        let max_x = (overlay_w - toolbar_w - TOOLBAR_EDGE_MARGIN).max(TOOLBAR_EDGE_MARGIN);
-        let max_y = (overlay_h - toolbar_h - TOOLBAR_EDGE_MARGIN).max(TOOLBAR_EDGE_MARGIN);
-        let x = ((point.x() as i32 + rect.width() / 2) - toolbar_w / 2)
-            .clamp(TOOLBAR_EDGE_MARGIN, max_x);
-        let above = point.y() as i32 - toolbar_h - TOOLBAR_GAP;
-        let y = if above >= TOOLBAR_EDGE_MARGIN {
-            above.min(max_y)
-        } else {
-            (point.y() as i32 + rect.height() + TOOLBAR_GAP).clamp(TOOLBAR_EDGE_MARGIN, max_y)
-        };
-        Some((x, y))
+        let bottom_right = view.compute_point(
+            &self.layer,
+            &gtk::graphene::Point::new(
+                (rect.x() + rect.width()) as f32,
+                (rect.y() + rect.height()) as f32,
+            ),
+        )?;
+        let selection = gdk::Rectangle::new(
+            top_left.x().round() as i32,
+            top_left.y().round() as i32,
+            (bottom_right.x() - top_left.x()).round().max(1.0) as i32,
+            (bottom_right.y() - top_left.y()).round().max(1.0) as i32,
+        );
+        Some(toolbar_position(
+            &selection,
+            (viewport_w, viewport_h),
+            (toolbar_w, toolbar_h),
+        ))
     }
 
     fn apply_position(&self, (x, y): (i32, i32)) {
-        self.toolbar.set_margin_start(x);
-        self.toolbar.set_margin_top(y);
+        self.layer.move_(&self.toolbar, x as f64, y as f64);
     }
 
     fn show_at(&self, view: &sourceview5::View, rect: gdk::Rectangle) {
-        if self.state.borrow().visible && !self.state.borrow().hiding && self.toolbar.is_visible() {
+        if self.state.get() && self.toolbar.is_visible() {
             if let Some(position) = self.toolbar_position(view, &rect) {
                 self.apply_position(position);
             }
             return;
         }
 
-        let was_visible = self.toolbar.is_visible();
-        let from = if was_visible {
-            self.toolbar.opacity()
-        } else {
-            self.set_progress(0.0);
-            0.0
-        };
         self.toolbar.set_visible(true);
         self.toolbar.set_can_target(true);
         let Some(position) = self.toolbar_position(view, &rect) else {
@@ -348,129 +418,65 @@ impl SelectionToolbar {
             return;
         };
         self.apply_position(position);
-
-        let generation = {
-            let mut state = self.state.borrow_mut();
-            state.visible = true;
-            state.hiding = false;
-            state.generation = state.generation.wrapping_add(1);
-            if let Some(previous) = state.animation_source.take() {
-                previous.remove();
-            }
-            state.generation
-        };
-
-        if !animations_enabled() {
-            self.set_progress(1.0);
-            return;
-        }
-
-        self.start_fade(from, 1.0, SHOW_DURATION_MS, generation, false);
+        self.state.set(true);
+        self.toolbar.set_opacity(1.0);
     }
 
     fn hide(&self) {
-        let generation = {
-            let mut state = self.state.borrow_mut();
-            if !state.visible || state.hiding {
-                return;
-            }
-            if !self.toolbar.is_visible() {
-                state.visible = false;
-                state.hiding = false;
-                return;
-            }
-
-            if !animations_enabled() {
-                state.visible = false;
-                state.hiding = false;
-                state.generation = state.generation.wrapping_add(1);
-                if let Some(previous) = state.animation_source.take() {
-                    previous.remove();
-                }
-                drop(state);
-                self.set_progress(0.0);
-                self.toolbar.set_can_target(false);
-                self.toolbar.set_visible(false);
-                return;
-            }
-
-            state.hiding = true;
-            state.generation = state.generation.wrapping_add(1);
-            if let Some(previous) = state.animation_source.take() {
-                previous.remove();
-            }
-            state.generation
-        };
-
-        let from = self.toolbar.opacity().clamp(0.0, 1.0);
-        self.start_fade(from, 0.0, HIDE_DURATION_MS, generation, true);
-    }
-
-    fn start_fade(
-        &self,
-        from: f64,
-        to: f64,
-        duration_ms: u64,
-        generation: u64,
-        hide_on_done: bool,
-    ) {
-        let state = Rc::downgrade(&self.state);
-        let toolbar = self.toolbar.clone();
-        let started = Instant::now();
-        let duration = Duration::from_millis(duration_ms.max(1));
-        let source = glib::timeout_add_local(Duration::from_millis(FADE_TICK_MS), move || {
-            let Some(state) = state.upgrade() else {
-                return glib::ControlFlow::Break;
-            };
-            let current = {
-                let state = state.borrow();
-                state.generation == generation && state.visible
-            };
-            if !current {
-                return glib::ControlFlow::Break;
-            }
-            let progress = (started.elapsed().as_secs_f64() / duration.as_secs_f64()).min(1.0);
-            let eased = if to >= from {
-                1.0 - (1.0 - progress).powi(3)
-            } else {
-                progress.powi(3)
-            };
-            toolbar.set_opacity((from + (to - from) * eased).clamp(0.0, 1.0));
-            if progress >= 1.0 {
-                let should_hide = {
-                    let mut state = state.borrow_mut();
-                    if state.generation == generation && state.visible {
-                        state.animation_source = None;
-                        if hide_on_done {
-                            state.visible = false;
-                            state.hiding = false;
-                        }
-                        hide_on_done
-                    } else {
-                        false
-                    }
-                };
-                if should_hide {
-                    toolbar.set_can_target(false);
-                    toolbar.set_visible(false);
-                }
-                return glib::ControlFlow::Break;
-            }
-            glib::ControlFlow::Continue
-        });
-        let mut state = self.state.borrow_mut();
-        if state.generation == generation {
-            if let Some(previous) = state.animation_source.replace(source) {
-                previous.remove();
-            }
-        } else {
-            source.remove();
+        if !self.state.replace(false) {
+            return;
         }
+        self.toolbar.set_opacity(0.0);
+        self.toolbar.set_can_target(false);
+        self.toolbar.set_visible(false);
     }
+}
 
-    fn set_progress(&self, progress: f64) {
-        self.toolbar.set_opacity(progress.clamp(0.0, 1.0));
+fn active_selection_rect(
+    start: &gdk::Rectangle,
+    end: &gdk::Rectangle,
+    active: &gdk::Rectangle,
+    spans_visual_lines: bool,
+) -> gdk::Rectangle {
+    if spans_visual_lines {
+        return gdk::Rectangle::new(
+            active.x(),
+            active.y(),
+            active.width().max(1),
+            active.height().max(1),
+        );
     }
+    let left = start.x().min(end.x());
+    let right = (start.x() + start.width()).max(end.x() + end.width());
+    let top = start.y().min(end.y());
+    let bottom = (start.y() + start.height()).max(end.y() + end.height());
+    gdk::Rectangle::new(left, top, (right - left).max(1), (bottom - top).max(1))
+}
+
+fn toolbar_position(
+    selection: &gdk::Rectangle,
+    viewport: (i32, i32),
+    toolbar: (i32, i32),
+) -> (i32, i32) {
+    let (viewport_width, viewport_height) = viewport;
+    let (toolbar_width, toolbar_height) = toolbar;
+    let desired_x = selection.x() + selection.width() / 2 - toolbar_width / 2;
+    let desired_above = selection.y() - toolbar_height - TOOLBAR_GAP;
+    let desired_y = if desired_above >= TOOLBAR_EDGE_MARGIN {
+        desired_above
+    } else {
+        selection.y() + selection.height() + TOOLBAR_GAP
+    };
+    (
+        clamp_origin(desired_x, viewport_width, toolbar_width),
+        clamp_origin(desired_y, viewport_height, toolbar_height),
+    )
+}
+
+fn clamp_origin(origin: i32, viewport: i32, extent: i32) -> i32 {
+    let max_origin = (viewport - extent).max(0);
+    let margin = TOOLBAR_EDGE_MARGIN.min(max_origin / 2);
+    origin.clamp(margin, (max_origin - margin).max(margin))
 }
 
 #[derive(Clone, Copy)]
@@ -712,5 +718,63 @@ mod tests {
             latex_wrap(r"\includegraphics{", "image.png", "}"),
             r"\includegraphics{image.png}"
         );
+    }
+
+    #[test]
+    fn single_line_selection_uses_the_union_of_both_endpoints() {
+        let start = gdk::Rectangle::new(120, 40, 1, 20);
+        let end = gdk::Rectangle::new(220, 40, 1, 20);
+        let active = end;
+        assert_eq!(
+            active_selection_rect(&start, &end, &active, false),
+            gdk::Rectangle::new(120, 40, 101, 20)
+        );
+    }
+
+    #[test]
+    fn multiline_selection_anchors_to_the_active_endpoint() {
+        let start = gdk::Rectangle::new(12, 40, 1, 20);
+        let end = gdk::Rectangle::new(340, 180, 1, 20);
+        let active = end;
+        assert_eq!(
+            active_selection_rect(&start, &end, &active, true),
+            gdk::Rectangle::new(340, 180, 1, 20)
+        );
+    }
+
+    #[test]
+    fn toolbar_is_centered_above_selection_when_space_allows() {
+        let selection = gdk::Rectangle::new(160, 140, 80, 20);
+        assert_eq!(
+            toolbar_position(&selection, (500, 400), (120, 32)),
+            (140, 102)
+        );
+    }
+
+    #[test]
+    fn toolbar_moves_below_when_there_is_no_room_above() {
+        let selection = gdk::Rectangle::new(160, 8, 80, 20);
+        assert_eq!(
+            toolbar_position(&selection, (500, 400), (120, 32)),
+            (140, 34)
+        );
+    }
+
+    #[test]
+    fn toolbar_is_clamped_inside_all_viewport_edges() {
+        let left_top = gdk::Rectangle::new(-40, -30, 10, 10);
+        assert_eq!(toolbar_position(&left_top, (200, 120), (80, 28)), (6, 6));
+
+        let right_bottom = gdk::Rectangle::new(195, 200, 10, 10);
+        assert_eq!(
+            toolbar_position(&right_bottom, (200, 120), (80, 28)),
+            (114, 86)
+        );
+    }
+
+    #[test]
+    fn toolbar_handles_viewports_smaller_than_its_preferred_size() {
+        let selection = gdk::Rectangle::new(0, 0, 4, 4);
+        assert_eq!(toolbar_position(&selection, (40, 20), (80, 28)), (0, 0));
     }
 }

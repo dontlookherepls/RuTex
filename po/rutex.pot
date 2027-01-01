@@ -36,11 +36,17 @@ msgstr ""
 msgid "Access token (optional)"
 msgstr ""
 
+msgid "Add to Personal Dictionary"
+msgstr ""
+
 msgid ""
 "Added desktop and command-line file opening, durable atomic saves and per-"
 "document recovery, cancellable Git operations with safer credentials and "
 "selective commit/push, SyncTeX search, responsive PDF fit-width, clickable "
 "diagnostics, Italian translations, and automated tests."
+msgstr ""
+
+msgid "Added to personal dictionary"
 msgstr ""
 
 msgid "All Files"
@@ -59,6 +65,12 @@ msgid "Auto-save failed; recovery snapshot saved"
 msgstr ""
 
 msgid "Auto-saved"
+msgstr ""
+
+msgid "Back"
+msgstr ""
+
+msgid "Back to Settings"
 msgstr ""
 
 msgid "Bold"
@@ -88,10 +100,10 @@ msgstr ""
 msgid "Cannot open binary file as text"
 msgstr ""
 
-msgid "Clean"
+msgid "Check Italian and English prose while ignoring LaTeX syntax."
 msgstr ""
 
-msgid "Close"
+msgid "Clean"
 msgstr ""
 
 msgid "Close Terminal"
@@ -181,7 +193,13 @@ msgstr ""
 msgid "Connecting to repository…"
 msgstr ""
 
+msgid "Copy"
+msgstr ""
+
 msgid "Could not save the current file before pushing."
+msgstr ""
+
+msgid "Could not update personal dictionary"
 msgstr ""
 
 msgid "Ctrl+Click to jump to source (SyncTeX)"
@@ -190,10 +208,10 @@ msgstr ""
 msgid "Current file has unsaved changes and was not reloaded after"
 msgstr ""
 
-msgid "Diagnostic file not found"
+msgid "Cut"
 msgstr ""
 
-msgid "Dialog"
+msgid "Diagnostic file not found"
 msgstr ""
 
 msgid "Discard"
@@ -224,6 +242,12 @@ msgid "Empty folder"
 msgstr ""
 
 msgid "Enable dark editor"
+msgstr ""
+
+msgid "Enable spell checking"
+msgstr ""
+
+msgid "English"
 msgstr ""
 
 msgid ""
@@ -262,6 +286,9 @@ msgid "File changed on disk; recovery snapshot saved"
 msgstr ""
 
 msgid "File not found"
+msgstr ""
+
+msgid "Files"
 msgstr ""
 
 msgid "Filter files…"
@@ -329,6 +356,9 @@ msgstr ""
 msgid "Insert link"
 msgstr ""
 
+msgid "Italiano"
+msgstr ""
+
 msgid "Italic"
 msgstr ""
 
@@ -339,6 +369,9 @@ msgid "Ln"
 msgstr ""
 
 msgid "Main Menu"
+msgstr ""
+
+msgid "Manage…"
 msgstr ""
 
 msgid "Match GTK colors"
@@ -431,6 +464,12 @@ msgstr ""
 msgid "PDF Preview"
 msgstr ""
 
+msgid "Paste"
+msgstr ""
+
+msgid "Personal Dictionary"
+msgstr ""
+
 msgid "Personal access token / password (optional)"
 msgstr ""
 
@@ -503,6 +542,9 @@ msgstr ""
 msgid "Recovery snapshot saved"
 msgstr ""
 
+msgid "Redo"
+msgstr ""
+
 msgid "Refresh Folder"
 msgstr ""
 
@@ -510,6 +552,12 @@ msgid "Refresh Git Status"
 msgstr ""
 
 msgid "Reload PDF"
+msgstr ""
+
+msgid "Remove word"
+msgstr ""
+
+msgid "Removed from personal dictionary"
 msgstr ""
 
 msgid "Repository URL"
@@ -554,6 +602,9 @@ msgstr ""
 msgid "Search in document (Ctrl+F)"
 msgstr ""
 
+msgid "Select All"
+msgstr ""
+
 msgid "Select the files to include in the commit and push:"
 msgstr ""
 
@@ -567,6 +618,9 @@ msgid "Show PDF in Folder"
 msgstr ""
 
 msgid "Source Control"
+msgstr ""
+
+msgid "Spell Checking"
 msgstr ""
 
 msgid "SyncTeX cancelled"
@@ -621,6 +675,12 @@ msgstr ""
 msgid "Underline"
 msgstr ""
 
+msgid "Underline words not found in the selected dictionaries."
+msgstr ""
+
+msgid "Undo"
+msgstr ""
+
 msgid "Unsaved changes in "
 msgstr ""
 
@@ -630,13 +690,25 @@ msgstr ""
 msgid "Up to date with"
 msgstr ""
 
+msgid "Use the English (en_US) dictionary."
+msgstr ""
+
+msgid "Use the Italian (it_IT) dictionary."
+msgstr ""
+
 msgid "Use the dark editor color scheme."
 msgstr ""
 
 msgid "Username (optional)"
 msgstr ""
 
+msgid "View or remove words you added."
+msgstr ""
+
 msgid "Word wrap"
+msgstr ""
+
+msgid "Words in this list are not marked as misspelled."
 msgstr ""
 
 msgid "Wrap long lines to fit the editor pane."
@@ -652,6 +724,9 @@ msgid "Wrap selection in \\textit{…}"
 msgstr ""
 
 msgid "Wrap selection in \\underline{…}"
+msgstr ""
+
+msgid "Your personal dictionary is empty."
 msgstr ""
 
 msgid "Zoom In"

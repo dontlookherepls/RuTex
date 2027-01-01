@@ -43,6 +43,27 @@ headerbar {
     letter-spacing: 0.02em;
 }
 
+.git-badge-clean,
+.git-badge-modified,
+.git-badge-error {
+    min-width: 8px;
+    min-height: 8px;
+    border: 1px solid alpha(@window_bg_color, 0.95);
+    border-radius: 9999px;
+}
+
+.git-badge-clean {
+    background-color: @success_color;
+}
+
+.git-badge-modified {
+    background-color: @warning_color;
+}
+
+.git-badge-error {
+    background-color: @error_color;
+}
+
 .bottom-bar-separator {
     opacity: 0.35;
     font-weight: 300;
@@ -99,13 +120,11 @@ headerbar {
     color: @popover_fg_color;
     border-radius: 14px;
     border: 1px solid alpha(@borders, 0.95);
-    transform-origin: bottom right;
 }
 
 .log-droplet .log-header {
-    background-color: alpha(@headerbar_bg_color, 0.75);
-    border-bottom: 1px solid alpha(@borders, 0.65);
-    border-radius: 14px 14px 0 0;
+    background-color: transparent;
+    border-bottom: 1px solid alpha(@borders, 0.55);
 }
 
 .log-droplet .log-dots {
@@ -177,69 +196,52 @@ headerbar {
     opacity: 1;
 }
 
-.folder-droplet {
-    background-color: @popover_bg_color;
-    color: @popover_fg_color;
-    border-radius: 18px 18px 18px 8px;
-    border: 1px solid alpha(@borders, 0.95);
-    transform-origin: bottom left;
-}
-
-.git-droplet {
-    border-radius: 10px 10px 10px 4px;
-}
-
 .rutex-sidebar {
     background-color: @sidebar_bg_color;
     color: @sidebar_fg_color;
 }
 
-.rutex-folder-view .rutex-sidebar {
+.rutex-sidebar-header {
+    padding: 10px 10px 8px 12px;
     background-color: transparent;
-    color: @popover_fg_color;
+    border-bottom: 1px solid alpha(@borders, 0.55);
 }
 
-.rutex-sidebar-header {
-    padding: 8px 8px 6px 12px;
-    background-color: alpha(@window_fg_color, 0.025);
-    border-bottom: 1px solid alpha(@borders, 0.45);
+.rutex-panel-title {
+    font-size: 1em;
+    font-weight: 700;
+}
+
+.rutex-panel-subtitle {
+    font-size: 0.82em;
+    color: alpha(@sidebar_fg_color, 0.68);
 }
 
 .rutex-sidebar-header button {
-    min-height: 26px;
-    min-width: 26px;
-    padding: 2px;
+    min-height: 28px;
+    min-width: 28px;
+    padding: 3px;
 }
 
 .file-tree-path {
-    font-weight: 600;
-    font-size: 0.88em;
-    color: alpha(@popover_fg_color, 0.92);
+    color: alpha(@sidebar_fg_color, 0.68);
 }
 
 .file-tree-search {
-    margin: 6px 8px 2px 8px;
-    min-height: 28px;
-    border-radius: 7px;
-    background-color: alpha(@popover_fg_color, 0.05);
-    border: 1px solid alpha(@borders, 0.45);
-    font-size: 0.88em;
-}
-
-.file-tree-search:focus-within {
-    border-color: alpha(@accent_bg_color, 0.75);
+    margin: 8px 10px 4px 10px;
+    min-height: 32px;
 }
 
 .file-tree-row {
-    min-height: 28px;
+    min-height: 32px;
     padding: 0;
-    border-radius: 6px;
+    border-radius: 8px;
     background-color: transparent;
-    transition: background-color 150ms ease;
+    transition: background-color 120ms ease;
 }
 
 .file-tree-row:hover {
-    background-color: alpha(@popover_fg_color, 0.08);
+    background-color: alpha(@sidebar_fg_color, 0.07);
 }
 
 .file-tree-folder .file-tree-label {
@@ -247,31 +249,39 @@ headerbar {
 }
 
 .file-tree-label {
-    font-size: 0.90em;
+    font-size: 0.94em;
 }
 
 .file-tree-active {
-    background-color: alpha(@accent_bg_color, 0.17);
+    background-color: alpha(@accent_bg_color, 0.18);
     font-weight: 600;
 }
 
 .file-tree-active:hover {
-    background-color: alpha(@accent_bg_color, 0.22);
+    background-color: alpha(@accent_bg_color, 0.24);
+}
+
+.file-tree-active .file-tree-label {
+    color: @accent_color;
 }
 
 .file-tree-folder-icon {
-    color: @accent_color;
-    opacity: 0.92;
+    color: alpha(@sidebar_fg_color, 0.78);
 }
 
 .file-tree-icon {
-    color: alpha(@popover_fg_color, 0.72);
+    color: alpha(@sidebar_fg_color, 0.72);
 }
 
 .file-tree-footer {
-    padding: 4px 10px;
+    padding: 5px 10px;
     border-top: 1px solid alpha(@borders, 0.45);
-    background-color: alpha(@window_fg_color, 0.02);
+    background-color: transparent;
+}
+
+.rutex-empty-message {
+    color: alpha(@sidebar_fg_color, 0.62);
+    font-size: 0.86em;
 }
 
 paned > separator {
@@ -327,28 +337,27 @@ paned > separator:hover {
 }
 
 .selection-toolbar {
-    background-color: @headerbar_bg_color;
+    background-color: @popover_bg_color;
     color: @popover_fg_color;
-    border-radius: 6px;
-    border: 1px solid alpha(@accent_bg_color, 0.95);
-    padding: 2px;
+    border-radius: 9px;
+    border: 1px solid alpha(@borders, 0.95);
+    padding: 3px;
 }
 
 .selection-toolbar button {
-    min-width: 22px;
-    min-height: 20px;
-    padding: 1px;
-    border-radius: 4px;
-    color: @accent_color;
-    transition: background-color 120ms ease;
+    min-width: 26px;
+    min-height: 26px;
+    padding: 3px;
+    border-radius: 6px;
+    color: @popover_fg_color;
 }
 
 .selection-toolbar button:hover {
-    background-color: alpha(@accent_bg_color, 0.24);
+    background-color: alpha(@popover_fg_color, 0.10);
 }
 
 .selection-toolbar button:active {
-    background-color: alpha(@accent_bg_color, 0.35);
+    background-color: alpha(@accent_bg_color, 0.20);
 }
 
 .selection-toolbar-glyph {
@@ -364,8 +373,35 @@ paned > separator:hover {
 
 .selection-toolbar-separator {
     min-width: 1px;
-    margin: 2px 1px;
-    background-color: alpha(@accent_bg_color, 0.45);
+    margin: 4px 2px;
+    background-color: alpha(@borders, 0.9);
+}
+
+.latex-completion-popover > contents {
+    padding: 6px;
+    border-radius: 14px;
+}
+
+.latex-completion-list row {
+    min-height: 38px;
+    margin: 1px 2px;
+    border-radius: 10px;
+    transition: background-color 160ms ease, color 160ms ease;
+}
+
+.latex-completion-list row:selected {
+    background-color: alpha(@accent_bg_color, 0.20);
+    color: @accent_color;
+}
+
+.latex-completion-list label {
+    font-size: 0.98em;
+}
+
+.latex-completion-command {
+    font-family: monospace;
+    font-size: 0.98em;
+    font-weight: 600;
 }
 
 .find-bar {
@@ -411,29 +447,29 @@ paned > separator:hover {
 }
 
 .git-panel-body {
-    padding: 10px 12px 12px 12px;
+    padding: 10px 12px 14px 12px;
 }
 
 .git-remote-row {
-    padding: 2px 2px 0 4px;
+    padding: 9px 10px;
+    border-radius: 10px;
+    background-color: alpha(@sidebar_fg_color, 0.055);
+    border: 1px solid alpha(@borders, 0.55);
 }
 
 .git-remote-url {
-    font-size: 0.86em;
+    font-size: 0.88em;
 }
 
 .git-disconnect-btn {
-    min-height: 24px;
-    padding: 2px 8px;
-    font-size: 0.84em;
-}
-
-.git-hint-label {
-    font-size: 0.9em;
+    min-height: 28px;
+    padding: 3px 9px;
+    border-radius: 8px;
+    font-size: 0.86em;
 }
 
 .git-status-label {
-    font-size: 0.88em;
+    font-size: 0.90em;
 }
 
 .git-status-success {
@@ -453,7 +489,7 @@ paned > separator:hover {
 }
 
 .git-status-muted {
-    color: alpha(@window_fg_color, 0.65);
+    color: alpha(@sidebar_fg_color, 0.65);
 }
 
 .git-warning-label {
@@ -462,38 +498,41 @@ paned > separator:hover {
 }
 
 .git-action-button {
-    padding: 8px 10px;
+    min-height: 36px;
+    padding: 6px 10px;
+    border-radius: 9px;
     font-weight: 600;
 }
 
 .git-section-title {
-    font-size: 0.76em;
+    font-size: 0.78em;
     font-weight: 700;
-    letter-spacing: 0.07em;
-    color: alpha(@window_fg_color, 0.65);
+    letter-spacing: 0.05em;
+    color: alpha(@sidebar_fg_color, 0.64);
 }
 
 .git-count-badge {
-    font-size: 0.75em;
+    font-size: 0.76em;
     font-weight: 700;
-    padding: 1px 6px;
+    padding: 1px 7px;
     border-radius: 999px;
-    background-color: alpha(@window_fg_color, 0.10);
+    background-color: alpha(@sidebar_fg_color, 0.10);
 }
 
 .git-changes-count {
     font-size: 0.84em;
-    color: alpha(@window_fg_color, 0.65);
+    color: alpha(@sidebar_fg_color, 0.66);
 }
 
 .git-change-row {
-    min-height: 30px;
-    padding: 3px 8px;
+    min-height: 32px;
+    padding: 4px 8px;
     border-radius: 8px;
+    transition: background-color 120ms ease;
 }
 
 .git-change-row:hover {
-    background-color: alpha(@window_fg_color, 0.075);
+    background-color: alpha(@sidebar_fg_color, 0.07);
 }
 
 .git-change-badge {

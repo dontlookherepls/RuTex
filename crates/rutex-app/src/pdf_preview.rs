@@ -840,6 +840,8 @@ pub struct PdfPreview {
     pending_load: Option<PendingLoad>,
     pending_synctex: Option<(PathBuf, usize, f64, f64)>,
     resize_debounce: Option<glib::SourceId>,
+    viewport_resize_deferred: bool,
+    pending_viewport_resize: bool,
     settings: SettingsStore,
 }
 
@@ -874,6 +876,7 @@ pub enum PdfPreviewMsg {
     ZoomFitWidth,
     ViewportResized,
     ViewportResizeSettled,
+    SetViewportResizeDeferred(bool),
     SetThemeMatch(bool),
     OpenExternal,
     ShowInFolder,
@@ -1232,6 +1235,8 @@ impl SimpleComponent for PdfPreview {
             pending_load: None,
             pending_synctex: None,
             resize_debounce: None,
+            viewport_resize_deferred: false,
+            pending_viewport_resize: false,
             settings,
         };
 
@@ -1337,20 +1342,34 @@ impl SimpleComponent for PdfPreview {
                 if !self.settings.get().pdf_fit_width {
                     return;
                 }
-                if let Some(previous) = self.resize_debounce.take() {
-                    previous.remove();
+                if self.viewport_resize_deferred {
+                    self.pending_viewport_resize = true;
+                    if let Some(previous) = self.resize_debounce.take() {
+                        previous.remove();
+                    }
+                    return;
                 }
-                let resize_sender = sender.clone();
-                let source = glib::timeout_add_local_once(
-                    Duration::from_millis(VIEWPORT_RESIZE_DEBOUNCE_MS),
-                    move || {
-                        resize_sender.input(PdfPreviewMsg::ViewportResizeSettled);
-                    },
-                );
-                self.resize_debounce = Some(source);
+                self.schedule_viewport_resize(&sender);
+            }
+            PdfPreviewMsg::SetViewportResizeDeferred(deferred) => {
+                self.viewport_resize_deferred = deferred;
+                if deferred {
+                    if self.resize_debounce.take().is_some() {
+                        self.pending_viewport_resize = true;
+                    }
+                } else if self.pending_viewport_resize {
+                    self.pending_viewport_resize = false;
+                    if self.settings.get().pdf_fit_width {
+                        self.schedule_viewport_resize(&sender);
+                    }
+                }
             }
             PdfPreviewMsg::ViewportResizeSettled => {
                 self.resize_debounce = None;
+                if self.viewport_resize_deferred {
+                    self.pending_viewport_resize = true;
+                    return;
+                }
                 if let Some(target) = self.fit_to_width_zoom()
                     && let Some(zoom) =
                         viewport_resize_zoom(self.settings.get().pdf_fit_width, self.zoom, target)
@@ -1393,6 +1412,20 @@ impl SimpleComponent for PdfPreview {
 }
 
 impl PdfPreview {
+    fn schedule_viewport_resize(&mut self, sender: &ComponentSender<Self>) {
+        if let Some(previous) = self.resize_debounce.take() {
+            previous.remove();
+        }
+        let resize_sender = sender.clone();
+        let source = glib::timeout_add_local_once(
+            Duration::from_millis(VIEWPORT_RESIZE_DEBOUNCE_MS),
+            move || {
+                resize_sender.input(PdfPreviewMsg::ViewportResizeSettled);
+            },
+        );
+        self.resize_debounce = Some(source);
+    }
+
     fn start_load(&mut self, path: PathBuf) {
         if self
             .pending_synctex

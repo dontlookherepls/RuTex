@@ -1,0 +1,1059 @@
+use std::cell::RefCell;
+use std::ops::Range;
+use std::rc::Rc;
+use std::time::Duration;
+
+use relm4::gtk::prelude::*;
+use relm4::gtk::{self, gdk, glib};
+
+use crate::app::helpers::animations_enabled;
+
+const COMPLETION_EDGE_MARGIN: i32 = 8;
+const COMPLETION_MIN_ROW_HEIGHT: i32 = 38;
+const COMPLETION_MAX_HEIGHT: i32 = 420;
+const COMPLETION_MIN_WIDTH: i32 = 380;
+const COMPLETION_MAX_WIDTH: i32 = 520;
+const COMPLETION_MAX_ENTRIES: usize = 12;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CompletionEntry {
+    label: String,
+    description: String,
+    insert: String,
+    cursor_offset: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CompletionContext {
+    range: Range<usize>,
+    prefix: String,
+    environment: bool,
+}
+
+#[derive(Default)]
+struct CompletionState {
+    range: Option<Range<usize>>,
+    entries: Vec<CompletionEntry>,
+    rows: usize,
+    navigation: CompletionNavigation,
+}
+
+#[derive(Default)]
+struct CompletionNavigation {
+    selected: Option<usize>,
+}
+
+impl CompletionNavigation {
+    fn move_selection(&mut self, down: bool, rows: usize) -> Option<usize> {
+        if rows == 0 {
+            self.selected = None;
+            return None;
+        }
+
+        self.selected = Some(match self.selected {
+            Some(selected) if down => (selected + 1).min(rows - 1),
+            Some(selected) => selected.saturating_sub(1),
+            None if down => 0,
+            None => rows - 1,
+        });
+        self.selected
+    }
+
+    fn reset(&mut self) {
+        self.selected = None;
+    }
+
+    fn select_first(&mut self, rows: usize) {
+        self.selected = (rows > 0).then_some(0);
+    }
+
+    fn confirmation_index(&self) -> Option<usize> {
+        self.selected
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CompletionSide {
+    Above,
+    Below,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CompletionPlacement {
+    anchor: (i32, i32),
+    side: CompletionSide,
+    max_height: i32,
+}
+
+pub(crate) struct LatexCompletionController {
+    popover: gtk::Popover,
+    state: Rc<RefCell<CompletionState>>,
+    update_source: Rc<RefCell<Option<glib::SourceId>>>,
+}
+
+#[derive(Default)]
+struct CompletionScrollAnimation {
+    target: f64,
+    last_frame: i64,
+    active: bool,
+    generation: u64,
+}
+
+type SharedScrollAnimation = Rc<RefCell<CompletionScrollAnimation>>;
+
+#[derive(Clone)]
+struct CompletionWidgets {
+    list: gtk::ListBox,
+    scroller: gtk::ScrolledWindow,
+    popover: gtk::Popover,
+    view: sourceview5::View,
+    overlay: gtk::Overlay,
+    buffer: sourceview5::Buffer,
+    scroll_animation: SharedScrollAnimation,
+}
+
+impl LatexCompletionController {
+    pub(crate) fn install(
+        view: &sourceview5::View,
+        overlay: &gtk::Overlay,
+        buffer: &sourceview5::Buffer,
+    ) -> Self {
+        let list = gtk::ListBox::new();
+        list.add_css_class("latex-completion-list");
+        list.set_selection_mode(gtk::SelectionMode::Single);
+        list.set_activate_on_single_click(true);
+        list.set_focusable(false);
+
+        let scroller = gtk::ScrolledWindow::new();
+        scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        scroller.set_propagate_natural_height(true);
+        scroller.set_propagate_natural_width(true);
+        scroller.set_max_content_height(COMPLETION_MAX_HEIGHT);
+        scroller.set_max_content_width(COMPLETION_MAX_WIDTH);
+        scroller.set_child(Some(&list));
+
+        let popover = gtk::Popover::new();
+        popover.add_css_class("latex-completion-popover");
+        popover.set_autohide(false);
+        popover.set_focusable(false);
+        popover.set_has_arrow(false);
+        popover.set_offset(0, 6);
+        popover.set_child(Some(&scroller));
+        popover.set_parent(overlay);
+
+        let state = Rc::new(RefCell::new(CompletionState::default()));
+        let update_source = Rc::new(RefCell::new(None));
+        let scroll_animation: SharedScrollAnimation =
+            Rc::new(RefCell::new(CompletionScrollAnimation::default()));
+
+        if let Some(root) = view
+            .root()
+            .and_then(|root| root.downcast::<gtk::Window>().ok())
+        {
+            let click_popover = popover.downgrade();
+            let click_state = Rc::clone(&state);
+            let click_source = Rc::clone(&update_source);
+            let click_controller = gtk::GestureClick::new();
+            click_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+            click_controller.set_button(1);
+            click_controller.connect_pressed(move |_, _, _, _| {
+                let Some(popover) = click_popover.upgrade() else {
+                    return;
+                };
+                if click_state.borrow().range.is_some() {
+                    dismiss_completion(&popover, &click_state, &click_source);
+                } else {
+                    cancel_pending_if_closed(&popover, &click_state, &click_source);
+                }
+            });
+            root.add_controller(click_controller);
+        }
+
+        if let Some(scrolled) = view
+            .ancestor(gtk::ScrolledWindow::static_type())
+            .and_then(|widget| widget.downcast::<gtk::ScrolledWindow>().ok())
+        {
+            let scroll_popover = popover.downgrade();
+            let scroll_state = Rc::clone(&state);
+            let scroll_source = Rc::clone(&update_source);
+            scrolled.vadjustment().connect_value_changed(move |_| {
+                if let Some(popover) = scroll_popover.upgrade() {
+                    dismiss_completion(&popover, &scroll_state, &scroll_source);
+                }
+            });
+        }
+
+        let changed_state = Rc::clone(&state);
+        let changed_list = list.downgrade();
+        let changed_scroller = scroller.downgrade();
+        let changed_popover = popover.downgrade();
+        let changed_view = view.downgrade();
+        let changed_overlay = overlay.downgrade();
+        let changed_buffer = buffer.downgrade();
+        let changed_source = Rc::clone(&update_source);
+        let changed_scroll_animation = Rc::clone(&scroll_animation);
+        buffer.connect_changed(move |_| {
+            let (
+                Some(list),
+                Some(scroller),
+                Some(popover),
+                Some(view),
+                Some(overlay),
+                Some(buffer),
+            ) = (
+                changed_list.upgrade(),
+                changed_scroller.upgrade(),
+                changed_popover.upgrade(),
+                changed_view.upgrade(),
+                changed_overlay.upgrade(),
+                changed_buffer.upgrade(),
+            )
+            else {
+                return;
+            };
+            schedule_update(
+                Rc::clone(&changed_state),
+                CompletionWidgets {
+                    list,
+                    scroller,
+                    popover,
+                    view,
+                    overlay,
+                    buffer,
+                    scroll_animation: Rc::clone(&changed_scroll_animation),
+                },
+                Rc::clone(&changed_source),
+            );
+        });
+
+        let keyboard_state = Rc::clone(&state);
+        let keyboard_list = list.downgrade();
+        let keyboard_scroller = scroller.downgrade();
+        let keyboard_popover = popover.downgrade();
+        let keyboard_buffer = buffer.downgrade();
+        let keyboard_source = Rc::clone(&update_source);
+        let keyboard_scroll_animation = Rc::clone(&scroll_animation);
+        let keyboard = gtk::EventControllerKey::new();
+        keyboard.set_propagation_phase(gtk::PropagationPhase::Capture);
+        keyboard.connect_key_pressed(move |_, key, _, _| {
+            if keyboard_state.borrow().range.is_none() {
+                return glib::Propagation::Proceed;
+            }
+            let Some(popover) = keyboard_popover.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
+            match key {
+                gdk::Key::Up | gdk::Key::Down => {
+                    let mut state = keyboard_state.borrow_mut();
+                    let rows = state.rows;
+                    let Some(selected) =
+                        state.navigation.move_selection(key == gdk::Key::Down, rows)
+                    else {
+                        return glib::Propagation::Stop;
+                    };
+                    let selected = selected as i32;
+                    drop(state);
+                    if let Some(list) = keyboard_list.upgrade()
+                        && let Some(row) = list.row_at_index(selected)
+                    {
+                        list.select_row(Some(&row));
+                        if let Some(scroller) = keyboard_scroller.upgrade() {
+                            scroll_row_into_view(
+                                &row,
+                                &list,
+                                &scroller,
+                                &keyboard_scroll_animation,
+                            );
+                        }
+                    }
+                    glib::Propagation::Stop
+                }
+                gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::Tab => {
+                    let selected = {
+                        let state = keyboard_state.borrow();
+                        state
+                            .navigation
+                            .confirmation_index()
+                            .or_else(|| (state.rows > 0).then_some(0))
+                    };
+                    let Some(selected) = selected else {
+                        return glib::Propagation::Proceed;
+                    };
+                    if let Some(buffer) = keyboard_buffer.upgrade() {
+                        apply_completion(&keyboard_state, &buffer, selected);
+                    }
+                    dismiss_completion(&popover, &keyboard_state, &keyboard_source);
+                    glib::Propagation::Stop
+                }
+                gdk::Key::Escape => {
+                    dismiss_completion(&popover, &keyboard_state, &keyboard_source);
+                    glib::Propagation::Stop
+                }
+                _ => glib::Propagation::Proceed,
+            }
+        });
+        view.add_controller(keyboard);
+
+        let activated_state = Rc::clone(&state);
+        let activated_buffer = buffer.downgrade();
+        let activated_popover = popover.downgrade();
+        let activated_source = Rc::clone(&update_source);
+        list.connect_row_activated(move |_, row| {
+            let index = row.index().max(0) as usize;
+            if let Some(buffer) = activated_buffer.upgrade() {
+                apply_completion(&activated_state, &buffer, index);
+            }
+            if let Some(popover) = activated_popover.upgrade() {
+                dismiss_completion(&popover, &activated_state, &activated_source);
+            }
+        });
+
+        Self {
+            popover,
+            state,
+            update_source,
+        }
+    }
+
+    pub(crate) fn close(&self) -> bool {
+        let visible = self.popover.is_visible();
+        dismiss_completion(&self.popover, &self.state, &self.update_source);
+        visible
+    }
+}
+
+fn clear_completion_state(
+    state: &Rc<RefCell<CompletionState>>,
+    update_source: &Rc<RefCell<Option<glib::SourceId>>>,
+) {
+    if let Some(source) = update_source.borrow_mut().take() {
+        source.remove();
+    }
+    reset_completion_state(state);
+}
+
+fn reset_completion_state(state: &Rc<RefCell<CompletionState>>) {
+    let mut state = state.borrow_mut();
+    state.range = None;
+    state.entries.clear();
+    state.rows = 0;
+    state.navigation.reset();
+}
+
+fn show_completion(popover: &gtk::Popover) {
+    if !popover.is_visible() {
+        popover.popup();
+    }
+}
+
+fn hide_completion(popover: &gtk::Popover) {
+    if popover.is_visible() {
+        popover.popdown();
+    }
+}
+
+fn dismiss_completion(
+    popover: &gtk::Popover,
+    state: &Rc<RefCell<CompletionState>>,
+    update_source: &Rc<RefCell<Option<glib::SourceId>>>,
+) {
+    if update_source.borrow().is_none() && state.borrow().range.is_none() && !popover.is_visible() {
+        return;
+    }
+    clear_completion_state(state, update_source);
+    hide_completion(popover);
+}
+
+fn cancel_pending_if_closed(
+    popover: &gtk::Popover,
+    state: &Rc<RefCell<CompletionState>>,
+    update_source: &Rc<RefCell<Option<glib::SourceId>>>,
+) {
+    if !popover.is_visible() {
+        clear_completion_state(state, update_source);
+    }
+}
+
+fn schedule_update(
+    state: Rc<RefCell<CompletionState>>,
+    widgets: CompletionWidgets,
+    update_source: Rc<RefCell<Option<glib::SourceId>>>,
+) {
+    if let Some(source) = update_source.borrow_mut().take() {
+        source.remove();
+    }
+    let callback_source = Rc::clone(&update_source);
+    let source = glib::timeout_add_local_once(Duration::from_millis(45), move || {
+        callback_source.borrow_mut().take();
+        update_completion(&state, &widgets);
+    });
+    *update_source.borrow_mut() = Some(source);
+}
+
+fn update_completion(state: &Rc<RefCell<CompletionState>>, widgets: &CompletionWidgets) {
+    let CompletionWidgets {
+        list,
+        scroller,
+        popover,
+        view,
+        overlay,
+        buffer,
+        scroll_animation,
+    } = widgets;
+    let insert = buffer.iter_at_mark(&buffer.get_insert());
+    let cursor = insert.offset().max(0) as usize;
+    let begin = buffer.start_iter();
+    let end = buffer.iter_at_offset(cursor as i32);
+    let source = buffer.text(&begin, &end, true).to_string();
+    let Some(context) = completion_context(&source) else {
+        hide_completion(popover);
+        reset_completion_state(state);
+        return;
+    };
+
+    let entries = completion_entries(context.environment)
+        .into_iter()
+        .filter(|entry| {
+            entry
+                .label
+                .to_lowercase()
+                .starts_with(&context.prefix.to_lowercase())
+        })
+        .take(COMPLETION_MAX_ENTRIES)
+        .collect::<Vec<_>>();
+    if entries.is_empty() {
+        hide_completion(popover);
+        reset_completion_state(state);
+        return;
+    }
+
+    let mut completion_state = state.borrow_mut();
+    completion_state.range = Some(context.range);
+    completion_state.entries.clone_from(&entries);
+    completion_state.rows = entries.len();
+    completion_state.navigation.reset();
+    completion_state.navigation.select_first(entries.len());
+    drop(completion_state);
+
+    while let Some(child) = list.first_child() {
+        list.remove(&child);
+    }
+    for entry in &entries {
+        let row = gtk::ListBoxRow::new();
+        let content = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        content.set_margin_start(12);
+        content.set_margin_end(12);
+        content.set_margin_top(6);
+        content.set_margin_bottom(6);
+        let command = gtk::Label::new(Some(&entry.label));
+        command.add_css_class("latex-completion-command");
+        command.set_halign(gtk::Align::Start);
+        let description = gtk::Label::new(Some(&entry.description));
+        description.add_css_class("dim-label");
+        description.set_halign(gtk::Align::End);
+        description.set_hexpand(true);
+        description.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        content.append(&command);
+        content.append(&description);
+        row.set_child(Some(&content));
+        list.append(&row);
+    }
+    list.unselect_all();
+    if let Some(row) = list.row_at_index(0) {
+        list.select_row(Some(&row));
+    }
+    reset_completion_scroll(scroller, scroll_animation);
+    let location = view.iter_location(&insert);
+    let (view_x, view_y) =
+        view.buffer_to_window_coords(gtk::TextWindowType::Widget, location.x(), location.y());
+    if view_y + location.height() < 0
+        || view_y > view.height()
+        || view_x + location.width() < 0
+        || view_x > view.width()
+    {
+        hide_completion(popover);
+        reset_completion_state(state);
+        return;
+    }
+
+    let Some(anchor) = view.compute_point(
+        overlay,
+        &gtk::graphene::Point::new(view_x as f32, (view_y + location.height()) as f32),
+    ) else {
+        hide_completion(popover);
+        reset_completion_state(state);
+        return;
+    };
+    let (_, natural_list_height, _, _) =
+        list.measure(gtk::Orientation::Vertical, COMPLETION_MAX_WIDTH);
+    let placement = completion_placement(
+        (anchor.x().round() as i32, anchor.y().round() as i32),
+        (overlay.width(), overlay.height()),
+        natural_list_height,
+    );
+    let Some(placement) = placement else {
+        hide_completion(popover);
+        reset_completion_state(state);
+        return;
+    };
+    let max_width = (overlay.width() - COMPLETION_EDGE_MARGIN * 2).clamp(1, COMPLETION_MAX_WIDTH);
+    let min_width = COMPLETION_MIN_WIDTH.min(max_width);
+    let (_, natural_width, _, _) = list.measure(gtk::Orientation::Horizontal, -1);
+    let popup_width = natural_width.clamp(min_width, max_width);
+    let max_height = placement
+        .max_height
+        .clamp(COMPLETION_MIN_ROW_HEIGHT, COMPLETION_MAX_HEIGHT);
+    let popup_height = natural_list_height.min(max_height);
+    scroller.set_min_content_width(popup_width);
+    scroller.set_max_content_width(popup_width);
+    scroller.set_min_content_height(popup_height);
+    scroller.set_max_content_height(max_height);
+    popover.set_position(match placement.side {
+        CompletionSide::Above => gtk::PositionType::Top,
+        CompletionSide::Below => gtk::PositionType::Bottom,
+    });
+    popover.set_pointing_to(Some(&gdk::Rectangle::new(
+        anchor.x().round() as i32,
+        anchor.y().round() as i32,
+        1,
+        1,
+    )));
+    show_completion(popover);
+}
+
+fn completion_placement(
+    anchor: (i32, i32),
+    viewport: (i32, i32),
+    natural_height: i32,
+) -> Option<CompletionPlacement> {
+    let (width, height) = viewport;
+    if width <= 0 || height <= 0 {
+        return None;
+    }
+    let anchor = (
+        anchor.0.clamp(0, width.saturating_sub(1)),
+        anchor.1.clamp(0, height.saturating_sub(1)),
+    );
+    let below = (height - anchor.1 - COMPLETION_EDGE_MARGIN).max(0);
+    let above = (anchor.1 - COMPLETION_EDGE_MARGIN).max(0);
+    let preferred_height = natural_height.clamp(COMPLETION_MIN_ROW_HEIGHT, COMPLETION_MAX_HEIGHT);
+    let side = if below >= preferred_height || below >= above {
+        CompletionSide::Below
+    } else {
+        CompletionSide::Above
+    };
+    let available = match side {
+        CompletionSide::Above => above,
+        CompletionSide::Below => below,
+    };
+    Some(CompletionPlacement {
+        anchor,
+        side,
+        max_height: preferred_height.min(available.max(1)),
+    })
+}
+
+fn scroll_row_into_view(
+    row: &gtk::ListBoxRow,
+    list: &gtk::ListBox,
+    scroller: &gtk::ScrolledWindow,
+    animation: &SharedScrollAnimation,
+) {
+    let Some(bounds) = row.compute_bounds(list) else {
+        return;
+    };
+
+    let adjustment = scroller.vadjustment();
+    let base = {
+        let animation = animation.borrow();
+        if animation.active {
+            animation.target
+        } else {
+            adjustment.value()
+        }
+    };
+    let target = scroll_value_for_row(
+        base,
+        adjustment.page_size(),
+        adjustment.lower(),
+        adjustment.upper(),
+        bounds.y() as f64,
+        (bounds.y() + bounds.height()) as f64,
+    );
+    if (target - base).abs() < 0.5 {
+        return;
+    }
+    if !animations_enabled() {
+        cancel_completion_scroll(scroller, animation);
+        adjustment.set_value(target);
+        return;
+    }
+
+    let generation = {
+        let mut animation = animation.borrow_mut();
+        animation.target = target;
+        if animation.active {
+            return;
+        }
+        animation.active = true;
+        animation.last_frame = 0;
+        animation.generation = animation.generation.wrapping_add(1);
+        animation.generation
+    };
+
+    let scroll_widget = scroller.clone();
+    let tick_state = Rc::clone(animation);
+    let _ = scroller.add_tick_callback(move |_widget, clock| {
+        let adjustment = scroll_widget.vadjustment();
+        let mut state = tick_state.borrow_mut();
+        if !state.active || state.generation != generation {
+            state.last_frame = 0;
+            return glib::ControlFlow::Break;
+        }
+        let target = state.target;
+        let current = adjustment.value();
+        if (target - current).abs() < 0.5 {
+            adjustment.set_value(target);
+            state.active = false;
+            state.last_frame = 0;
+            return glib::ControlFlow::Break;
+        }
+        let frame_time = clock.frame_time();
+        let dt = if state.last_frame > 0 && frame_time > state.last_frame {
+            ((frame_time - state.last_frame) as f64 / 1_000_000.0).clamp(1.0 / 240.0, 0.05)
+        } else {
+            1.0 / 60.0
+        };
+        state.last_frame = frame_time;
+        let alpha = 1.0 - (-28.0 * dt).exp();
+        adjustment.set_value(current + (target - current) * alpha);
+        glib::ControlFlow::Continue
+    });
+}
+
+fn reset_completion_scroll(scroller: &gtk::ScrolledWindow, animation: &SharedScrollAnimation) {
+    cancel_completion_scroll(scroller, animation);
+    let adjustment = scroller.vadjustment();
+    if adjustment.value() != 0.0 {
+        adjustment.set_value(0.0);
+    }
+}
+
+fn cancel_completion_scroll(_scroller: &gtk::ScrolledWindow, animation: &SharedScrollAnimation) {
+    let mut animation = animation.borrow_mut();
+    animation.target = 0.0;
+    animation.last_frame = 0;
+    animation.active = false;
+    animation.generation = animation.generation.wrapping_add(1);
+}
+
+fn scroll_value_for_row(
+    current: f64,
+    page_size: f64,
+    lower: f64,
+    upper: f64,
+    row_top: f64,
+    row_bottom: f64,
+) -> f64 {
+    let max_value = (upper - page_size).max(lower);
+    let current = current.clamp(lower, max_value);
+    if page_size <= 0.0 {
+        return current;
+    }
+
+    let target = if row_top < current {
+        row_top
+    } else if row_bottom > current + page_size {
+        row_bottom - page_size
+    } else {
+        current
+    };
+    target.clamp(lower, max_value)
+}
+
+fn apply_completion(
+    state: &Rc<RefCell<CompletionState>>,
+    buffer: &sourceview5::Buffer,
+    index: usize,
+) {
+    let state = state.borrow();
+    let (Some(range), Some(entry)) = (state.range.clone(), state.entries.get(index)) else {
+        return;
+    };
+    let start = range.start.min(i32::MAX as usize) as i32;
+    let mut start_iter = buffer.iter_at_offset(start);
+    let mut end_iter = buffer.iter_at_offset(range.end.min(i32::MAX as usize) as i32);
+    buffer.begin_user_action();
+    buffer.delete(&mut start_iter, &mut end_iter);
+    let mut insert_iter = buffer.iter_at_offset(start);
+    buffer.insert(&mut insert_iter, &entry.insert);
+    let cursor = buffer.iter_at_offset(start + entry.cursor_offset.min(i32::MAX as usize) as i32);
+    buffer.place_cursor(&cursor);
+    buffer.end_user_action();
+}
+
+fn completion_context(source: &str) -> Option<CompletionContext> {
+    if in_comment_or_verbatim(source) {
+        return None;
+    }
+    let chars: Vec<char> = source.chars().collect();
+    let cursor = chars.len();
+
+    let open_brace = chars.iter().rposition(|ch| *ch == '{');
+    if let Some(open_brace) = open_brace
+        && !chars[open_brace + 1..].contains(&'}')
+    {
+        let before: String = chars[..open_brace].iter().collect();
+        let command = before.trim_end();
+        if command.ends_with("\\begin") || command.ends_with("\\end") {
+            let prefix: String = chars[open_brace + 1..cursor].iter().collect();
+            if prefix
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '*')
+            {
+                let env_start = open_brace + 1;
+                return Some(CompletionContext {
+                    range: env_start..cursor,
+                    prefix,
+                    environment: true,
+                });
+            }
+        }
+    }
+
+    let mut prefix_start = cursor;
+    while prefix_start > 0 && chars[prefix_start - 1].is_ascii_alphabetic() {
+        prefix_start -= 1;
+    }
+    if prefix_start == 0 || chars[prefix_start - 1] != '\\' {
+        return None;
+    }
+    let slash = prefix_start - 1;
+    let mut preceding_slashes = 0usize;
+    let mut scan = slash;
+    while scan > 0 && chars[scan - 1] == '\\' {
+        preceding_slashes += 1;
+        scan -= 1;
+    }
+    if preceding_slashes % 2 == 1 {
+        return None;
+    }
+    Some(CompletionContext {
+        range: slash..cursor,
+        prefix: chars[prefix_start..cursor].iter().collect(),
+        environment: false,
+    })
+}
+
+fn in_comment_or_verbatim(source: &str) -> bool {
+    let chars: Vec<char> = source.chars().collect();
+    let mut index = 0;
+    let mut in_comment = false;
+    let mut verbatim: Option<String> = None;
+    while index < chars.len() {
+        if in_comment {
+            if chars[index] == '\n' {
+                in_comment = false;
+            }
+            index += 1;
+            continue;
+        }
+        if let Some(environment) = verbatim.as_ref() {
+            let end: Vec<char> = format!("\\end{{{environment}}}").chars().collect();
+            if chars[index..].starts_with(&end) {
+                index += end.len();
+                verbatim = None;
+            } else {
+                index += 1;
+            }
+            continue;
+        }
+        if chars[index] == '%' && !escaped(&chars, index) {
+            in_comment = true;
+            index += 1;
+            continue;
+        }
+        if chars[index] != '\\' {
+            index += 1;
+            continue;
+        }
+        let command_start = index;
+        index += 1;
+        let name_start = index;
+        while index < chars.len() && chars[index].is_ascii_alphabetic() {
+            index += 1;
+        }
+        if name_start == index {
+            continue;
+        }
+        let command: String = chars[name_start..index].iter().collect();
+        if command == "verb" {
+            if chars.get(index) == Some(&'*') {
+                index += 1;
+            }
+            if let Some(delimiter) = chars.get(index).copied() {
+                index += 1;
+                while index < chars.len() && chars[index] != delimiter && chars[index] != '\n' {
+                    index += 1;
+                }
+                if index < chars.len() && chars[index] == delimiter {
+                    index += 1;
+                }
+            }
+            continue;
+        }
+        if matches!(command.as_str(), "begin" | "end") {
+            while chars.get(index).is_some_and(|ch| ch.is_whitespace()) {
+                index += 1;
+            }
+            if chars.get(index) == Some(&'{')
+                && let Some(close) = chars[index + 1..].iter().position(|ch| *ch == '}')
+            {
+                let environment: String = chars[index + 1..index + 1 + close].iter().collect();
+                index += close + 2;
+                if is_verbatim_environment(&environment) {
+                    if command == "begin" {
+                        verbatim = Some(environment);
+                    } else {
+                        verbatim = None;
+                    }
+                }
+                continue;
+            }
+        }
+        if index == command_start + 1 {
+            index += 1;
+        }
+    }
+    in_comment || verbatim.is_some()
+}
+
+fn escaped(chars: &[char], index: usize) -> bool {
+    let mut count = 0;
+    let mut cursor = index;
+    while cursor > 0 && chars[cursor - 1] == '\\' {
+        count += 1;
+        cursor -= 1;
+    }
+    count % 2 == 1
+}
+
+fn is_verbatim_environment(environment: &str) -> bool {
+    matches!(
+        environment,
+        "verbatim" | "verbatim*" | "lstlisting" | "minted" | "alltt"
+    )
+}
+
+fn completion_entries(environment: bool) -> Vec<CompletionEntry> {
+    if environment {
+        return [
+            "align",
+            "align*",
+            "document",
+            "enumerate",
+            "equation",
+            "equation*",
+            "figure",
+            "itemize",
+            "minipage",
+            "table",
+            "verbatim",
+        ]
+        .into_iter()
+        .map(|name| CompletionEntry {
+            label: name.to_string(),
+            description: "environment".to_string(),
+            insert: name.to_string(),
+            cursor_offset: name.chars().count(),
+        })
+        .collect();
+    }
+
+    [
+        (
+            "begin",
+            "Environment snippet",
+            "\\begin{document}\n    \n\\end{document}",
+            21,
+        ),
+        ("caption", "Caption", "\\caption{}", 9),
+        ("cite", "Citation", "\\cite{}", 6),
+        ("documentclass", "Document class", "\\documentclass{}", 15),
+        ("emph", "Emphasis", "\\emph{}", 6),
+        ("end", "End environment", "\\end{}", 5),
+        ("footnote", "Footnote", "\\footnote{}", 10),
+        ("href", "Hyperlink", "\\href{}{}", 6),
+        ("includegraphics", "Image", "\\includegraphics{}", 17),
+        ("item", "List item", "\\item ", 6),
+        ("label", "Label", "\\label{}", 7),
+        ("maketitle", "Title", "\\maketitle", 10),
+        ("paragraph", "Paragraph", "\\paragraph{}", 11),
+        ("ref", "Reference", "\\ref{}", 5),
+        ("section", "Section", "\\section{}", 9),
+        ("subsection", "Subsection", "\\subsection{}", 12),
+        ("textbf", "Bold text", "\\textbf{}", 8),
+        ("textit", "Italic text", "\\textit{}", 8),
+        ("texttt", "Monospace text", "\\texttt{}", 8),
+        ("title", "Title", "\\title{}", 7),
+        ("usepackage", "Package", "\\usepackage{}", 12),
+    ]
+    .into_iter()
+    .map(
+        |(label, description, insert, cursor_offset)| CompletionEntry {
+            label: label.to_string(),
+            description: description.to_string(),
+            insert: insert.to_string(),
+            cursor_offset,
+        },
+    )
+    .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn suggests_commands_only_after_a_single_backslash() {
+        let context = completion_context("text \\sect").unwrap();
+        assert_eq!(context.prefix, "sect");
+        assert_eq!(context.range, 5..10);
+        assert!(!context.environment);
+        assert!(completion_context("text \\\\").is_none());
+    }
+
+    #[test]
+    fn suggests_environment_names_inside_begin_and_end() {
+        let begin = completion_context("\\begin{doc").unwrap();
+        assert!(begin.environment);
+        assert_eq!(begin.prefix, "doc");
+        let end = completion_context("\\end{align").unwrap();
+        assert!(end.environment);
+    }
+
+    #[test]
+    fn ignores_comments_and_verbatim_environments() {
+        assert!(completion_context("% \\sect").is_none());
+        assert!(completion_context("\\begin{verbatim}\n\\sect").is_none());
+        assert!(completion_context("\\verb|\\section|").is_none());
+    }
+
+    #[test]
+    fn command_snippets_replace_prefix_and_place_cursor_inside() {
+        let section = completion_entries(false)
+            .into_iter()
+            .find(|entry| entry.label == "section")
+            .unwrap();
+        assert_eq!(section.insert, "\\section{}");
+        assert_eq!(section.cursor_offset, 9);
+    }
+
+    #[test]
+    fn completion_navigation_selects_the_first_row_and_moves_with_arrows() {
+        let mut navigation = CompletionNavigation::default();
+        navigation.select_first(4);
+        assert_eq!(navigation.confirmation_index(), Some(0));
+
+        assert_eq!(navigation.move_selection(true, 4), Some(1));
+        assert_eq!(navigation.move_selection(false, 4), Some(0));
+        assert_eq!(navigation.move_selection(false, 4), Some(0));
+
+        navigation.reset();
+        assert_eq!(navigation.confirmation_index(), None);
+        assert_eq!(navigation.move_selection(false, 4), Some(3));
+    }
+
+    #[test]
+    fn completion_navigation_does_not_select_when_there_are_no_rows() {
+        let mut navigation = CompletionNavigation::default();
+        assert_eq!(navigation.move_selection(true, 0), None);
+        assert_eq!(navigation.confirmation_index(), None);
+    }
+
+    #[test]
+    fn completion_scroll_does_not_move_for_a_visible_row() {
+        assert_eq!(
+            scroll_value_for_row(10.0, 100.0, 0.0, 500.0, 20.0, 40.0),
+            10.0
+        );
+    }
+
+    #[test]
+    fn completion_scroll_reveals_rows_above_and_below_the_viewport() {
+        assert_eq!(scroll_value_for_row(10.0, 100.0, 0.0, 500.0, 0.0, 5.0), 0.0);
+        assert_eq!(
+            scroll_value_for_row(10.0, 100.0, 0.0, 500.0, 105.0, 125.0),
+            25.0
+        );
+    }
+
+    #[test]
+    fn completion_scroll_clamps_to_adjustment_limits() {
+        assert_eq!(
+            scroll_value_for_row(10.0, 100.0, 0.0, 110.0, 105.0, 115.0),
+            10.0
+        );
+    }
+
+    #[test]
+    fn completion_popup_prefers_space_below_the_cursor() {
+        assert_eq!(
+            completion_placement((160, 80), (480, 360), 120),
+            Some(CompletionPlacement {
+                anchor: (160, 80),
+                side: CompletionSide::Below,
+                max_height: 120,
+            })
+        );
+    }
+
+    #[test]
+    fn completion_popup_flips_above_when_the_editor_bottom_is_nearby() {
+        assert_eq!(
+            completion_placement((200, 350), (480, 380), 120),
+            Some(CompletionPlacement {
+                anchor: (200, 350),
+                side: CompletionSide::Above,
+                max_height: 120,
+            })
+        );
+    }
+
+    #[test]
+    fn completion_popup_clamps_anchor_and_height_to_the_editor_viewport() {
+        assert_eq!(
+            completion_placement((500, 300), (100, 320), 180),
+            Some(CompletionPlacement {
+                anchor: (99, 300),
+                side: CompletionSide::Above,
+                max_height: 180,
+            })
+        );
+        assert_eq!(completion_placement((0, 0), (0, 320), 180), None);
+    }
+
+    #[test]
+    fn completion_popup_height_never_exceeds_available_space() {
+        assert_eq!(
+            completion_placement((40, 100), (160, 130), 180),
+            Some(CompletionPlacement {
+                anchor: (40, 100),
+                side: CompletionSide::Above,
+                max_height: 92,
+            })
+        );
+    }
+
+    #[test]
+    fn completion_popup_uses_the_larger_preferred_height_when_space_allows() {
+        assert_eq!(
+            completion_placement((40, 100), (480, 600), 500),
+            Some(CompletionPlacement {
+                anchor: (40, 100),
+                side: CompletionSide::Below,
+                max_height: COMPLETION_MAX_HEIGHT,
+            })
+        );
+    }
+}

@@ -25,6 +25,8 @@
           gtk4
           libadwaita
           gtksourceview5
+          libspelling
+          enchant
           poppler
           glib
           cairo
@@ -37,6 +39,12 @@
           hicolor-icon-theme
           adwaita-icon-theme
         ];
+
+        spellDicts = [
+          pkgs.hunspellDicts.en_US
+          pkgs.hunspellDicts.it_IT
+        ];
+        spellDictPath = pkgs.lib.makeSearchPath "share/hunspell" spellDicts;
 
         texlive = pkgs.texliveMedium.withPackages (ps: with ps; [
           titlesec
@@ -93,6 +101,8 @@
                 $out/share/metainfo/org.rutex.RuTex.metainfo.xml
               install -Dm644 data/icons/hicolor/scalable/apps/org.rutex.RuTex.svg \
                 $out/share/icons/hicolor/scalable/apps/org.rutex.RuTex.svg
+              install -Dm644 data/icons/hicolor/scalable/actions/rutex-git-branch-symbolic.svg \
+                $out/share/icons/hicolor/scalable/actions/rutex-git-branch-symbolic.svg
               install -Dm644 data/gtksourceview-5/styles/rutex-gtk-light.xml \
                 $out/share/gtksourceview-5/styles/rutex-gtk-light.xml
               install -Dm644 data/gtksourceview-5/styles/rutex-gtk-dark.xml \
@@ -100,13 +110,14 @@
               install -Dm644 data/gtksourceview-5/styles/rutex-beige.xml \
                 $out/share/gtksourceview-5/styles/rutex-beige.xml
               install -Dm644 LICENSE $out/share/licenses/rutex/LICENSE
-              mkdir -p $out/share/locale/it/LC_MESSAGES
-              msgfmt -o $out/share/locale/it/LC_MESSAGES/rutex.mo po/it.po
+              bash scripts/build-translations.sh \
+                $out/share/locale/it/LC_MESSAGES/rutex.mo
             '';
 
             preFixup = ''
               gappsWrapperArgs+=(
                 --prefix PATH : ${pkgs.lib.makeBinPath [ texlive pkgs.git ]}
+                --set DICPATH ${spellDictPath}
               )
             '';
 
@@ -170,6 +181,7 @@
             RUST_BACKTRACE = "1";
             LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath runtimeLibs;
             LOCALE_ARCHIVE = "${pkgs.glibcLocales}/lib/locale/locale-archive";
+            DICPATH = spellDictPath;
           };
 
           shellHook = ''
