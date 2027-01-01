@@ -23,3 +23,6 @@ poppler-rs = "0.26"
 cairo-rs = "0.22"
 rutex-compiler = { path = "crates/rutex-compiler" }
 rutex-git = { path = "crates/rutex-git" }
+
+[profile.dev]
+debug = "line-tables-only"

@@ -69,6 +69,7 @@
             wrapGAppsHook4
             git
             gettext
+            mold
           ];
 
           buildInputs = runtimeLibs;
@@ -125,6 +126,7 @@
             pkg-config
             wrapGAppsHook4
             gettext
+            mold
             desktop-file-utils
             shared-mime-info
           ];
