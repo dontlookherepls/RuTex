@@ -17,7 +17,7 @@ type ScheduleSync = Rc<dyn Fn(u64)>;
 
 #[derive(Clone)]
 struct SelectionToolbar {
-    layer: gtk::Fixed,
+    overlay: gtk::Overlay,
     toolbar: gtk::Box,
     state: Rc<Cell<bool>>,
 }
@@ -236,25 +236,16 @@ impl SelectionToolbar {
     }
 
     fn new(overlay: &gtk::Overlay) -> Self {
-        let layer = gtk::Fixed::new();
-        layer.set_halign(gtk::Align::Fill);
-        layer.set_valign(gtk::Align::Fill);
-        layer.set_hexpand(true);
-        layer.set_vexpand(true);
-        layer.set_can_target(false);
-        overlay.add_overlay(&layer);
-        overlay.set_measure_overlay(&layer, false);
-
         let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, TOOLBAR_SPACING);
         toolbar.add_css_class("selection-toolbar");
         toolbar.set_halign(gtk::Align::Start);
         toolbar.set_valign(gtk::Align::Start);
         toolbar.set_visible(false);
         toolbar.set_can_target(false);
-        layer.put(&toolbar, 0.0, 0.0);
+        overlay.add_overlay(&toolbar);
 
         Self {
-            layer,
+            overlay: overlay.clone(),
             toolbar,
             state: Rc::new(Cell::new(false)),
         }
@@ -368,18 +359,18 @@ impl SelectionToolbar {
     ) -> Option<(i32, i32)> {
         let (_, toolbar_w, _, _) = self.toolbar.measure(gtk::Orientation::Horizontal, -1);
         let (_, toolbar_h, _, _) = self.toolbar.measure(gtk::Orientation::Vertical, toolbar_w);
-        let viewport_w = self.layer.width();
-        let viewport_h = self.layer.height();
+        let viewport_w = self.overlay.width();
+        let viewport_h = self.overlay.height();
         if viewport_w <= 0 || viewport_h <= 0 || toolbar_w <= 0 || toolbar_h <= 0 {
             return None;
         }
 
         let top_left = view.compute_point(
-            &self.layer,
+            &self.overlay,
             &gtk::graphene::Point::new(rect.x() as f32, rect.y() as f32),
         )?;
         let bottom_right = view.compute_point(
-            &self.layer,
+            &self.overlay,
             &gtk::graphene::Point::new(
                 (rect.x() + rect.width()) as f32,
                 (rect.y() + rect.height()) as f32,
@@ -399,7 +390,8 @@ impl SelectionToolbar {
     }
 
     fn apply_position(&self, (x, y): (i32, i32)) {
-        self.layer.move_(&self.toolbar, x as f64, y as f64);
+        self.toolbar.set_margin_start(x);
+        self.toolbar.set_margin_top(y);
     }
 
     fn show_at(&self, view: &sourceview5::View, rect: gdk::Rectangle) {
