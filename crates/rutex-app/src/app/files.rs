@@ -121,11 +121,12 @@ impl App {
     }
 
     pub(super) fn report_file_open_error(&mut self, _path: &Path, err: std::io::Error) {
-        self.status_text = if err.kind() == std::io::ErrorKind::InvalidData {
+        let message = if err.kind() == std::io::ErrorKind::InvalidData {
             tr("Cannot open binary file as text")
         } else {
             format!("{}: {err}", tr("Failed to open file"))
         };
+        self.set_status_with_toast(message);
     }
 
     pub(super) fn begin_file_load(&mut self) {
@@ -270,7 +271,7 @@ impl App {
                 self.pending_saves.insert(id, PendingSaveKind::AutoSave);
                 self.auto_save_in_flight = true;
             } else {
-                self.status_text = tr("Failed to save file");
+                self.set_status_with_toast(tr("Failed to save file"));
             }
         } else {
             let text = self.buffer_snapshot();
@@ -306,7 +307,7 @@ impl App {
         let text = self.buffer_snapshot();
         let Some(id) = self.submit_write_request(WriteRequest::Explicit { path, text }, sender)
         else {
-            self.status_text = tr("Failed to save file");
+            self.set_status_with_toast(tr("Failed to save file"));
             return false;
         };
         self.pending_saves.insert(
@@ -379,7 +380,7 @@ impl App {
                         }
                     }
                     Err(err) => {
-                        self.status_text = format!("{}: {err}", tr("Failed to save file"));
+                        self.set_status_with_toast(format!("{}: {err}", tr("Failed to save file")));
                     }
                 }
             }
@@ -411,7 +412,7 @@ impl App {
                         }
                     }
                     Err(_) => {
-                        self.status_text = tr("Auto-save failed; recovery snapshot saved");
+                        self.set_status_with_toast(tr("Auto-save failed; recovery snapshot saved"));
                         if self.content_revision.get() != revision {
                             sender.input(AppMsg::ScheduleAutoSave);
                         }
@@ -539,7 +540,7 @@ impl App {
         root: &adw::ApplicationWindow,
     ) {
         let Some(path) = self.resolve_diagnostic_path(&diagnostic) else {
-            self.status_text = tr("Diagnostic file not found");
+            self.set_status_with_toast(tr("Diagnostic file not found"));
             return;
         };
         diagnostic.path = path.clone();

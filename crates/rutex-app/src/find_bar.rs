@@ -161,25 +161,13 @@ impl FindBarInner {
         });
 
         let match_tag = gtk::TextTag::new(Some("rutex-find-match"));
-        if let Ok(color) = gdk::RGBA::parse("#ffe066") {
-            match_tag.set_background_rgba(Some(&color));
-        }
-        if let Ok(color) = gdk::RGBA::parse("#161616") {
-            match_tag.set_foreground_rgba(Some(&color));
-        }
         buffer.tag_table().add(&match_tag);
 
         let current_tag = gtk::TextTag::new(Some("rutex-find-current"));
-        if let Ok(color) = gdk::RGBA::parse("#ff9f1a") {
-            current_tag.set_background_rgba(Some(&color));
-        }
-        if let Ok(color) = gdk::RGBA::parse("#111111") {
-            current_tag.set_foreground_rgba(Some(&color));
-        }
         current_tag.set_underline(gtk::pango::Underline::Single);
         buffer.tag_table().add(&current_tag);
 
-        Self {
+        let inner = Self {
             revealer,
             entry,
             count_label,
@@ -191,7 +179,28 @@ impl FindBarInner {
             match_tag,
             current_tag,
             state: RefCell::new(SearchState::default()),
-        }
+        };
+        inner.apply_highlight_colors();
+        inner
+    }
+
+    #[allow(deprecated)]
+    fn apply_highlight_colors(&self) {
+        let accent = self
+            .entry
+            .style_context()
+            .lookup_color("accent_bg_color")
+            .unwrap_or_else(|| gdk::RGBA::new(0.21, 0.52, 0.89, 1.0));
+        let accent_fg = self
+            .entry
+            .style_context()
+            .lookup_color("accent_fg_color")
+            .unwrap_or_else(|| gdk::RGBA::new(1.0, 1.0, 1.0, 1.0));
+        let match_bg = gdk::RGBA::new(accent.red(), accent.green(), accent.blue(), 0.30);
+        self.match_tag.set_background_rgba(Some(&match_bg));
+        self.match_tag.set_foreground_rgba(None);
+        self.current_tag.set_background_rgba(Some(&accent));
+        self.current_tag.set_foreground_rgba(Some(&accent_fg));
     }
 
     fn attach_signals(self: &Rc<Self>) {
@@ -206,7 +215,12 @@ impl FindBarInner {
         key_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(self);
         key_controller.connect_key_pressed(move |_, key, _, modifiers| {
-            if key == gdk::Key::Return || key == gdk::Key::KP_Enter {
+            if key == gdk::Key::Escape {
+                if let Some(inner) = weak.upgrade() {
+                    inner.close();
+                }
+                glib::Propagation::Stop
+            } else if key == gdk::Key::Return || key == gdk::Key::KP_Enter {
                 if let Some(inner) = weak.upgrade() {
                     inner.navigate(!modifiers.contains(gdk::ModifierType::SHIFT_MASK));
                 }
@@ -216,6 +230,13 @@ impl FindBarInner {
             }
         });
         self.entry.add_controller(key_controller);
+
+        let weak = Rc::downgrade(self);
+        self.entry.connect_stop_search(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                inner.close();
+            }
+        });
 
         let weak = Rc::downgrade(self);
         self.prev_button.connect_clicked(move |_| {
@@ -260,6 +281,7 @@ impl FindBarInner {
             let mut state = self.state.borrow_mut();
             state.open = true;
         }
+        self.apply_highlight_colors();
         self.set_bar_visible(true);
         self.entry.grab_focus();
         self.entry.select_region(0, -1);

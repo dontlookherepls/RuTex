@@ -65,7 +65,7 @@ pub fn build_primary_menu(sender: ComponentSender<App>) -> PrimaryMenu {
     model.append_section(None, &app_section);
 
     let popover = gtk::PopoverMenu::from_model(Some(&model));
-    popover.set_has_arrow(false);
+    popover.set_has_arrow(true);
     popover.set_position(gtk::PositionType::Bottom);
     popover.connect_show(move |_| {
         sender.input(AppMsg::DismissModals);

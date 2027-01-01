@@ -100,9 +100,9 @@ impl FileTree {
         let path_label = gtk::Label::new(Some(&tr("No folder selected")));
         path_label.add_css_class("file-tree-path");
         path_label.add_css_class("rutex-panel-subtitle");
-        path_label.set_halign(gtk::Align::Start);
+        path_label.set_halign(gtk::Align::Fill);
         path_label.set_xalign(0.0);
-        path_label.set_max_width_chars(1);
+        path_label.set_hexpand(true);
         path_label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
         title_col.append(&title_label);
         title_col.append(&path_label);
@@ -233,12 +233,29 @@ impl FileTree {
             *search_source.borrow_mut() = Some(source);
         });
 
+        let clear_tree = tree.clone();
+        search_entry.connect_stop_search(move |_| {
+            clear_tree.clear_search();
+        });
+
         tree.refresh();
         tree
     }
 
     pub fn widget(&self) -> &gtk::Box {
         &self.root_widget
+    }
+
+    pub fn clear_search(&self) -> bool {
+        if self.search_entry.text().is_empty() {
+            return false;
+        }
+        if let Some(previous) = self.search_source.borrow_mut().take() {
+            previous.remove();
+        }
+        self.search_entry.set_text("");
+        self.refresh();
+        true
     }
 
     pub fn current_root(&self) -> Option<PathBuf> {

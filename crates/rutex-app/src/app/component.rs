@@ -103,8 +103,6 @@ impl Component for App {
             set_content = &adw::OverlaySplitView {
                 set_sidebar: Some(&model.sidebar_stack),
                 set_collapsed: true,
-                #[watch]
-                set_show_sidebar: model.sidebar_visible || model.source_control_visible,
                 set_min_sidebar_width: 230.0,
                 set_max_sidebar_width: 380.0,
                 set_sidebar_width_fraction: 0.28,
@@ -265,8 +263,10 @@ impl Component for App {
             add_bottom_bar = &gtk::Box {
                 set_orientation: gtk::Orientation::Horizontal,
                 set_spacing: 6,
+                add_css_class: "toolbar",
                 add_css_class: "rutex-bottom-bar",
 
+                #[name = "status_box"]
                 gtk::Box {
                     set_orientation: gtk::Orientation::Horizontal,
                     set_spacing: 8,
@@ -327,8 +327,7 @@ impl Component for App {
                     } else {
                         tr("Compile (Ctrl+B / F5)")
                     }),
-                    add_css_class: "flat",
-                    add_css_class: "panel-pill",
+                    add_css_class: "pill",
                     set_valign: gtk::Align::Center,
                     connect_clicked => AppMsg::Compile,
 
@@ -356,7 +355,6 @@ impl Component for App {
                             } else {
                                 tr("compile")
                             },
-                            add_css_class: "panel-pill-label",
                         },
                     },
                 },
@@ -758,7 +756,10 @@ impl Component for App {
             sidebar_split_view: None,
             sidebar_transition_source: None,
             sidebar_transition_gen: 0,
+            sidebar_syncing: Rc::new(Cell::new(false)),
             main_overlay: None,
+            toast_overlay: None,
+            toast_generation: Rc::new(Cell::new(0)),
             word_wrap: initial_settings.word_wrap,
             wrap_width: None,
             dark_editor: initial_dark_editor,
@@ -800,7 +801,7 @@ impl Component for App {
             loading_dialog: None,
             file_dialog: None,
             modal_host,
-            about_dialog: None,
+            about_dialog: Some(super::dialogs::build_about_dialog()),
             source_control,
             source_control_visible: false,
             git_busy: false,
@@ -823,6 +824,29 @@ impl Component for App {
         let widgets = view_output!();
         model.sidebar_split_view = Some(widgets.split_view.clone());
         model.main_overlay = Some(widgets.main_overlay.clone());
+        let toast_overlay = adw::ToastOverlay::new();
+        toast_overlay.set_halign(gtk::Align::Fill);
+        toast_overlay.set_valign(gtk::Align::Fill);
+        toast_overlay.set_hexpand(true);
+        toast_overlay.set_vexpand(true);
+        toast_overlay.set_can_target(false);
+        toast_overlay.set_visible(false);
+        widgets.main_overlay.add_overlay(&toast_overlay);
+        widgets
+            .main_overlay
+            .set_measure_overlay(&toast_overlay, false);
+        model.toast_overlay = Some(toast_overlay);
+        let compact_breakpoint = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+            adw::BreakpointConditionLengthType::MaxWidth,
+            560.0,
+            adw::LengthUnit::Sp,
+        ));
+        compact_breakpoint.add_setter(
+            &widgets.status_box,
+            "visible",
+            Some(&glib::Value::from(false)),
+        );
+        root.add_breakpoint(compact_breakpoint);
         widgets
             .main_overlay
             .set_measure_overlay(&model.log_revealer, false);
@@ -845,9 +869,13 @@ impl Component for App {
             .update_property(&[gtk::accessible::Property::Label(&git_toggle_label)]);
         set_git_badge_state(&widgets.git_indicator, "clean");
         let split_visibility_sender = sender.clone();
+        let split_visibility_syncing = Rc::clone(&model.sidebar_syncing);
         widgets
             .split_view
             .connect_show_sidebar_notify(move |split_view| {
+                if split_visibility_syncing.get() {
+                    return;
+                }
                 split_visibility_sender
                     .input(AppMsg::SidebarVisibilityChanged(split_view.shows_sidebar()));
             });
@@ -1110,6 +1138,11 @@ impl Component for App {
                 }
             }
             AppMsg::SidebarVisibilityChanged(showing) => {
+                let desired_visible = self.sidebar_visible || self.source_control_visible;
+                if showing == desired_visible {
+                    return;
+                }
+                trace_folder(&format!("sidebar visibility changed: {showing}"));
                 if showing {
                     if self.sidebar_stack.visible_child_name().as_deref() == Some("git") {
                         if !self.source_control_visible {
@@ -1118,7 +1151,7 @@ impl Component for App {
                     } else if !self.sidebar_visible {
                         self.show_sidebar(&sender);
                     }
-                } else if self.sidebar_visible || self.source_control_visible {
+                } else {
                     self.begin_sidebar_transition(&sender);
                     self.sidebar_visible = false;
                     self.source_control_visible = false;
@@ -1218,7 +1251,7 @@ impl Component for App {
                     return;
                 }
                 if !path.is_file() {
-                    self.status_text = tr("File not found");
+                    self.set_status_with_toast(tr("File not found"));
                     return;
                 }
                 if self.is_dirty {
@@ -1250,34 +1283,57 @@ impl Component for App {
             AppMsg::FileDialogFinished => {
                 self.file_dialog = None;
             }
+            AppMsg::FolderDialogResult(path) => {
+                trace_folder("folder dialog result received");
+                self.file_dialog = None;
+                trace_folder("folder dialog released");
+                if let Some(path) = path {
+                    trace_folder(&format!("folder selected: {}", path.display()));
+                    sender.input(AppMsg::FolderOpened(path));
+                } else {
+                    trace_folder("folder selection cancelled or unavailable");
+                }
+            }
             AppMsg::OpenFolderDialog => {
+                trace_folder("open folder dialog requested");
                 self.dismiss_active_modal();
                 let dialog = gtk::FileDialog::builder()
                     .title(tr("Open Project Folder"))
                     .modal(true)
                     .build();
+                trace_folder("folder dialog built");
 
                 if let Some(dir) = self.file_tree.current_root().or_else(|| {
                     self.current_file
                         .as_ref()
                         .and_then(|p| p.parent().map(Path::to_path_buf))
                 }) {
+                    trace_folder(&format!("setting initial folder: {}", dir.display()));
                     dialog.set_initial_folder(Some(&gio::File::for_path(dir)));
                 }
 
                 self.file_dialog = Some(dialog.clone());
                 let folder_sender = sender.clone();
+                trace_folder("calling select_folder");
                 dialog.select_folder(Some(root), gio::Cancellable::NONE, move |res| {
-                    folder_sender.input(AppMsg::FileDialogFinished);
-                    if let Ok(file) = res
-                        && let Some(path) = file.path()
-                    {
-                        let folder_sender = folder_sender.clone();
-                        glib::idle_add_local_once(move || {
-                            folder_sender.input(AppMsg::FolderOpened(path));
-                        });
+                    match &res {
+                        Ok(file) => trace_folder(&format!(
+                            "folder dialog callback: selected {}",
+                            file.path()
+                                .map(|path| path.display().to_string())
+                                .unwrap_or_else(|| "<no path>".to_string())
+                        )),
+                        Err(err) => trace_folder(&format!("folder dialog callback error: {err}")),
                     }
+                    let chosen = res.ok().and_then(|file| file.path());
+                    // Deliver the result outside the portal callback and keep
+                    // the FileDialog alive until the idle runs.
+                    glib::idle_add_local_once(move || {
+                        trace_folder("folder dialog result dispatched");
+                        folder_sender.input(AppMsg::FolderDialogResult(chosen));
+                    });
                 });
+                trace_folder("select_folder returned");
             }
             AppMsg::FolderOpened(dir) => {
                 trace_folder(&format!("open start: {}", dir.display()));
@@ -1346,6 +1402,9 @@ impl Component for App {
                     return;
                 }
                 if self.find_bar.as_ref().is_some_and(FindBar::close) {
+                    return;
+                }
+                if self.file_tree.clear_search() {
                     return;
                 }
                 if self
@@ -1424,8 +1483,10 @@ impl Component for App {
                 let removal = self.personal_dictionary.borrow_mut().remove(&word);
                 match removal {
                     Ok(true) => {
-                        self.status_text =
-                            format!("{}: {word}", tr("Removed from personal dictionary"));
+                        self.set_status_with_toast(format!(
+                            "{}: {word}",
+                            tr("Removed from personal dictionary")
+                        ));
                         self.modal_host
                             .update_dictionary(self.personal_dictionary.borrow().words());
                         if let Some(spellcheck) = &self.spellcheck {
@@ -1434,13 +1495,18 @@ impl Component for App {
                     }
                     Ok(false) => {}
                     Err(error) => {
-                        self.status_text =
-                            format!("{}: {error}", tr("Could not update personal dictionary"));
+                        self.set_status_with_toast(format!(
+                            "{}: {error}",
+                            tr("Could not update personal dictionary")
+                        ));
                     }
                 }
             }
             AppMsg::PersonalDictionaryChanged(word) => {
-                self.status_text = format!("{}: {word}", tr("Added to personal dictionary"));
+                self.set_status_with_toast(format!(
+                    "{}: {word}",
+                    tr("Added to personal dictionary")
+                ));
                 self.modal_host
                     .update_dictionary(self.personal_dictionary.borrow().words());
                 if let Some(spellcheck) = &self.spellcheck {
@@ -1448,8 +1514,10 @@ impl Component for App {
                 }
             }
             AppMsg::SpellDictionaryError(error) => {
-                self.status_text =
-                    format!("{}: {error}", tr("Could not update personal dictionary"));
+                self.set_status_with_toast(format!(
+                    "{}: {error}",
+                    tr("Could not update personal dictionary")
+                ));
             }
             AppMsg::PdfPreviewOutput(output) => match output {
                 PdfPreviewOutput::PageCount(count) => {
@@ -1718,6 +1786,7 @@ impl Component for App {
 
                 if !success && !cancelled {
                     self.show_log();
+                    self.show_toast(&self.status_text.clone());
                 }
 
                 if let Some(pdf_path) = pdf_path {
@@ -1776,7 +1845,7 @@ impl Component for App {
                         });
                     }
                     Err(err) => {
-                        self.status_text = format!("{}: {err}", tr("SyncTeX error"));
+                        self.set_status_with_toast(format!("{}: {err}", tr("SyncTeX error")));
                     }
                 }
             }
@@ -1798,7 +1867,7 @@ impl Component for App {
                         );
                     }
                     Err(err) => {
-                        self.status_text = format!("{}: {err}", tr("SyncTeX error"));
+                        self.set_status_with_toast(format!("{}: {err}", tr("SyncTeX error")));
                     }
                 }
             }
@@ -1816,7 +1885,10 @@ impl Component for App {
                     }
                     Err(err) => {
                         recovery::clear_document(original_path.as_deref());
-                        self.status_text = format!("{}: {err}", tr("Failed to recover document"));
+                        self.set_status_with_toast(format!(
+                            "{}: {err}",
+                            tr("Failed to recover document")
+                        ));
                     }
                 }
                 self.show_next_recovery_dialog(&sender, root);

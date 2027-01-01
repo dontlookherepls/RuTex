@@ -287,6 +287,36 @@ pub(super) fn apply_editor_style_scheme(buffer: &sourceview5::Buffer, dark_edito
 }
 
 impl App {
+    pub(super) fn show_toast(&self, message: &str) {
+        let message = message.trim();
+        if message.is_empty() {
+            return;
+        }
+        if let Some(overlay) = &self.toast_overlay {
+            let generation = self.toast_generation.get().wrapping_add(1);
+            self.toast_generation.set(generation);
+            let toast = adw::Toast::new(message);
+            toast.set_timeout(3);
+            overlay.add_toast(toast);
+            overlay.set_visible(true);
+            let overlay = overlay.downgrade();
+            let generation_state = Rc::clone(&self.toast_generation);
+            glib::timeout_add_local_once(Duration::from_millis(3500), move || {
+                if generation_state.get() != generation {
+                    return;
+                }
+                if let Some(overlay) = overlay.upgrade() {
+                    overlay.set_visible(false);
+                }
+            });
+        }
+    }
+
+    pub(super) fn set_status_with_toast(&mut self, message: String) {
+        self.status_text = message.clone();
+        self.show_toast(&message);
+    }
+
     pub(super) fn focus_editor(&self) {
         if let Some(view) = &self.source_view {
             view.grab_focus();
@@ -342,7 +372,18 @@ impl App {
         trace_folder("sidebar transition finished");
     }
 
+    pub(super) fn set_split_sidebar_visible(&self, show: bool) {
+        if let Some(split_view) = &self.sidebar_split_view
+            && split_view.shows_sidebar() != show
+        {
+            self.sidebar_syncing.set(true);
+            split_view.set_show_sidebar(show);
+            self.sidebar_syncing.set(false);
+        }
+    }
+
     pub(super) fn show_sidebar(&mut self, sender: &ComponentSender<Self>) {
+        let was_visible = self.sidebar_visible || self.source_control_visible;
         if self.source_control_visible {
             self.source_control_visible = false;
             if let Some(source) = self.git_refresh_source.take() {
@@ -351,21 +392,22 @@ impl App {
         }
         self.sidebar_visible = true;
         self.sidebar_stack.set_visible_child_name("files");
-        self.begin_sidebar_transition(sender);
-        if let Some(split_view) = &self.sidebar_split_view {
-            split_view.set_show_sidebar(true);
+        if !was_visible {
+            self.begin_sidebar_transition(sender);
         }
+        self.set_split_sidebar_visible(self.sidebar_visible || self.source_control_visible);
     }
 
     pub(super) fn hide_sidebar(&mut self, sender: &ComponentSender<Self>) {
         if !self.sidebar_visible {
             return;
         }
+        let was_visible = self.sidebar_visible || self.source_control_visible;
         self.sidebar_visible = false;
-        self.begin_sidebar_transition(sender);
-        if let Some(split_view) = &self.sidebar_split_view {
-            split_view.set_show_sidebar(false);
+        if was_visible && !self.source_control_visible {
+            self.begin_sidebar_transition(sender);
         }
+        self.set_split_sidebar_visible(self.sidebar_visible || self.source_control_visible);
         self.focus_editor();
     }
 

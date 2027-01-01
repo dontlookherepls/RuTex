@@ -6,8 +6,6 @@ headerbar {
 }
 
 .rutex-bottom-bar {
-    border-top: 1px solid alpha(@borders, 0.95);
-    background-color: @headerbar_bg_color;
     padding: 4px 10px;
 }
 
@@ -15,32 +13,6 @@ headerbar {
     min-height: 24px;
     min-width: 24px;
     padding: 2px 6px;
-}
-
-.panel-pill {
-    min-height: 24px;
-    padding: 1px 10px 1px 9px;
-    border-radius: 9px;
-    border: 1px solid alpha(@borders, 0.95);
-    background-color: alpha(@window_fg_color, 0.06);
-    color: @window_fg_color;
-    transition: background-color 140ms ease, border-color 140ms ease;
-}
-
-.panel-pill:hover {
-    background-color: alpha(@window_fg_color, 0.11);
-}
-
-.panel-pill:checked {
-    background-color: alpha(@accent_bg_color, 0.20);
-    border-color: alpha(@accent_bg_color, 0.85);
-    color: @accent_color;
-}
-
-.panel-pill-label {
-    font-size: 0.80em;
-    font-weight: 700;
-    letter-spacing: 0.02em;
 }
 
 .git-badge-clean,
@@ -68,51 +40,6 @@ headerbar {
     opacity: 0.35;
     font-weight: 300;
     margin: 0 1px;
-}
-
-.rutex-modal-scrim {
-    background-color: rgba(0, 0, 0, 0.32);
-}
-
-.rutex-modal-card {
-    background-color: @popover_bg_color;
-    color: @popover_fg_color;
-    border-radius: 18px;
-    border: 1px solid alpha(@borders, 0.95);
-}
-
-.rutex-modal-card preferencespage,
-.rutex-modal-card scrolledwindow {
-    background-color: transparent;
-}
-
-.rutex-modal-header {
-    padding: 10px 10px 10px 14px;
-    background-color: alpha(@headerbar_bg_color, 0.75);
-    border-bottom: 1px solid alpha(@borders, 0.65);
-}
-
-.rutex-modal-header image {
-    color: alpha(@popover_fg_color, 0.65);
-}
-
-.rutex-modal-title {
-    color: @popover_fg_color;
-    font-size: 0.95em;
-    font-weight: 600;
-}
-
-.rutex-modal-close {
-    min-height: 24px;
-    min-width: 24px;
-    padding: 2px;
-    color: alpha(@popover_fg_color, 0.55);
-    transition: color 140ms ease, background-color 140ms ease;
-}
-
-.rutex-modal-close:hover {
-    color: @popover_fg_color;
-    background-color: alpha(@popover_fg_color, 0.10);
 }
 
 .log-droplet {
@@ -237,7 +164,7 @@ headerbar {
     padding: 0;
     border-radius: 8px;
     background-color: transparent;
-    transition: background-color 120ms ease;
+    transition: background-color 160ms ease, color 160ms ease;
 }
 
 .file-tree-row:hover {
@@ -253,16 +180,19 @@ headerbar {
 }
 
 .file-tree-active {
-    background-color: alpha(@accent_bg_color, 0.18);
+    background-color: @accent_bg_color;
+    color: @accent_fg_color;
     font-weight: 600;
 }
 
 .file-tree-active:hover {
-    background-color: alpha(@accent_bg_color, 0.24);
+    background-color: alpha(@accent_bg_color, 0.92);
 }
 
-.file-tree-active .file-tree-label {
-    color: @accent_color;
+.file-tree-active .file-tree-label,
+.file-tree-active .file-tree-folder-icon,
+.file-tree-active .file-tree-icon {
+    color: @accent_fg_color;
 }
 
 .file-tree-folder-icon {
@@ -285,34 +215,21 @@ headerbar {
 }
 
 paned > separator {
-    background-color: transparent;
-    background-image: linear-gradient(
-        to right,
-        transparent 2px,
-        alpha(@borders, 0.95) 2px,
-        alpha(@borders, 0.95) 3px,
-        transparent 3px
-    );
-    min-width: 6px;
+    min-width: 1px;
+    background-color: alpha(@borders, 0.85);
 }
 
 paned > separator:hover {
-    background-image: linear-gradient(
-        to right,
-        transparent 2px,
-        alpha(@accent_bg_color, 0.6) 2px,
-        alpha(@accent_bg_color, 0.6) 3px,
-        transparent 3px
-    );
+    background-color: alpha(@accent_bg_color, 0.55);
 }
 
 .rutex-pane {
-    border: 2px solid transparent;
-    border-radius: 10px;
+    border: 1px solid alpha(@borders, 0.75);
+    border-radius: 8px;
 }
 
 .rutex-pane.pane-active {
-    border-color: alpha(@accent_bg_color, 0.95);
+    border-color: alpha(@accent_bg_color, 0.55);
 }
 
 .rutex-editor-dark {
@@ -327,8 +244,8 @@ paned > separator:hover {
 }
 
 .rutex-editor-dark textview selection {
-    background-color: #3584e4;
-    color: #ffffff;
+    background-color: @accent_bg_color;
+    color: @accent_fg_color;
 }
 
 .rutex-editor textview.smooth-caret,
@@ -337,30 +254,26 @@ paned > separator:hover {
 }
 
 .selection-toolbar {
-    background-color: @popover_bg_color;
     color: @popover_fg_color;
-    border-radius: 9px;
-    border: 1px solid alpha(@borders, 0.95);
-    padding: 3px;
 }
 
 .selection-toolbar-popover > contents {
-    padding: 0;
-    background: transparent;
-    border: none;
-    box-shadow: none;
+    padding: 6px;
+    border-radius: 12px;
 }
 
 .selection-toolbar button {
-    min-width: 26px;
-    min-height: 26px;
+    min-width: 28px;
+    min-height: 28px;
     padding: 3px;
-    border-radius: 6px;
+    border-radius: 8px;
     color: @popover_fg_color;
+    background-color: transparent;
+    transition: background-color 160ms ease, color 160ms ease;
 }
 
 .selection-toolbar button:hover {
-    background-color: alpha(@popover_fg_color, 0.10);
+    background-color: alpha(@popover_fg_color, 0.08);
 }
 
 .selection-toolbar button:active {
@@ -386,61 +299,79 @@ paned > separator:hover {
 
 .latex-completion-popover > contents {
     padding: 6px;
-    border-radius: 14px;
+    border-radius: 12px;
+}
+
+.latex-completion-list {
+    background-color: transparent;
 }
 
 .latex-completion-list row {
-    min-height: 38px;
-    margin: 1px 2px;
-    border-radius: 10px;
+    min-height: 36px;
+    margin: 0;
+    padding: 0;
+    border-radius: 8px;
+    background-color: transparent;
     transition: background-color 160ms ease, color 160ms ease;
 }
 
+.latex-completion-list row:hover {
+    background-color: alpha(@popover_fg_color, 0.08);
+}
+
 .latex-completion-list row:selected {
-    background-color: alpha(@accent_bg_color, 0.20);
-    color: @accent_color;
+    background-color: @accent_bg_color;
+    color: @accent_fg_color;
+}
+
+.latex-completion-row-content {
+    padding: 6px 10px;
 }
 
 .latex-completion-list label {
-    font-size: 0.98em;
+    font-size: 0.96em;
 }
 
 .latex-completion-command {
     font-family: monospace;
-    font-size: 0.98em;
     font-weight: 600;
 }
 
+.latex-completion-description {
+    color: alpha(@popover_fg_color, 0.70);
+    font-size: 0.86em;
+}
+
+.latex-completion-list row:selected .latex-completion-description {
+    color: alpha(@accent_fg_color, 0.82);
+}
+
 .find-bar {
-    padding: 4px 5px;
-    border-radius: 9px;
+    padding: 6px;
+    border-radius: 12px;
     background-color: @popover_bg_color;
     color: @popover_fg_color;
-    border: 1px solid alpha(@accent_bg_color, 0.62);
+    border: 1px solid alpha(@borders, 0.95);
 }
 
 .find-bar entry {
-    min-height: 24px;
-    border-radius: 6px;
-    background-color: alpha(@popover_fg_color, 0.07);
-    border: 1px solid alpha(@borders, 0.55);
-    font-size: 0.88em;
-}
-
-.find-bar entry:focus-within {
-    border-color: alpha(@accent_bg_color, 0.85);
+    min-height: 28px;
+    border-radius: 8px;
+    font-size: 0.94em;
 }
 
 .find-bar-button {
-    min-width: 22px;
-    min-height: 22px;
-    padding: 2px;
-    border-radius: 5px;
+    min-width: 28px;
+    min-height: 28px;
+    padding: 3px;
+    border-radius: 8px;
     color: alpha(@popover_fg_color, 0.82);
+    background-color: transparent;
+    transition: background-color 160ms ease, color 160ms ease;
 }
 
 .find-bar-button:hover {
-    background-color: alpha(@popover_fg_color, 0.10);
+    background-color: alpha(@popover_fg_color, 0.08);
 }
 
 .find-bar-button:disabled {
@@ -459,56 +390,14 @@ paned > separator:hover {
 
 .git-remote-row {
     padding: 9px 10px;
-    border-radius: 10px;
-    background-color: alpha(@sidebar_fg_color, 0.055);
-    border: 1px solid alpha(@borders, 0.55);
 }
 
 .git-remote-url {
     font-size: 0.88em;
 }
 
-.git-disconnect-btn {
-    min-height: 28px;
-    padding: 3px 9px;
-    border-radius: 8px;
-    font-size: 0.86em;
-}
-
 .git-status-label {
     font-size: 0.90em;
-}
-
-.git-status-success {
-    color: @success_color;
-}
-
-.git-status-warning {
-    color: @warning_color;
-}
-
-.git-status-error {
-    color: @error_color;
-}
-
-.git-status-accent {
-    color: @accent_color;
-}
-
-.git-status-muted {
-    color: alpha(@sidebar_fg_color, 0.65);
-}
-
-.git-warning-label {
-    font-size: 0.8em;
-    color: @warning_color;
-}
-
-.git-action-button {
-    min-height: 36px;
-    padding: 6px 10px;
-    border-radius: 9px;
-    font-weight: 600;
 }
 
 .git-section-title {
@@ -531,15 +420,8 @@ paned > separator:hover {
     color: alpha(@sidebar_fg_color, 0.66);
 }
 
-.git-change-row {
-    min-height: 32px;
-    padding: 4px 8px;
-    border-radius: 8px;
-    transition: background-color 120ms ease;
-}
-
-.git-change-row:hover {
-    background-color: alpha(@sidebar_fg_color, 0.07);
+.git-changes-list row {
+    transition: background-color 160ms ease, color 160ms ease;
 }
 
 .git-change-badge {

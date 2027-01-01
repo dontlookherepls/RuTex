@@ -4,8 +4,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use relm4::adw::prelude::*;
 use relm4::gtk::glib;
-use relm4::gtk::prelude::*;
 use relm4::{adw, gtk};
 use rutex_git::{ChangeKind, ChangedFile, GitStatus};
 
@@ -16,13 +16,7 @@ const CHANGES_RENDER_BUDGET_MS: u64 = 4;
 
 type ChangesCache = (Option<PathBuf>, Vec<ChangedFile>);
 
-const STATUS_CLASSES: &[&str] = &[
-    "git-status-success",
-    "git-status-warning",
-    "git-status-error",
-    "git-status-accent",
-    "git-status-muted",
-];
+const STATUS_CLASSES: &[&str] = &["success", "warning", "error", "accent", "dim-label"];
 
 #[derive(Clone)]
 pub struct GitConnectRequest {
@@ -72,7 +66,7 @@ pub struct SourceControl {
 
     changes_section: gtk::Box,
     changes_badge: gtk::Label,
-    changes_list: gtk::Box,
+    changes_list: gtk::ListBox,
     changes_cache: Rc<RefCell<Option<ChangesCache>>>,
     changes_render_generation: Rc<Cell<u64>>,
 
@@ -173,6 +167,7 @@ impl SourceControl {
 
         // Remote row
         let remote_box = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        remote_box.add_css_class("card");
         remote_box.add_css_class("git-remote-row");
         remote_box.set_visible(false);
 
@@ -184,7 +179,6 @@ impl SourceControl {
 
         let disconnect_btn = gtk::Button::with_label(&tr("Disconnect"));
         disconnect_btn.add_css_class("flat");
-        disconnect_btn.add_css_class("git-disconnect-btn");
         disconnect_btn.set_valign(gtk::Align::Center);
 
         remote_box.append(&remote_label);
@@ -223,7 +217,8 @@ impl SourceControl {
         status_row.append(&cancel_btn);
 
         let warning_label = gtk::Label::new(None);
-        warning_label.add_css_class("git-warning-label");
+        warning_label.add_css_class("caption");
+        warning_label.add_css_class("warning");
         warning_label.set_halign(gtk::Align::Start);
         warning_label.set_xalign(0.0);
         warning_label.set_wrap(true);
@@ -236,15 +231,12 @@ impl SourceControl {
         let actions_box = gtk::Box::new(gtk::Orientation::Vertical, 8);
         actions_box.set_visible(false);
 
-        let (pull_btn, _) = labeled_button(
-            &tr("Pull changes"),
-            "folder-download-symbolic",
-            &["git-action-button"],
-        );
+        let (pull_btn, _) =
+            labeled_button(&tr("Pull changes"), "folder-download-symbolic", &["pill"]);
         let (push_btn, push_btn_label) = labeled_button(
             &tr("Push changes"),
             "document-send-symbolic",
-            &["git-action-button", "suggested-action"],
+            &["pill", "suggested-action"],
         );
 
         actions_box.append(&pull_btn);
@@ -268,7 +260,11 @@ impl SourceControl {
         changes_header.append(&changes_title);
         changes_header.append(&changes_badge);
 
-        let changes_list = gtk::Box::new(gtk::Orientation::Vertical, 1);
+        let changes_list = gtk::ListBox::new();
+        changes_list.add_css_class("boxed-list");
+        changes_list.add_css_class("git-changes-list");
+        changes_list.set_selection_mode(gtk::SelectionMode::None);
+        changes_list.set_activate_on_single_click(true);
         let changes_scroll = gtk::ScrolledWindow::new();
         changes_scroll.set_vexpand(true);
         changes_scroll.set_hexpand(true);
@@ -520,7 +516,7 @@ impl SourceControl {
             let label = self.busy_label.borrow().clone();
             self.status_label.set_label(&label);
             self.status_label.set_tooltip_text(None);
-            self.status_label.add_css_class("git-status-muted");
+            self.status_label.add_css_class("dim-label");
             self.refresh_btn.set_sensitive(false);
         } else {
             self.spinner.stop();
@@ -533,7 +529,7 @@ impl SourceControl {
                 (
                     "dialog-error-symbolic",
                     err.clone(),
-                    "git-status-error",
+                    "error",
                     Some(err.clone()),
                 )
             } else if conflicted > 0 {
@@ -545,18 +541,13 @@ impl SourceControl {
                 (
                     "dialog-warning-symbolic",
                     message,
-                    "git-status-warning",
+                    "warning",
                     Some(tr(
                         "Resolve the conflicts in your editor or with git, then refresh.",
                     )),
                 )
             } else if !status.is_repo {
-                (
-                    "object-select-symbolic",
-                    String::new(),
-                    "git-status-muted",
-                    None,
-                )
+                ("object-select-symbolic", String::new(), "dim-label", None)
             } else if let Some(upstream) = &status.upstream {
                 if status.ahead > 0 && status.behind > 0 {
                     let ahead = status.ahead;
@@ -569,7 +560,7 @@ impl SourceControl {
                             tr("ahead,"),
                             tr("behind")
                         ),
-                        "git-status-warning",
+                        "warning",
                         None,
                     )
                 } else if status.ahead > 0 {
@@ -584,7 +575,7 @@ impl SourceControl {
                                 ahead
                             )
                         ),
-                        "git-status-accent",
+                        "accent",
                         None,
                     )
                 } else if status.behind > 0 {
@@ -599,14 +590,14 @@ impl SourceControl {
                                 behind
                             )
                         ),
-                        "git-status-accent",
+                        "accent",
                         None,
                     )
                 } else {
                     (
                         "object-select-symbolic",
                         format!("{} {upstream}", tr("Up to date with")),
-                        "git-status-success",
+                        "success",
                         None,
                     )
                 }
@@ -618,14 +609,14 @@ impl SourceControl {
                         "{count} commits ready to push",
                         status.ahead,
                     ),
-                    "git-status-accent",
+                    "accent",
                     None,
                 )
             } else {
                 (
                     "object-select-symbolic",
                     tr("Ready for the first commit"),
-                    "git-status-muted",
+                    "dim-label",
                     None,
                 )
             };
@@ -637,7 +628,7 @@ impl SourceControl {
                 self.status_icon.add_css_class(class);
                 self.status_label.add_css_class(class);
             } else {
-                self.status_icon.add_css_class("git-status-muted");
+                self.status_icon.add_css_class("dim-label");
             }
 
             if error.is_none()
@@ -666,16 +657,15 @@ impl SourceControl {
                 self.changes_render_generation
                     .set(self.changes_render_generation.get().wrapping_add(1));
                 let generation = self.changes_render_generation.get();
-                clear_box(&self.changes_list);
+                clear_list(&self.changes_list);
                 *self.changes_cache.borrow_mut() =
                     Some((status.root.clone(), status.changes.clone()));
                 if status.changes.is_empty() {
-                    let empty = gtk::Label::new(Some(&tr("No local changes")));
+                    let empty = adw::ActionRow::builder()
+                        .title(tr("No local changes"))
+                        .build();
                     empty.add_css_class("dim-label");
-                    empty.add_css_class("caption");
-                    empty.set_halign(gtk::Align::Start);
-                    empty.set_margin_top(8);
-                    empty.set_margin_start(4);
+                    empty.set_activatable(false);
                     self.changes_list.append(&empty);
                 } else if status.changes.len() <= CHANGES_RENDER_BATCH_SIZE {
                     for change in &status.changes {
@@ -704,41 +694,29 @@ impl SourceControl {
 }
 
 fn append_change_row(
-    container: &gtk::Box,
+    container: &gtk::ListBox,
     root: Option<&Path>,
     change: &ChangedFile,
     on_open_file: &Rc<dyn Fn(PathBuf)>,
 ) {
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    row.set_hexpand(true);
-
     let name = change.path.to_string_lossy().into_owned();
-    let label = gtk::Label::new(Some(&name));
-    label.set_halign(gtk::Align::Start);
-    label.set_hexpand(true);
-    label.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-    label.set_tooltip_text(Some(&name));
+    let row = adw::ActionRow::builder().title(&name).build();
+    row.set_tooltip_text(Some(&name));
+    row.set_activatable(root.is_some());
 
     let badge = gtk::Label::new(Some(change.kind.badge()));
     badge.add_css_class("git-change-badge");
     badge.add_css_class(change.kind.css_class());
     badge.set_valign(gtk::Align::Center);
-
-    row.append(&label);
-    row.append(&badge);
-
-    let btn = gtk::Button::new();
-    btn.add_css_class("flat");
-    btn.add_css_class("git-change-row");
-    btn.set_child(Some(&row));
+    row.add_suffix(&badge);
 
     if let Some(root) = root {
         let callback = Rc::clone(on_open_file);
         let path = root.join(&change.path);
-        btn.connect_clicked(move |_| callback(path.clone()));
+        row.connect_activated(move |_| callback(path.clone()));
     }
 
-    container.append(&btn);
+    container.append(&row);
 }
 
 fn render_changes_chunked(
@@ -823,7 +801,7 @@ fn labeled_button(label: &str, icon_name: &str, classes: &[&str]) -> (gtk::Butto
     (button, text)
 }
 
-fn clear_box(container: &gtk::Box) {
+fn clear_list(container: &gtk::ListBox) {
     while let Some(child) = container.first_child() {
         container.remove(&child);
     }

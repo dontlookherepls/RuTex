@@ -9,6 +9,25 @@ use relm4::adw::prelude::*;
 use relm4::gtk::gio;
 use relm4::{ComponentSender, adw, gtk};
 
+pub(super) fn build_about_dialog() -> adw::AboutDialog {
+    let dialog = adw::AboutDialog::new();
+    dialog.set_application_icon("org.rutex.RuTex");
+    dialog.set_application_name("RuTex");
+    dialog.set_version(APP_VERSION);
+    dialog.set_developer_name(&tr("RuTex Contributors"));
+    dialog.set_comments(&tr("A GNOME-native LaTeX editor written in Rust."));
+    dialog.set_website("https://github.com/dontlookherepls/RuTex");
+    dialog.set_issue_url("https://github.com/dontlookherepls/RuTex/issues");
+    dialog.set_copyright(&tr("© 2026 RuTex Contributors"));
+    dialog.set_license_type(gtk::License::Gpl30);
+    dialog.set_release_notes_version(APP_VERSION);
+    let release_notes = gtk::glib::markup_escape_text(&tr(
+        "Added desktop and command-line file opening, durable atomic saves and per-document recovery, cancellable Git operations with safer credentials and selective commit/push, SyncTeX search, responsive PDF fit-width, clickable diagnostics, Italian translations, and automated tests.",
+    ));
+    dialog.set_release_notes(&format!("<p>{release_notes}</p>"));
+    dialog
+}
+
 impl App {
     pub(super) fn show_loading_dialog(&mut self, path: &Path, root: &adw::ApplicationWindow) {
         let file_name = path
@@ -262,23 +281,9 @@ impl App {
 
     pub(super) fn show_about_dialog(&mut self, root: &adw::ApplicationWindow) {
         let _ = self.modal_host.hide();
-        let dialog = adw::AboutDialog::new();
-        dialog.set_application_icon("org.rutex.RuTex");
-        dialog.set_application_name("RuTex");
-        dialog.set_version(APP_VERSION);
-        dialog.set_developer_name(&tr("RuTex Contributors"));
-        dialog.set_comments(&tr("A GNOME-native LaTeX editor written in Rust."));
-        dialog.set_website("https://github.com/dontlookherepls/RuTex");
-        dialog.set_issue_url("https://github.com/dontlookherepls/RuTex/issues");
-        dialog.set_copyright(&tr("© 2026 RuTex Contributors"));
-        dialog.set_license_type(gtk::License::Gpl30);
-        dialog.set_release_notes_version(APP_VERSION);
-        let release_notes = gtk::glib::markup_escape_text(&tr(
-            "Added desktop and command-line file opening, durable atomic saves and per-document recovery, cancellable Git operations with safer credentials and selective commit/push, SyncTeX search, responsive PDF fit-width, clickable diagnostics, Italian translations, and automated tests.",
-        ));
-        dialog.set_release_notes(&format!("<p>{release_notes}</p>"));
-        self.about_dialog = Some(dialog.clone());
-        dialog.present(Some(root));
+        if let Some(dialog) = &self.about_dialog {
+            dialog.present(Some(root));
+        }
     }
 
     pub(super) fn show_open_dialog(

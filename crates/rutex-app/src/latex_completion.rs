@@ -75,8 +75,15 @@ impl CompletionNavigation {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CompletionSide {
+    Above,
+    Below,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct CompletionPlacement {
     anchor: (i32, i32),
+    side: CompletionSide,
     max_height: i32,
 }
 
@@ -436,15 +443,12 @@ fn update_completion(state: &Rc<RefCell<CompletionState>>, widgets: &CompletionW
     for entry in &entries {
         let row = gtk::ListBoxRow::new();
         let content = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        content.set_margin_start(12);
-        content.set_margin_end(12);
-        content.set_margin_top(6);
-        content.set_margin_bottom(6);
+        content.add_css_class("latex-completion-row-content");
         let command = gtk::Label::new(Some(&entry.label));
         command.add_css_class("latex-completion-command");
         command.set_halign(gtk::Align::Start);
         let description = gtk::Label::new(Some(&entry.description));
-        description.add_css_class("dim-label");
+        description.add_css_class("latex-completion-description");
         description.set_halign(gtk::Align::End);
         description.set_hexpand(true);
         description.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -471,18 +475,29 @@ fn update_completion(state: &Rc<RefCell<CompletionState>>, widgets: &CompletionW
         return;
     }
 
-    let Some(anchor) = view.compute_point(
-        overlay,
-        &gtk::graphene::Point::new(view_x as f32, (view_y + location.height()) as f32),
+    let (Some(top_anchor), Some(bottom_anchor)) = (
+        view.compute_point(
+            overlay,
+            &gtk::graphene::Point::new(view_x as f32, view_y as f32),
+        ),
+        view.compute_point(
+            overlay,
+            &gtk::graphene::Point::new(view_x as f32, (view_y + location.height()) as f32),
+        ),
     ) else {
         hide_completion(popover);
         reset_completion_state(state);
         return;
     };
+    let caret_height = (bottom_anchor.y() - top_anchor.y()).round().max(1.0) as i32;
     let (_, natural_list_height, _, _) =
         list.measure(gtk::Orientation::Vertical, COMPLETION_MAX_WIDTH);
     let placement = completion_placement(
-        (anchor.x().round() as i32, anchor.y().round() as i32),
+        (
+            bottom_anchor.x().round() as i32,
+            bottom_anchor.y().round() as i32,
+        ),
+        caret_height,
         (overlay.width(), overlay.height()),
         natural_list_height,
     );
@@ -501,10 +516,20 @@ fn update_completion(state: &Rc<RefCell<CompletionState>>, widgets: &CompletionW
     scroller.set_max_content_width(popup_width);
     scroller.set_min_content_height(popup_height);
     scroller.set_max_content_height(max_height);
-    popover.set_position(gtk::PositionType::Bottom);
+    popover.set_position(match placement.side {
+        CompletionSide::Above => gtk::PositionType::Top,
+        CompletionSide::Below => gtk::PositionType::Bottom,
+    });
+    popover.set_offset(
+        0,
+        match placement.side {
+            CompletionSide::Above => -COMPLETION_POPOVER_OFFSET,
+            CompletionSide::Below => COMPLETION_POPOVER_OFFSET,
+        },
+    );
     popover.set_pointing_to(Some(&gdk::Rectangle::new(
-        anchor.x().round() as i32,
-        anchor.y().round() as i32,
+        placement.anchor.0,
+        placement.anchor.1,
         1,
         1,
     )));
@@ -513,6 +538,7 @@ fn update_completion(state: &Rc<RefCell<CompletionState>>, widgets: &CompletionW
 
 fn completion_placement(
     anchor: (i32, i32),
+    caret_height: i32,
     viewport: (i32, i32),
     natural_height: i32,
 ) -> Option<CompletionPlacement> {
@@ -520,25 +546,38 @@ fn completion_placement(
     if width <= 0 || height <= 0 {
         return None;
     }
-    let anchor = (
-        anchor.0.clamp(0, width.saturating_sub(1)),
-        anchor.1.clamp(0, height.saturating_sub(1)),
-    );
-    // Reserve room for the popover offset, its CSS contents padding, and the
-    // viewport edge so GTK can keep the popup below instead of flipping it.
-    let below = (height
-        - anchor.1
-        - COMPLETION_POPOVER_OFFSET
-        - COMPLETION_POPOVER_VERTICAL_PADDING
-        - COMPLETION_EDGE_MARGIN)
-        .max(0);
+    let anchor_x = anchor.0.clamp(0, width.saturating_sub(1));
+    let bottom_y = anchor.1.clamp(0, height.saturating_sub(1));
+    let top_y = (bottom_y - caret_height.max(1)).max(0);
+    let reservation =
+        COMPLETION_POPOVER_OFFSET + COMPLETION_POPOVER_VERTICAL_PADDING + COMPLETION_EDGE_MARGIN;
+    let below = (height - bottom_y - reservation).max(0);
+    let above = (top_y - reservation).max(0);
     let preferred_height = natural_height.clamp(COMPLETION_MIN_ROW_HEIGHT, COMPLETION_MAX_HEIGHT);
-    if below == 0 {
+    let side = if below >= preferred_height {
+        CompletionSide::Below
+    } else if above >= preferred_height || above > below {
+        CompletionSide::Above
+    } else {
+        CompletionSide::Below
+    };
+    let available = match side {
+        CompletionSide::Above => above,
+        CompletionSide::Below => below,
+    };
+    if available == 0 {
         return None;
     }
     Some(CompletionPlacement {
-        anchor,
-        max_height: preferred_height.min(below),
+        anchor: (
+            anchor_x,
+            match side {
+                CompletionSide::Above => top_y,
+                CompletionSide::Below => bottom_y,
+            },
+        ),
+        side,
+        max_height: preferred_height.min(available),
     })
 }
 
@@ -988,21 +1027,23 @@ mod tests {
     #[test]
     fn completion_popup_prefers_space_below_the_cursor() {
         assert_eq!(
-            completion_placement((160, 80), (480, 360), 120),
+            completion_placement((160, 100), 20, (480, 360), 120),
             Some(CompletionPlacement {
-                anchor: (160, 80),
+                anchor: (160, 100),
+                side: CompletionSide::Below,
                 max_height: 120,
             })
         );
     }
 
     #[test]
-    fn completion_popup_stays_below_and_shrinks_near_the_editor_bottom() {
+    fn completion_popup_flips_above_near_the_editor_bottom() {
         assert_eq!(
-            completion_placement((200, 350), (480, 380), 120),
+            completion_placement((200, 350), 20, (480, 380), 120),
             Some(CompletionPlacement {
-                anchor: (200, 350),
-                max_height: 4,
+                anchor: (200, 330),
+                side: CompletionSide::Above,
+                max_height: 120,
             })
         );
     }
@@ -1010,23 +1051,25 @@ mod tests {
     #[test]
     fn completion_popup_clamps_anchor_and_height_to_the_editor_viewport() {
         assert_eq!(
-            completion_placement((500, 200), (100, 320), 180),
+            completion_placement((500, 200), 20, (100, 320), 180),
             Some(CompletionPlacement {
-                anchor: (99, 200),
-                max_height: 94,
+                anchor: (99, 180),
+                side: CompletionSide::Above,
+                max_height: 154,
             })
         );
-        assert_eq!(completion_placement((0, 0), (0, 320), 180), None);
-        assert_eq!(completion_placement((0, 315), (100, 320), 90), None);
+        assert_eq!(completion_placement((0, 0), 20, (0, 320), 180), None);
+        assert_eq!(completion_placement((0, 10), 20, (100, 20), 90), None);
     }
 
     #[test]
     fn completion_popup_height_never_exceeds_available_space() {
         assert_eq!(
-            completion_placement((40, 100), (160, 130), 180),
+            completion_placement((40, 100), 20, (160, 130), 180),
             Some(CompletionPlacement {
-                anchor: (40, 100),
-                max_height: 4,
+                anchor: (40, 80),
+                side: CompletionSide::Above,
+                max_height: 54,
             })
         );
     }
@@ -1034,9 +1077,10 @@ mod tests {
     #[test]
     fn completion_popup_uses_the_larger_preferred_height_when_space_allows() {
         assert_eq!(
-            completion_placement((40, 100), (480, 600), 500),
+            completion_placement((40, 100), 20, (480, 600), 500),
             Some(CompletionPlacement {
                 anchor: (40, 100),
+                side: CompletionSide::Below,
                 max_height: COMPLETION_MAX_HEIGHT,
             })
         );
