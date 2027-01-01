@@ -452,17 +452,18 @@ popover.selection-popover > contents {
     color: @popover_fg_color;
     border-radius: 6px;
     border: 1px solid alpha(@accent_bg_color, 0.95);
+    margin: 0;
     padding: 0;
 }
 
 .selection-toolbar {
-    padding: 2px;
+    padding: 1px;
 }
 
 .selection-toolbar button {
-    min-width: 22px;
-    min-height: 22px;
-    padding: 2px;
+    min-width: 20px;
+    min-height: 18px;
+    padding: 1px;
     border-radius: 4px;
     color: @accent_color;
     transition: background-color 120ms ease;
@@ -481,9 +482,15 @@ popover.selection-popover > contents {
     font-weight: 700;
 }
 
+.selection-toolbar-glyph-italic {
+    font-family: serif;
+    font-style: italic;
+    font-weight: 600;
+}
+
 .selection-toolbar-separator {
     min-width: 1px;
-    margin: 3px 1px;
+    margin: 2px 1px;
     background-color: alpha(@accent_bg_color, 0.45);
 }
 

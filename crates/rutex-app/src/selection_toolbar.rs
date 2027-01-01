@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use relm4::adw;
 use relm4::adw::prelude::*;
-use relm4::gtk::{self, gdk, gio, glib, graphene};
+use relm4::gtk::{self, gdk, gio, glib};
 
 use crate::app::helpers::animations_enabled;
 use crate::i18n::tr;
@@ -13,7 +13,6 @@ const SHOW_DURATION_MS: u32 = 150;
 const HIDE_DURATION_MS: u32 = 110;
 const SELECTION_SETTLE_MS: u64 = 220;
 const SELECTION_RELEASE_MS: u64 = 70;
-const SLIDE_DISTANCE: f64 = 5.0;
 const TOOLBAR_SPACING: i32 = 1;
 
 type ScheduleSync = Rc<dyn Fn(u64)>;
@@ -29,7 +28,7 @@ struct ToolbarAnimationState {
 #[derive(Clone)]
 struct SelectionToolbar {
     popover: gtk::Popover,
-    fixed: gtk::Fixed,
+    revealer: gtk::Revealer,
     toolbar: gtk::Box,
     state: Rc<RefCell<ToolbarAnimationState>>,
 }
@@ -92,7 +91,6 @@ pub fn install_selection_toolbar(
         Rc::clone(&applying_action),
         Rc::clone(&schedule_sync),
     );
-    toolbar.finish_layout();
     toolbar.popover.set_parent(view);
 
     let mark_schedule = Rc::clone(&schedule_sync);
@@ -202,27 +200,38 @@ impl SelectionToolbar {
         popover.set_position(gtk::PositionType::Top);
         popover.add_css_class("selection-popover");
 
-        let fixed = gtk::Fixed::new();
         let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, TOOLBAR_SPACING);
         toolbar.add_css_class("selection-toolbar");
+        toolbar.set_halign(gtk::Align::Center);
+        toolbar.set_valign(gtk::Align::Center);
+
+        let revealer = gtk::Revealer::new();
+        revealer.set_transition_type(gtk::RevealerTransitionType::SlideUp);
+        revealer.set_transition_duration(SHOW_DURATION_MS);
+        revealer.set_reveal_child(false);
+        revealer.set_child(Some(&toolbar));
+        popover.set_child(Some(&revealer));
 
         let state = Rc::new(RefCell::new(ToolbarAnimationState::default()));
         let closed_state = Rc::clone(&state);
+        let closed_revealer = revealer.clone();
         popover.connect_closed(move |_| {
+            closed_revealer.set_reveal_child(false);
             let mut state = closed_state.borrow_mut();
             state.visible = false;
             state.hiding = false;
             state.generation = state.generation.wrapping_add(1);
+            if let Some(animation) = state.animation.take() {
+                animation.pause();
+            }
         });
 
-        let selection_toolbar = Self {
+        Self {
             popover,
-            fixed,
+            revealer,
             toolbar,
             state,
-        };
-        selection_toolbar.set_progress(0.0);
-        selection_toolbar
+        }
     }
 
     fn populate_buttons(
@@ -282,18 +291,6 @@ impl SelectionToolbar {
         add_image_toolbar_button(&self.toolbar, &context);
     }
 
-    fn finish_layout(&self) {
-        let (_, natural_width, _, _) = self.toolbar.measure(gtk::Orientation::Horizontal, -1);
-        let (_, natural_height, _, _) = self
-            .toolbar
-            .measure(gtk::Orientation::Vertical, natural_width);
-        let width = natural_width.max(1);
-        let height = natural_height.max(1);
-        self.fixed.set_size_request(width, height);
-        self.fixed.put(&self.toolbar, 0.0, 0.0);
-        self.popover.set_child(Some(&self.fixed));
-    }
-
     fn sync_selection(&self, view: &sourceview5::View, buffer: &sourceview5::Buffer) {
         if !view.is_mapped() {
             self.hide();
@@ -329,7 +326,9 @@ impl SelectionToolbar {
         };
 
         if !animations_enabled() {
+            self.revealer.set_transition_duration(0);
             self.set_progress(1.0);
+            self.revealer.set_reveal_child(true);
             self.popover.set_pointing_to(Some(&rect));
             if !self.popover.is_visible() {
                 self.popover.popup();
@@ -342,7 +341,6 @@ impl SelectionToolbar {
         if !self.popover.is_visible() {
             self.popover.popup();
         }
-
         let still_showing = {
             let state = self.state.borrow();
             state.visible && !state.hiding && state.generation == generation
@@ -350,9 +348,11 @@ impl SelectionToolbar {
         if !still_showing {
             return;
         }
+        self.revealer.set_transition_duration(SHOW_DURATION_MS);
+        self.revealer.set_reveal_child(true);
 
-        let target = animation_target(&self.fixed, &self.toolbar);
-        let animation = adw::TimedAnimation::new(&self.fixed, 0.0, 1.0, SHOW_DURATION_MS, target);
+        let target = animation_target(&self.toolbar);
+        let animation = adw::TimedAnimation::new(&self.toolbar, 0.0, 1.0, SHOW_DURATION_MS, target);
         animation.set_easing(adw::Easing::EaseOutCubic);
         animation.play();
         let mut state = self.state.borrow_mut();
@@ -381,6 +381,8 @@ impl SelectionToolbar {
                     previous.pause();
                 }
                 drop(state);
+                self.revealer.set_transition_duration(0);
+                self.revealer.set_reveal_child(false);
                 self.set_progress(0.0);
                 self.popover.popdown();
                 return;
@@ -394,8 +396,10 @@ impl SelectionToolbar {
             state.generation
         };
 
-        let target = animation_target(&self.fixed, &self.toolbar);
-        let animation = adw::TimedAnimation::new(&self.fixed, 1.0, 0.0, HIDE_DURATION_MS, target);
+        self.revealer.set_transition_duration(HIDE_DURATION_MS);
+        self.revealer.set_reveal_child(false);
+        let target = animation_target(&self.toolbar);
+        let animation = adw::TimedAnimation::new(&self.toolbar, 1.0, 0.0, HIDE_DURATION_MS, target);
         animation.set_easing(adw::Easing::EaseInCubic);
 
         let done_state = Rc::downgrade(&self.state);
@@ -427,7 +431,7 @@ impl SelectionToolbar {
     }
 
     fn set_progress(&self, progress: f64) {
-        apply_progress(&self.fixed, &self.toolbar, progress);
+        self.toolbar.set_opacity(progress.clamp(0.0, 1.0));
     }
 }
 
@@ -442,26 +446,25 @@ impl ToolbarGlyph {
     fn markup(self) -> &'static str {
         match self {
             Self::Bold => "<b>B</b>",
-            Self::Italic => "<i>I</i>",
+            Self::Italic => r#"<span font_family="serif" style="italic" weight="600">I</span>"#,
             Self::Underline => "<u>U</u>",
+        }
+    }
+
+    fn css_class(self) -> &'static str {
+        match self {
+            Self::Bold => "selection-toolbar-glyph-bold",
+            Self::Italic => "selection-toolbar-glyph-italic",
+            Self::Underline => "selection-toolbar-glyph-underline",
         }
     }
 }
 
-fn animation_target(fixed: &gtk::Fixed, toolbar: &gtk::Box) -> adw::CallbackAnimationTarget {
-    let fixed = fixed.clone();
+fn animation_target(toolbar: &gtk::Box) -> adw::CallbackAnimationTarget {
     let toolbar = toolbar.clone();
     adw::CallbackAnimationTarget::new(move |value| {
-        apply_progress(&fixed, &toolbar, value);
+        toolbar.set_opacity(value.clamp(0.0, 1.0));
     })
-}
-
-fn apply_progress(fixed: &gtk::Fixed, toolbar: &gtk::Box, progress: f64) {
-    let progress = progress.clamp(0.0, 1.0);
-    toolbar.set_opacity(progress);
-    let slide = (1.0 - progress) * SLIDE_DISTANCE;
-    let transform = gtk::gsk::Transform::new().translate(&graphene::Point::new(0.0, slide as f32));
-    fixed.set_child_transform(toolbar, Some(&transform));
 }
 
 #[derive(Clone)]
@@ -512,6 +515,7 @@ fn add_glyph_toolbar_button(
     let label = gtk::Label::new(None);
     label.set_markup(glyph.markup());
     label.add_css_class("selection-toolbar-glyph");
+    label.add_css_class(glyph.css_class());
     label.set_halign(gtk::Align::Center);
     label.set_valign(gtk::Align::Center);
     let button = make_toolbar_button(&label, accessible_label, tooltip);
@@ -533,6 +537,8 @@ fn add_symbolic_toolbar_button(
 ) {
     let image = gtk::Image::from_icon_name(icon_name);
     image.set_pixel_size(15);
+    image.set_halign(gtk::Align::Center);
+    image.set_valign(gtk::Align::Center);
     image.add_css_class("selection-toolbar-icon");
     let button = make_toolbar_button(&image, accessible_label, tooltip);
     let context = context.clone();
@@ -581,6 +587,8 @@ fn replace_at(
 fn add_image_toolbar_button(toolbar: &gtk::Box, context: &ActionContext) {
     let image = gtk::Image::from_icon_name("image-x-generic-symbolic");
     image.set_pixel_size(15);
+    image.set_halign(gtk::Align::Center);
+    image.set_valign(gtk::Align::Center);
     image.add_css_class("selection-toolbar-icon");
     let button = make_toolbar_button(
         &image,
