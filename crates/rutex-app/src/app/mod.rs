@@ -21,6 +21,7 @@ use crate::diagnostics::Diagnostic;
 use crate::file_load::PendingFileLoad;
 use crate::file_tree::FileTree;
 use crate::find_bar::FindBar;
+use crate::menu::PrimaryMenu;
 use crate::modal::ModalHost;
 use crate::pdf_preview::{PdfPreview, PdfPreviewOutput};
 use crate::recovery;
@@ -129,8 +130,7 @@ pub(crate) struct App {
     dark_editor: bool,
     match_theme: bool,
     settings: SettingsStore,
-    menu_popover: gtk::Popover,
-    recent_menu_box: gtk::Box,
+    primary_menu: PrimaryMenu,
     word_wrap_action: gio::SimpleAction,
     dark_editor_action: gio::SimpleAction,
     match_theme_action: gio::SimpleAction,

@@ -54,9 +54,6 @@ msgstr "È stato trovato uno snapshot di recupero non salvato per"
 msgid "Appearance"
 msgstr "Aspetto"
 
-msgid "Application"
-msgstr "Applicazione"
-
 msgid "Auto-save failed; recovery snapshot saved"
 msgstr "Salvataggio automatico fallito; snapshot di recupero salvata"
 
@@ -95,9 +92,6 @@ msgstr "Pulito"
 
 msgid "Close"
 msgstr "Chiudi"
-
-msgid "Close Menu"
-msgstr "Chiudi menu"
 
 msgid "Close Terminal"
 msgstr "Chiudi terminale"
@@ -239,9 +233,6 @@ msgstr ""
 "Inserisci l’URL del repository. Per repository privati via HTTPS aggiungi "
 "nome utente e token di accesso personale o password dell’app."
 
-msgid "External"
-msgstr "Esterno"
-
 msgid "Failed to finalize build output"
 msgstr "Finalizzazione dell’output di build fallita"
 
@@ -269,9 +260,6 @@ msgstr "Impossibile avviare il renderer PDF"
 msgid "Failed to start latexmk"
 msgstr "Avvio di latexmk fallito"
 
-msgid "File"
-msgstr "File"
-
 msgid "File changed on disk; recovery snapshot saved"
 msgstr "File modificato su disco; snapshot di recupero salvata"
 
@@ -289,9 +277,6 @@ msgstr "Trova nel documento (almeno 3 caratteri)"
 
 msgid "Fit PDF to Width"
 msgstr "Adatta il PDF alla larghezza"
-
-msgid "Folder"
-msgstr "Cartella"
 
 msgid "Folder does not exist"
 msgstr "La cartella non esiste"
@@ -401,6 +386,9 @@ msgstr "Nessuna modifica locale"
 msgid "No matching files"
 msgstr "Nessun file corrispondente"
 
+msgid "No recent files"
+msgstr "Nessun file recente"
+
 msgid "No upstream branch yet. Push once to set it, then pull."
 msgstr "Nessun branch upstream. Esegui un invio per impostarlo, poi scarica."
 
@@ -452,9 +440,6 @@ msgstr "Apertura file…"
 
 msgid "Open…"
 msgstr "Apri…"
-
-msgid "PDF"
-msgstr "PDF"
 
 msgid "PDF Preview"
 msgstr "Anteprima PDF"
@@ -540,9 +525,6 @@ msgstr "Aggiorna stato Git"
 msgid "Release Notes"
 msgstr "Note di rilascio"
 
-msgid "Reload"
-msgstr "Ricarica"
-
 msgid "Reload PDF"
 msgstr "Ricarica PDF"
 
@@ -602,9 +584,6 @@ msgstr "Mostra il PDF nella cartella"
 
 msgid "Source Control"
 msgstr "Controllo del codice sorgente"
-
-msgid "SyncTeX"
-msgstr "SyncTeX"
 
 msgid "SyncTeX cancelled"
 msgstr "SyncTeX annullato"
@@ -806,6 +785,30 @@ msgstr[1] "{count} corrispondenze"
 
 msgid "© 2026 RuTex Contributors"
 msgstr "© 2026 Contributori RuTex"
+
+#~ msgid "Application"
+#~ msgstr "Applicazione"
+
+#~ msgid "Close Menu"
+#~ msgstr "Chiudi menu"
+
+#~ msgid "External"
+#~ msgstr "Esterno"
+
+#~ msgid "File"
+#~ msgstr "File"
+
+#~ msgid "Folder"
+#~ msgstr "Cartella"
+
+#~ msgid "PDF"
+#~ msgstr "PDF"
+
+#~ msgid "Reload"
+#~ msgstr "Ricarica"
+
+#~ msgid "SyncTeX"
+#~ msgstr "SyncTeX"
 
 #~ msgid ""
 #~ "<p>Added desktop and command-line file opening, durable atomic saves and "

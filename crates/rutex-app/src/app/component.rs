@@ -534,6 +534,20 @@ impl Component for App {
         });
         actions.add_action(&open_action);
 
+        let open_recent_action =
+            gio::SimpleAction::new("open-recent", Some(glib::VariantTy::STRING));
+        let open_recent_sender = sender.clone();
+        open_recent_action.connect_activate(move |_, value| {
+            if let Some(path) = value.and_then(|value| value.str()) {
+                open_recent_sender.input(AppMsg::OpenRecent(PathBuf::from(path)));
+            }
+        });
+        actions.add_action(&open_recent_action);
+
+        let noop_action = gio::SimpleAction::new("noop", None);
+        noop_action.set_enabled(false);
+        actions.add_action(&noop_action);
+
         let save_action = gio::SimpleAction::new("save", None);
         let save_sender = sender.clone();
         save_action.connect_activate(move |_, _| {
@@ -733,7 +747,7 @@ impl Component for App {
         let log_revealer = gtk::Revealer::new();
         configure_revealer(&log_revealer, gtk::RevealerTransitionType::Crossfade);
 
-        let (menu_popover, recent_menu_box) = build_primary_menu(sender.clone());
+        let primary_menu = build_primary_menu(sender.clone());
         let modal_host = ModalHost::new(sender.clone());
 
         let mut model = App {
@@ -767,8 +781,7 @@ impl Component for App {
             dark_editor: initial_dark_editor,
             match_theme: initial_settings.match_theme,
             settings: settings.clone(),
-            menu_popover: menu_popover.clone(),
-            recent_menu_box,
+            primary_menu,
             word_wrap_action: word_wrap_action.clone(),
             dark_editor_action: dark_editor_action.clone(),
             match_theme_action: match_theme_action.clone(),
@@ -833,8 +846,10 @@ impl Component for App {
             .terminal_toggle
             .update_property(&[gtk::accessible::Property::Label(&terminal_toggle_label)]);
         widgets.root_overlay.add_overlay(model.modal_host.root());
-        widgets.menu_button.set_popover(Some(&menu_popover));
-        model.refresh_recent_menu(&sender);
+        widgets
+            .menu_button
+            .set_popover(Some(model.primary_menu.popover()));
+        model.refresh_recent_menu();
         let menu_dismiss_sender = sender.clone();
         widgets.menu_button.connect_active_notify(move |button| {
             if button.is_active() {

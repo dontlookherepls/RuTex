@@ -9,12 +9,11 @@ use super::writer::{WriteOutcome, WriteRequest};
 use crate::diagnostics::Diagnostic;
 use crate::file_load::FileLoadStep;
 use crate::i18n::tr;
-use crate::menu::{MENU_RECENT_LIMIT, menu_file_row};
 use crate::open_queue::drain_open_files;
 use crate::pdf_preview::PdfPreviewMsg;
 use crate::settings;
 use relm4::adw::prelude::*;
-use relm4::{ComponentController, ComponentSender, adw, gtk};
+use relm4::{ComponentController, ComponentSender, adw};
 use sourceview5::prelude::*;
 
 impl App {
@@ -68,7 +67,7 @@ impl App {
         }
 
         if finished {
-            self.finish_file_open(&path, sender);
+            self.finish_file_open(&path);
             return;
         }
 
@@ -76,7 +75,7 @@ impl App {
         schedule_file_load_tick(sender.clone(), generation);
     }
 
-    pub(super) fn finish_file_open(&mut self, path: &Path, sender: &ComponentSender<Self>) {
+    pub(super) fn finish_file_open(&mut self, path: &Path) {
         self.pending_open = None;
         self.file_loader = None;
         self.cancel_synctex();
@@ -100,7 +99,7 @@ impl App {
         }
         let path = path.to_path_buf();
         self.file_tree.set_active_file(Some(path.clone()));
-        self.remember_recent_file(&path, sender);
+        self.remember_recent_file(&path);
 
         let pdf_path = path.with_extension("pdf");
         if pdf_path.exists() {
@@ -170,10 +169,7 @@ impl App {
         }
     }
 
-    pub(super) fn refresh_recent_menu(&self, sender: &ComponentSender<Self>) {
-        while let Some(child) = self.recent_menu_box.first_child() {
-            self.recent_menu_box.remove(&child);
-        }
+    pub(super) fn refresh_recent_menu(&self) {
         let recent_files = self.settings.get().recent_files;
         let mut existing: Vec<String> = recent_files
             .iter()
@@ -187,35 +183,21 @@ impl App {
             self.settings.schedule_save();
         }
         existing.truncate(settings::MAX_RECENT_FILES);
-        if existing.is_empty() {
-            self.recent_menu_box.set_visible(false);
-            return;
-        }
-        let recent_files = existing;
-        let heading = gtk::Label::new(Some(&tr("Recent Files")));
-        heading.add_css_class("rutex-menu-heading");
-        heading.set_halign(gtk::Align::Start);
-        heading.set_margin_start(8);
-        heading.set_margin_top(4);
-        heading.set_margin_bottom(1);
-        self.recent_menu_box.append(&heading);
-        for recent in recent_files.iter().take(MENU_RECENT_LIMIT) {
-            let path = PathBuf::from(recent);
-            let label = path
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_else(|| recent.clone());
-            self.recent_menu_box.append(&menu_file_row(
-                &label,
-                path,
-                sender.clone(),
-                &self.menu_popover,
-            ));
-        }
-        self.recent_menu_box.set_visible(true);
+        let entries: Vec<(String, String)> = existing
+            .iter()
+            .map(|recent| {
+                let path = PathBuf::from(recent);
+                let label = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| recent.clone());
+                (label, recent.clone())
+            })
+            .collect();
+        self.primary_menu.set_recent_files(&entries);
     }
 
-    pub(super) fn remember_recent_file(&mut self, path: &Path, sender: &ComponentSender<Self>) {
+    pub(super) fn remember_recent_file(&mut self, path: &Path) {
         let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
         let path_string = canonical.to_string_lossy().into_owned();
         let folder = canonical
@@ -231,7 +213,7 @@ impl App {
             settings.recent_files.truncate(settings::MAX_RECENT_FILES);
         });
         self.settings.save_now();
-        self.refresh_recent_menu(sender);
+        self.refresh_recent_menu();
     }
 
     fn buffer_snapshot(&self) -> String {
@@ -366,7 +348,7 @@ impl App {
                         }
                         self.status_text = tr("Saved");
                         if context.remember_recent {
-                            self.remember_recent_file(&path, sender);
+                            self.remember_recent_file(&path);
                         }
                         if file_changed {
                             if self.file_tree.current_root().is_none()

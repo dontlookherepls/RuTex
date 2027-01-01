@@ -25,6 +25,7 @@ const ZOOM_STEP: f64 = 0.15;
 const DEFAULT_ZOOM: f64 = crate::settings::DEFAULT_PDF_ZOOM;
 const ZOOM_RENDER_DELAY_MS: u64 = 140;
 const VIEWPORT_RESIZE_DEBOUNCE_MS: u64 = 80;
+const VIEWPORT_RESIZE_RENDER_DELAY_MS: u64 = 60;
 const MAX_RENDER_PIXELS: f64 = 2_000_000.0;
 const FIT_WIDTH_SCROLLBAR_GUARD: f64 = 1.0;
 const WORKER_POLL_INTERVAL_MS: u64 = 4;
@@ -1354,7 +1355,7 @@ impl SimpleComponent for PdfPreview {
                     && let Some(zoom) =
                         viewport_resize_zoom(self.settings.get().pdf_fit_width, self.zoom, target)
                 {
-                    self.set_zoom_internal(zoom, false);
+                    self.set_zoom_internal(zoom, false, VIEWPORT_RESIZE_RENDER_DELAY_MS);
                 }
             }
             PdfPreviewMsg::SetThemeMatch(active) => {
@@ -1628,10 +1629,10 @@ impl PdfPreview {
     }
 
     fn set_zoom(&mut self, zoom: f64) {
-        self.set_zoom_internal(zoom, true);
+        self.set_zoom_internal(zoom, true, ZOOM_RENDER_DELAY_MS);
     }
 
-    fn set_zoom_internal(&mut self, zoom: f64, save_now: bool) {
+    fn set_zoom_internal(&mut self, zoom: f64, save_now: bool, render_delay_ms: u64) {
         self.zoom = zoom;
         let mut state = self.state.borrow_mut();
         state.zoom = zoom;
@@ -1659,7 +1660,7 @@ impl PdfPreview {
 
         let render_state = Rc::clone(&self.state);
         let render_area = self.drawing_area.clone();
-        glib::timeout_add_local_once(Duration::from_millis(ZOOM_RENDER_DELAY_MS), move || {
+        glib::timeout_add_local_once(Duration::from_millis(render_delay_ms.max(1)), move || {
             let mut state = render_state.borrow_mut();
             if state.zoom_generation != generation {
                 return;

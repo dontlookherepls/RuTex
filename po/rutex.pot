@@ -55,9 +55,6 @@ msgstr ""
 msgid "Appearance"
 msgstr ""
 
-msgid "Application"
-msgstr ""
-
 msgid "Auto-save failed; recovery snapshot saved"
 msgstr ""
 
@@ -95,9 +92,6 @@ msgid "Clean"
 msgstr ""
 
 msgid "Close"
-msgstr ""
-
-msgid "Close Menu"
 msgstr ""
 
 msgid "Close Terminal"
@@ -237,9 +231,6 @@ msgid ""
 "your username and a personal access token or app password."
 msgstr ""
 
-msgid "External"
-msgstr ""
-
 msgid "Failed to finalize build output"
 msgstr ""
 
@@ -267,9 +258,6 @@ msgstr ""
 msgid "Failed to start latexmk"
 msgstr ""
 
-msgid "File"
-msgstr ""
-
 msgid "File changed on disk; recovery snapshot saved"
 msgstr ""
 
@@ -286,9 +274,6 @@ msgid "Find in document (3+ characters)"
 msgstr ""
 
 msgid "Fit PDF to Width"
-msgstr ""
-
-msgid "Folder"
 msgstr ""
 
 msgid "Folder does not exist"
@@ -395,6 +380,9 @@ msgstr ""
 msgid "No matching files"
 msgstr ""
 
+msgid "No recent files"
+msgstr ""
+
 msgid "No upstream branch yet. Push once to set it, then pull."
 msgstr ""
 
@@ -444,9 +432,6 @@ msgid "Opening file…"
 msgstr ""
 
 msgid "Open…"
-msgstr ""
-
-msgid "PDF"
 msgstr ""
 
 msgid "PDF Preview"
@@ -533,9 +518,6 @@ msgstr ""
 msgid "Release Notes"
 msgstr ""
 
-msgid "Reload"
-msgstr ""
-
 msgid "Reload PDF"
 msgstr ""
 
@@ -594,9 +576,6 @@ msgid "Show PDF in Folder"
 msgstr ""
 
 msgid "Source Control"
-msgstr ""
-
-msgid "SyncTeX"
 msgstr ""
 
 msgid "SyncTeX cancelled"
