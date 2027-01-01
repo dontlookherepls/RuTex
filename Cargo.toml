@@ -18,6 +18,6 @@ relm4 = { version = "0.10", features = ["macros", "libadwaita"] }
 gtk4 = { version = "0.10", features = ["v4_12"] }
 libadwaita = { version = "0.8", features = ["v1_6"] }
 sourceview5 = "0.10"
-poppler-rs = "0.25"
+poppler-rs = "0.26"
 rutex-compiler = { path = "crates/rutex-compiler" }
 rutex-git = { path = "crates/rutex-git" }
