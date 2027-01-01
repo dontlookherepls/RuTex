@@ -1,16 +1,16 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use relm4::adw;
 use relm4::adw::prelude::*;
 use relm4::gtk::{self, gdk, gio, glib};
 
 use crate::app::helpers::animations_enabled;
 use crate::i18n::tr;
 
-const SHOW_DURATION_MS: u32 = 150;
-const HIDE_DURATION_MS: u32 = 110;
+const SHOW_DURATION_MS: u64 = 150;
+const HIDE_DURATION_MS: u64 = 110;
+const FADE_TICK_MS: u64 = 16;
 const SELECTION_SETTLE_MS: u64 = 220;
 const SELECTION_RELEASE_MS: u64 = 70;
 const TOOLBAR_SPACING: i32 = 1;
@@ -19,7 +19,7 @@ type ScheduleSync = Rc<dyn Fn(u64)>;
 
 #[derive(Default)]
 struct ToolbarAnimationState {
-    animation: Option<adw::TimedAnimation>,
+    animation_source: Option<glib::SourceId>,
     generation: u64,
     visible: bool,
     hiding: bool,
@@ -28,7 +28,6 @@ struct ToolbarAnimationState {
 #[derive(Clone)]
 struct SelectionToolbar {
     popover: gtk::Popover,
-    revealer: gtk::Revealer,
     toolbar: gtk::Box,
     state: Rc<RefCell<ToolbarAnimationState>>,
 }
@@ -204,31 +203,22 @@ impl SelectionToolbar {
         toolbar.add_css_class("selection-toolbar");
         toolbar.set_halign(gtk::Align::Center);
         toolbar.set_valign(gtk::Align::Center);
-
-        let revealer = gtk::Revealer::new();
-        revealer.set_transition_type(gtk::RevealerTransitionType::SlideUp);
-        revealer.set_transition_duration(SHOW_DURATION_MS);
-        revealer.set_reveal_child(false);
-        revealer.set_child(Some(&toolbar));
-        popover.set_child(Some(&revealer));
+        popover.set_child(Some(&toolbar));
 
         let state = Rc::new(RefCell::new(ToolbarAnimationState::default()));
         let closed_state = Rc::clone(&state);
-        let closed_revealer = revealer.clone();
         popover.connect_closed(move |_| {
-            closed_revealer.set_reveal_child(false);
             let mut state = closed_state.borrow_mut();
             state.visible = false;
             state.hiding = false;
             state.generation = state.generation.wrapping_add(1);
-            if let Some(animation) = state.animation.take() {
-                animation.pause();
+            if let Some(source) = state.animation_source.take() {
+                source.remove();
             }
         });
 
         Self {
             popover,
-            revealer,
             toolbar,
             state,
         }
@@ -319,16 +309,14 @@ impl SelectionToolbar {
             state.visible = true;
             state.hiding = false;
             state.generation = state.generation.wrapping_add(1);
-            if let Some(previous) = state.animation.take() {
-                previous.pause();
+            if let Some(previous) = state.animation_source.take() {
+                previous.remove();
             }
             state.generation
         };
 
         if !animations_enabled() {
-            self.revealer.set_transition_duration(0);
             self.set_progress(1.0);
-            self.revealer.set_reveal_child(true);
             self.popover.set_pointing_to(Some(&rect));
             if !self.popover.is_visible() {
                 self.popover.popup();
@@ -336,9 +324,15 @@ impl SelectionToolbar {
             return;
         }
 
-        self.set_progress(0.0);
+        let popover_visible = self.popover.is_visible();
+        let from = if popover_visible {
+            self.toolbar.opacity()
+        } else {
+            self.set_progress(0.0);
+            0.0
+        };
         self.popover.set_pointing_to(Some(&rect));
-        if !self.popover.is_visible() {
+        if !popover_visible {
             self.popover.popup();
         }
         let still_showing = {
@@ -348,17 +342,7 @@ impl SelectionToolbar {
         if !still_showing {
             return;
         }
-        self.revealer.set_transition_duration(SHOW_DURATION_MS);
-        self.revealer.set_reveal_child(true);
-
-        let target = animation_target(&self.toolbar);
-        let animation = adw::TimedAnimation::new(&self.toolbar, 0.0, 1.0, SHOW_DURATION_MS, target);
-        animation.set_easing(adw::Easing::EaseOutCubic);
-        animation.play();
-        let mut state = self.state.borrow_mut();
-        if state.visible && !state.hiding && state.generation == generation {
-            state.animation = Some(animation);
-        }
+        self.start_fade(from, 1.0, SHOW_DURATION_MS, generation, false);
     }
 
     fn hide(&self) {
@@ -377,12 +361,10 @@ impl SelectionToolbar {
                 state.visible = false;
                 state.hiding = false;
                 state.generation = state.generation.wrapping_add(1);
-                if let Some(previous) = state.animation.take() {
-                    previous.pause();
+                if let Some(previous) = state.animation_source.take() {
+                    previous.remove();
                 }
                 drop(state);
-                self.revealer.set_transition_duration(0);
-                self.revealer.set_reveal_child(false);
                 self.set_progress(0.0);
                 self.popover.popdown();
                 return;
@@ -390,43 +372,75 @@ impl SelectionToolbar {
 
             state.hiding = true;
             state.generation = state.generation.wrapping_add(1);
-            if let Some(previous) = state.animation.take() {
-                previous.pause();
+            if let Some(previous) = state.animation_source.take() {
+                previous.remove();
             }
             state.generation
         };
 
-        self.revealer.set_transition_duration(HIDE_DURATION_MS);
-        self.revealer.set_reveal_child(false);
-        let target = animation_target(&self.toolbar);
-        let animation = adw::TimedAnimation::new(&self.toolbar, 1.0, 0.0, HIDE_DURATION_MS, target);
-        animation.set_easing(adw::Easing::EaseInCubic);
+        let from = self.toolbar.opacity().clamp(0.0, 1.0);
+        self.start_fade(from, 0.0, HIDE_DURATION_MS, generation, true);
+    }
 
-        let done_state = Rc::downgrade(&self.state);
-        let done_popover = self.popover.clone();
-        animation.connect_done(move |_| {
-            let Some(state) = done_state.upgrade() else {
-                return;
+    fn start_fade(
+        &self,
+        from: f64,
+        to: f64,
+        duration_ms: u64,
+        generation: u64,
+        popdown_on_done: bool,
+    ) {
+        let state = Rc::downgrade(&self.state);
+        let toolbar = self.toolbar.clone();
+        let popover = self.popover.clone();
+        let started = Instant::now();
+        let duration = Duration::from_millis(duration_ms.max(1));
+        let source = glib::timeout_add_local(Duration::from_millis(FADE_TICK_MS), move || {
+            let Some(state) = state.upgrade() else {
+                return glib::ControlFlow::Break;
             };
-            let should_popdown = {
-                let mut state = state.borrow_mut();
-                if state.generation == generation && state.hiding {
-                    state.visible = false;
-                    state.hiding = false;
-                    true
-                } else {
-                    false
-                }
+            let current = {
+                let state = state.borrow();
+                state.generation == generation && state.visible
             };
-            if should_popdown {
-                done_popover.popdown();
+            if !current {
+                return glib::ControlFlow::Break;
             }
+            let progress = (started.elapsed().as_secs_f64() / duration.as_secs_f64()).min(1.0);
+            let eased = if to >= from {
+                1.0 - (1.0 - progress).powi(3)
+            } else {
+                progress.powi(3)
+            };
+            toolbar.set_opacity((from + (to - from) * eased).clamp(0.0, 1.0));
+            if progress >= 1.0 {
+                let should_popdown = {
+                    let mut state = state.borrow_mut();
+                    if state.generation == generation && state.visible {
+                        state.animation_source = None;
+                        if popdown_on_done {
+                            state.visible = false;
+                            state.hiding = false;
+                        }
+                        popdown_on_done
+                    } else {
+                        false
+                    }
+                };
+                if should_popdown {
+                    popover.popdown();
+                }
+                return glib::ControlFlow::Break;
+            }
+            glib::ControlFlow::Continue
         });
-
-        animation.play();
         let mut state = self.state.borrow_mut();
-        if state.hiding && state.generation == generation {
-            state.animation = Some(animation);
+        if state.generation == generation {
+            if let Some(previous) = state.animation_source.replace(source) {
+                previous.remove();
+            }
+        } else {
+            source.remove();
         }
     }
 
@@ -458,13 +472,6 @@ impl ToolbarGlyph {
             Self::Underline => "selection-toolbar-glyph-underline",
         }
     }
-}
-
-fn animation_target(toolbar: &gtk::Box) -> adw::CallbackAnimationTarget {
-    let toolbar = toolbar.clone();
-    adw::CallbackAnimationTarget::new(move |value| {
-        toolbar.set_opacity(value.clamp(0.0, 1.0));
-    })
 }
 
 #[derive(Clone)]

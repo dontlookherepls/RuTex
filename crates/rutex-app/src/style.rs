@@ -457,12 +457,12 @@ popover.selection-popover > contents {
 }
 
 .selection-toolbar {
-    padding: 1px;
+    padding: 2px;
 }
 
 .selection-toolbar button {
-    min-width: 20px;
-    min-height: 18px;
+    min-width: 22px;
+    min-height: 20px;
     padding: 1px;
     border-radius: 4px;
     color: @accent_color;
