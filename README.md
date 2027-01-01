@@ -67,6 +67,19 @@ nix develop
 cargo run --release
 ```
 
+The flake configures the public `rutex.cachix.org` binary cache. If your Nix
+installation does not trust flake-provided `nixConfig`, accept it explicitly or
+register the cache:
+
+```sh
+nix develop --accept-flake-config
+# or
+cachix use rutex
+```
+
+CI pushes successful `rutex` builds to Cachix using the `CACHIX_AUTH_TOKEN`
+secret; use a Cachix token scoped only to the `rutex` cache.
+
 Useful checks:
 
 ```sh
