@@ -18,6 +18,8 @@ relm4 = { version = "0.10", features = ["macros", "libadwaita"] }
 gtk4 = { version = "0.10", features = ["v4_12"] }
 libadwaita = { version = "0.8", features = ["v1_6"] }
 sourceview5 = "0.10"
-poppler-rs = "0.25"
+poppler-rs = "0.26"
+# poppler-rs 0.26 renders through cairo-rs 0.22 while gtk4 0.10 uses cairo 0.21.
+cairo-rs = "0.22"
 rutex-compiler = { path = "crates/rutex-compiler" }
 rutex-git = { path = "crates/rutex-git" }

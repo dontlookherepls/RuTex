@@ -10,8 +10,9 @@ use std::time::Duration;
 use crate::i18n::tr;
 use crate::settings::{MAX_PDF_ZOOM, MIN_PDF_ZOOM, SettingsStore};
 
+use cairo::{Context as RenderContext, Format as RenderFormat, ImageSurface as RenderImageSurface};
 use relm4::adw::prelude::*;
-use relm4::gtk::cairo::{Context, Format, ImageSurface};
+use relm4::gtk::cairo::{Format, ImageSurface};
 use relm4::gtk::gdk::RGBA;
 use relm4::gtk::{gio, glib};
 use relm4::{ComponentParts, ComponentSender, SimpleComponent, adw, gtk};
@@ -265,7 +266,7 @@ impl TintLut {
 /// Maps rendered white-paper PDF pixels onto the current GTK theme's background and foreground
 /// using a cached 256-entry integer lookup table for fast rendering.
 fn apply_theme_tint_rows(
-    surface: &mut ImageSurface,
+    surface: &mut RenderImageSurface,
     row_start: usize,
     row_end: usize,
     lut: &[u32; 256],
@@ -534,9 +535,9 @@ fn render_page_pixels(
 
     let surf_w = (page_w * render_scale).ceil().max(1.0) as i32;
     let surf_h = (page_h * render_scale).ceil().max(1.0) as i32;
-    let mut surface = ImageSurface::create(Format::ARgb32, surf_w, surf_h).ok()?;
+    let mut surface = RenderImageSurface::create(RenderFormat::ARgb32, surf_w, surf_h).ok()?;
     {
-        let offscreen = Context::new(&surface).ok()?;
+        let offscreen = RenderContext::new(&surface).ok()?;
         offscreen.set_source_rgb(1.0, 1.0, 1.0);
         let _ = offscreen.paint();
         offscreen.scale(render_scale, render_scale);
