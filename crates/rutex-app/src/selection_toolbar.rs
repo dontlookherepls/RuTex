@@ -14,6 +14,8 @@ const FADE_TICK_MS: u64 = 16;
 const SELECTION_SETTLE_MS: u64 = 220;
 const SELECTION_RELEASE_MS: u64 = 70;
 const TOOLBAR_SPACING: i32 = 1;
+const TOOLBAR_GAP: i32 = 6;
+const TOOLBAR_EDGE_MARGIN: i32 = 6;
 
 type ScheduleSync = Rc<dyn Fn(u64)>;
 
@@ -27,7 +29,7 @@ struct ToolbarAnimationState {
 
 #[derive(Clone)]
 struct SelectionToolbar {
-    popover: gtk::Popover,
+    overlay: gtk::Overlay,
     toolbar: gtk::Box,
     state: Rc<RefCell<ToolbarAnimationState>>,
 }
@@ -51,10 +53,11 @@ impl SelectionToolbarHandle {
 }
 
 pub fn install_selection_toolbar(
+    overlay: &gtk::Overlay,
     view: &sourceview5::View,
     buffer: &sourceview5::Buffer,
 ) -> SelectionToolbarHandle {
-    let toolbar = SelectionToolbar::new();
+    let toolbar = SelectionToolbar::new(overlay);
     let timeout_slot: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
     let pressed = Rc::new(Cell::new(false));
     let applying_action = Rc::new(Cell::new(false));
@@ -90,7 +93,6 @@ pub fn install_selection_toolbar(
         Rc::clone(&applying_action),
         Rc::clone(&schedule_sync),
     );
-    toolbar.popover.set_parent(view);
 
     let mark_schedule = Rc::clone(&schedule_sync);
     let mark_pressed = Rc::clone(&pressed);
@@ -192,35 +194,19 @@ impl SelectionToolbar {
         false
     }
 
-    fn new() -> Self {
-        let popover = gtk::Popover::new();
-        popover.set_has_arrow(false);
-        popover.set_autohide(false);
-        popover.set_position(gtk::PositionType::Top);
-        popover.add_css_class("selection-popover");
-
+    fn new(overlay: &gtk::Overlay) -> Self {
         let toolbar = gtk::Box::new(gtk::Orientation::Horizontal, TOOLBAR_SPACING);
         toolbar.add_css_class("selection-toolbar");
-        toolbar.set_halign(gtk::Align::Center);
-        toolbar.set_valign(gtk::Align::Center);
-        popover.set_child(Some(&toolbar));
-
-        let state = Rc::new(RefCell::new(ToolbarAnimationState::default()));
-        let closed_state = Rc::clone(&state);
-        popover.connect_closed(move |_| {
-            let mut state = closed_state.borrow_mut();
-            state.visible = false;
-            state.hiding = false;
-            state.generation = state.generation.wrapping_add(1);
-            if let Some(source) = state.animation_source.take() {
-                source.remove();
-            }
-        });
+        toolbar.set_halign(gtk::Align::Start);
+        toolbar.set_valign(gtk::Align::Start);
+        toolbar.set_visible(false);
+        toolbar.set_can_target(false);
+        overlay.add_overlay(&toolbar);
 
         Self {
-            popover,
+            overlay: overlay.clone(),
             toolbar,
-            state,
+            state: Rc::new(RefCell::new(ToolbarAnimationState::default())),
         }
     }
 
@@ -294,18 +280,77 @@ impl SelectionToolbar {
         let (x, y) =
             view.buffer_to_window_coords(gtk::TextWindowType::Widget, location.x(), location.y());
         let rect = gdk::Rectangle::new(x, y, location.width().max(1), location.height().max(1));
-        self.show_at(rect);
+        if rect.y() + rect.height() < 0
+            || rect.y() > view.height()
+            || rect.x() + rect.width() < 0
+            || rect.x() > view.width()
+        {
+            self.hide();
+            return;
+        }
+        self.show_at(view, rect);
     }
 
-    fn show_at(&self, rect: gdk::Rectangle) {
+    fn toolbar_position(
+        &self,
+        view: &sourceview5::View,
+        rect: &gdk::Rectangle,
+    ) -> Option<(i32, i32)> {
+        let (_, toolbar_w, _, _) = self.toolbar.measure(gtk::Orientation::Horizontal, -1);
+        let (_, toolbar_h, _, _) = self.toolbar.measure(gtk::Orientation::Vertical, toolbar_w);
+        let overlay_w = self.overlay.width();
+        let overlay_h = self.overlay.height();
+        if overlay_w <= 0 || overlay_h <= 0 || toolbar_w <= 0 || toolbar_h <= 0 {
+            return None;
+        }
+        let point = view.compute_point(
+            &self.overlay,
+            &gtk::graphene::Point::new(rect.x() as f32, rect.y() as f32),
+        )?;
+        let max_x = (overlay_w - toolbar_w - TOOLBAR_EDGE_MARGIN).max(TOOLBAR_EDGE_MARGIN);
+        let max_y = (overlay_h - toolbar_h - TOOLBAR_EDGE_MARGIN).max(TOOLBAR_EDGE_MARGIN);
+        let x = ((point.x() as i32 + rect.width() / 2) - toolbar_w / 2)
+            .clamp(TOOLBAR_EDGE_MARGIN, max_x);
+        let above = point.y() as i32 - toolbar_h - TOOLBAR_GAP;
+        let y = if above >= TOOLBAR_EDGE_MARGIN {
+            above.min(max_y)
+        } else {
+            (point.y() as i32 + rect.height() + TOOLBAR_GAP).clamp(TOOLBAR_EDGE_MARGIN, max_y)
+        };
+        Some((x, y))
+    }
+
+    fn apply_position(&self, (x, y): (i32, i32)) {
+        self.toolbar.set_margin_start(x);
+        self.toolbar.set_margin_top(y);
+    }
+
+    fn show_at(&self, view: &sourceview5::View, rect: gdk::Rectangle) {
+        if self.state.borrow().visible && !self.state.borrow().hiding && self.toolbar.is_visible() {
+            if let Some(position) = self.toolbar_position(view, &rect) {
+                self.apply_position(position);
+            }
+            return;
+        }
+
+        let was_visible = self.toolbar.is_visible();
+        let from = if was_visible {
+            self.toolbar.opacity()
+        } else {
+            self.set_progress(0.0);
+            0.0
+        };
+        self.toolbar.set_visible(true);
+        self.toolbar.set_can_target(true);
+        let Some(position) = self.toolbar_position(view, &rect) else {
+            self.toolbar.set_can_target(false);
+            self.toolbar.set_visible(false);
+            return;
+        };
+        self.apply_position(position);
+
         let generation = {
             let mut state = self.state.borrow_mut();
-            if state.visible && !state.hiding && self.popover.is_visible() {
-                drop(state);
-                self.popover.set_pointing_to(Some(&rect));
-                return;
-            }
-
             state.visible = true;
             state.hiding = false;
             state.generation = state.generation.wrapping_add(1);
@@ -317,31 +362,9 @@ impl SelectionToolbar {
 
         if !animations_enabled() {
             self.set_progress(1.0);
-            self.popover.set_pointing_to(Some(&rect));
-            if !self.popover.is_visible() {
-                self.popover.popup();
-            }
             return;
         }
 
-        let popover_visible = self.popover.is_visible();
-        let from = if popover_visible {
-            self.toolbar.opacity()
-        } else {
-            self.set_progress(0.0);
-            0.0
-        };
-        self.popover.set_pointing_to(Some(&rect));
-        if !popover_visible {
-            self.popover.popup();
-        }
-        let still_showing = {
-            let state = self.state.borrow();
-            state.visible && !state.hiding && state.generation == generation
-        };
-        if !still_showing {
-            return;
-        }
         self.start_fade(from, 1.0, SHOW_DURATION_MS, generation, false);
     }
 
@@ -351,7 +374,7 @@ impl SelectionToolbar {
             if !state.visible || state.hiding {
                 return;
             }
-            if !self.popover.is_visible() {
+            if !self.toolbar.is_visible() {
                 state.visible = false;
                 state.hiding = false;
                 return;
@@ -366,7 +389,8 @@ impl SelectionToolbar {
                 }
                 drop(state);
                 self.set_progress(0.0);
-                self.popover.popdown();
+                self.toolbar.set_can_target(false);
+                self.toolbar.set_visible(false);
                 return;
             }
 
@@ -388,11 +412,10 @@ impl SelectionToolbar {
         to: f64,
         duration_ms: u64,
         generation: u64,
-        popdown_on_done: bool,
+        hide_on_done: bool,
     ) {
         let state = Rc::downgrade(&self.state);
         let toolbar = self.toolbar.clone();
-        let popover = self.popover.clone();
         let started = Instant::now();
         let duration = Duration::from_millis(duration_ms.max(1));
         let source = glib::timeout_add_local(Duration::from_millis(FADE_TICK_MS), move || {
@@ -414,21 +437,22 @@ impl SelectionToolbar {
             };
             toolbar.set_opacity((from + (to - from) * eased).clamp(0.0, 1.0));
             if progress >= 1.0 {
-                let should_popdown = {
+                let should_hide = {
                     let mut state = state.borrow_mut();
                     if state.generation == generation && state.visible {
                         state.animation_source = None;
-                        if popdown_on_done {
+                        if hide_on_done {
                             state.visible = false;
                             state.hiding = false;
                         }
-                        popdown_on_done
+                        hide_on_done
                     } else {
                         false
                     }
                 };
-                if should_popdown {
-                    popover.popdown();
+                if should_hide {
+                    toolbar.set_can_target(false);
+                    toolbar.set_visible(false);
                 }
                 return glib::ControlFlow::Break;
             }

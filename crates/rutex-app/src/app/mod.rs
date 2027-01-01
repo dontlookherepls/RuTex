@@ -152,6 +152,7 @@ pub(crate) struct App {
     file_load_restore_highlighting: Option<bool>,
     loading_dialog: Option<LoadingDialog>,
     modal_host: ModalHost,
+    about_dialog: Option<adw::AboutDialog>,
     source_control: SourceControl,
     source_control_visible: bool,
     source_control_revealer: gtk::Revealer,

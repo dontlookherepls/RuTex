@@ -94,33 +94,6 @@ headerbar {
     background-color: alpha(@popover_fg_color, 0.10);
 }
 
-.rutex-about-body {
-    padding: 20px 24px 24px 24px;
-}
-
-.rutex-about-caption {
-    font-size: 0.88em;
-    color: alpha(@popover_fg_color, 0.65);
-}
-
-.rutex-about-separator {
-    margin: 8px 0 8px 0;
-    min-height: 1px;
-    background-color: alpha(@borders, 0.65);
-}
-
-.rutex-about-section {
-    font-size: 0.78em;
-    font-weight: 700;
-    letter-spacing: 0.05em;
-    color: alpha(@popover_fg_color, 0.70);
-}
-
-.rutex-about-notes {
-    font-size: 0.90em;
-    color: @popover_fg_color;
-}
-
 .log-droplet {
     background-color: @popover_bg_color;
     color: @popover_fg_color;
@@ -353,21 +326,11 @@ paned > separator:hover {
     caret-color: transparent;
 }
 
-popover.selection-popover {
-    background-color: transparent;
-    box-shadow: none;
-}
-
-popover.selection-popover > contents {
+.selection-toolbar {
     background-color: @headerbar_bg_color;
     color: @popover_fg_color;
     border-radius: 6px;
     border: 1px solid alpha(@accent_bg_color, 0.95);
-    margin: 0;
-    padding: 0;
-}
-
-.selection-toolbar {
     padding: 2px;
 }
 

@@ -238,8 +238,36 @@ impl App {
         hidden
     }
 
-    pub(super) fn show_about_dialog(&mut self) {
-        self.modal_host.show_about();
+    pub(super) fn dismiss_about_dialog(&mut self) -> bool {
+        let Some(dialog) = self.about_dialog.as_ref() else {
+            return false;
+        };
+        if dialog.is_visible() {
+            dialog.close();
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn show_about_dialog(&mut self, root: &adw::ApplicationWindow) {
+        let _ = self.modal_host.hide();
+        let dialog = adw::AboutDialog::new();
+        dialog.set_application_icon("org.rutex.RuTex");
+        dialog.set_application_name("RuTex");
+        dialog.set_version(APP_VERSION);
+        dialog.set_developer_name(&tr("RuTex Contributors"));
+        dialog.set_comments(&tr("A GNOME-native LaTeX editor written in Rust."));
+        dialog.set_website("https://github.com/dontlookherepls/RuTex");
+        dialog.set_issue_url("https://github.com/dontlookherepls/RuTex/issues");
+        dialog.set_copyright(&tr("© 2026 RuTex Contributors"));
+        dialog.set_license_type(gtk::License::Gpl30);
+        dialog.set_release_notes_version(APP_VERSION);
+        dialog.set_release_notes(&tr(
+            "Added desktop and command-line file opening, durable atomic saves and per-document recovery, cancellable Git operations with safer credentials and selective commit/push, SyncTeX search, responsive PDF fit-width, clickable diagnostics, Italian translations, and automated tests.",
+        ));
+        self.about_dialog = Some(dialog.clone());
+        dialog.present(Some(root));
     }
 
     pub(super) fn show_open_dialog(

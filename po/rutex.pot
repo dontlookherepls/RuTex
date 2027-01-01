@@ -329,16 +329,10 @@ msgstr ""
 msgid "Insert link"
 msgstr ""
 
-msgid "Issue Tracker"
-msgstr ""
-
 msgid "Italic"
 msgstr ""
 
 msgid "LaTeX Files (*.tex)"
-msgstr ""
-
-msgid "Licensed under the GNU General Public License v3.0 or later."
 msgstr ""
 
 msgid "Ln"
@@ -515,9 +509,6 @@ msgstr ""
 msgid "Refresh Git Status"
 msgstr ""
 
-msgid "Release Notes"
-msgstr ""
-
 msgid "Reload PDF"
 msgstr ""
 
@@ -643,12 +634,6 @@ msgid "Use the dark editor color scheme."
 msgstr ""
 
 msgid "Username (optional)"
-msgstr ""
-
-msgid "Version"
-msgstr ""
-
-msgid "Website"
 msgstr ""
 
 msgid "Word wrap"

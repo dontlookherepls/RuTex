@@ -335,17 +335,11 @@ msgstr "Inserisci immagine (\\includegraphics{…})"
 msgid "Insert link"
 msgstr "Inserisci link"
 
-msgid "Issue Tracker"
-msgstr "Segnalazioni"
-
 msgid "Italic"
 msgstr "Corsivo"
 
 msgid "LaTeX Files (*.tex)"
 msgstr "File LaTeX (*.tex)"
-
-msgid "Licensed under the GNU General Public License v3.0 or later."
-msgstr "Distribuito con licenza GNU General Public License v3.0 o successiva."
 
 msgid "Ln"
 msgstr "Riga"
@@ -522,9 +516,6 @@ msgstr "Aggiorna cartella"
 msgid "Refresh Git Status"
 msgstr "Aggiorna stato Git"
 
-msgid "Release Notes"
-msgstr "Note di rilascio"
-
 msgid "Reload PDF"
 msgstr "Ricarica PDF"
 
@@ -660,12 +651,6 @@ msgstr "Usa lo schema scuro dell’editor."
 msgid "Username (optional)"
 msgstr "Nome utente (opzionale)"
 
-msgid "Version"
-msgstr "Versione"
-
-msgid "Website"
-msgstr "Sito web"
-
 msgid "Word wrap"
 msgstr "A capo automatico"
 
@@ -785,6 +770,22 @@ msgstr[1] "{count} corrispondenze"
 
 msgid "© 2026 RuTex Contributors"
 msgstr "© 2026 Contributori RuTex"
+
+#~ msgid "Issue Tracker"
+#~ msgstr "Segnalazioni"
+
+#~ msgid "Licensed under the GNU General Public License v3.0 or later."
+#~ msgstr ""
+#~ "Distribuito con licenza GNU General Public License v3.0 o successiva."
+
+#~ msgid "Release Notes"
+#~ msgstr "Note di rilascio"
+
+#~ msgid "Version"
+#~ msgstr "Versione"
+
+#~ msgid "Website"
+#~ msgstr "Sito web"
 
 #~ msgid "Application"
 #~ msgstr "Applicazione"

@@ -7,21 +7,14 @@ use relm4::adw::prelude::*;
 use relm4::gtk::{self, gdk, glib, graphene};
 
 use crate::app::helpers::animations_enabled;
-use crate::app::{APP_VERSION, App, AppMsg};
+use crate::app::{App, AppMsg};
 use crate::i18n::tr;
 
 const MODAL_WIDTH: i32 = 460;
 const SETTINGS_HEIGHT: i32 = 520;
-const ABOUT_HEIGHT: i32 = 560;
 const MODAL_SHOW_MS: u32 = 170;
 const MODAL_HIDE_MS: u32 = 130;
 const MODAL_SLIDE: f64 = 14.0;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ModalKind {
-    Settings,
-    About,
-}
 
 #[derive(Default)]
 struct ModalState {
@@ -38,12 +31,6 @@ struct SettingsCard {
     match_theme_switch: gtk::Switch,
 }
 
-struct AboutCard {
-    focus: gtk::Button,
-    website: gtk::LinkButton,
-    issues: gtk::LinkButton,
-}
-
 pub struct ModalHost {
     root: gtk::Overlay,
     scrim: gtk::Box,
@@ -51,12 +38,10 @@ pub struct ModalHost {
     stack: gtk::Stack,
     sender: ComponentSender<App>,
     state: Rc<RefCell<ModalState>>,
-    current_kind: Cell<ModalKind>,
     updating_switches: Rc<Cell<bool>>,
     focus_order: Rc<RefCell<Vec<gtk::Widget>>>,
     previous_focus: Rc<RefCell<Option<gtk::Widget>>>,
     settings_card: RefCell<Option<SettingsCard>>,
-    about_card: RefCell<Option<AboutCard>>,
 }
 
 impl ModalHost {
@@ -130,12 +115,10 @@ impl ModalHost {
             stack,
             sender,
             state: Rc::new(RefCell::new(ModalState::default())),
-            current_kind: Cell::new(ModalKind::Settings),
             updating_switches,
             focus_order,
             previous_focus,
             settings_card: RefCell::new(None),
-            about_card: RefCell::new(None),
         }
     }
 
@@ -152,12 +135,7 @@ impl ModalHost {
             card.match_theme_switch.set_active(match_theme);
             self.updating_switches.set(false);
         }
-        self.show_page(ModalKind::Settings);
-    }
-
-    pub fn show_about(&self) {
-        self.ensure_about_card();
-        self.show_page(ModalKind::About);
+        self.show_page();
     }
 
     fn ensure_settings_card(&self) {
@@ -169,18 +147,9 @@ impl ModalHost {
         *self.settings_card.borrow_mut() = Some(controls);
     }
 
-    fn ensure_about_card(&self) {
-        if self.about_card.borrow().is_some() {
-            return;
-        }
-        let (card, controls) = build_about_card(&self.sender);
-        self.stack.add_named(&card, Some("about"));
-        *self.about_card.borrow_mut() = Some(controls);
-    }
-
-    fn show_page(&self, kind: ModalKind) {
+    fn show_page(&self) {
         let mut state = self.state.borrow_mut();
-        if state.visible && !state.hiding && self.current_kind.get() == kind {
+        if state.visible && !state.hiding {
             return;
         }
         if !state.visible
@@ -189,13 +158,9 @@ impl ModalHost {
             *self.previous_focus.borrow_mut() = Some(focus);
         }
 
-        self.current_kind.set(kind);
-        self.apply_page(kind);
-        self.set_focus_order(kind);
-        let title = match kind {
-            ModalKind::Settings => tr("Settings"),
-            ModalKind::About => tr("About RuTex"),
-        };
+        self.apply_page();
+        self.set_focus_order();
+        let title = tr("Settings");
         let role = tr("Dialog");
         self.root.update_property(&[
             gtk::accessible::Property::Label(&title),
@@ -303,44 +268,26 @@ impl ModalHost {
         true
     }
 
-    fn apply_page(&self, kind: ModalKind) {
-        let (page, height) = match kind {
-            ModalKind::Settings => ("settings", SETTINGS_HEIGHT),
-            ModalKind::About => ("about", ABOUT_HEIGHT),
-        };
-        self.stack.set_visible_child_name(page);
-        self.stack.set_size_request(MODAL_WIDTH, height);
-        self.fixed.set_size_request(MODAL_WIDTH, height);
+    fn apply_page(&self) {
+        self.stack.set_visible_child_name("settings");
+        self.stack.set_size_request(MODAL_WIDTH, SETTINGS_HEIGHT);
+        self.fixed.set_size_request(MODAL_WIDTH, SETTINGS_HEIGHT);
     }
 
-    fn set_focus_order(&self, kind: ModalKind) {
-        let order = match kind {
-            ModalKind::Settings => self
-                .settings_card
-                .borrow()
-                .as_ref()
-                .map(|card| {
-                    vec![
-                        card.focus.clone().upcast::<gtk::Widget>(),
-                        card.dark_switch.clone().upcast::<gtk::Widget>(),
-                        card.word_wrap_switch.clone().upcast::<gtk::Widget>(),
-                        card.match_theme_switch.clone().upcast::<gtk::Widget>(),
-                    ]
-                })
-                .unwrap_or_default(),
-            ModalKind::About => self
-                .about_card
-                .borrow()
-                .as_ref()
-                .map(|card| {
-                    vec![
-                        card.focus.clone().upcast::<gtk::Widget>(),
-                        card.website.clone().upcast::<gtk::Widget>(),
-                        card.issues.clone().upcast::<gtk::Widget>(),
-                    ]
-                })
-                .unwrap_or_default(),
-        };
+    fn set_focus_order(&self) {
+        let order = self
+            .settings_card
+            .borrow()
+            .as_ref()
+            .map(|card| {
+                vec![
+                    card.focus.clone().upcast::<gtk::Widget>(),
+                    card.dark_switch.clone().upcast::<gtk::Widget>(),
+                    card.word_wrap_switch.clone().upcast::<gtk::Widget>(),
+                    card.match_theme_switch.clone().upcast::<gtk::Widget>(),
+                ]
+            })
+            .unwrap_or_default();
         *self.focus_order.borrow_mut() = order;
     }
 
@@ -357,18 +304,11 @@ impl ModalHost {
     }
 
     fn focus_current(&self) {
-        let focus = match self.current_kind.get() {
-            ModalKind::Settings => self
-                .settings_card
-                .borrow()
-                .as_ref()
-                .map(|card| card.focus.clone()),
-            ModalKind::About => self
-                .about_card
-                .borrow()
-                .as_ref()
-                .map(|card| card.focus.clone()),
-        };
+        let focus = self
+            .settings_card
+            .borrow()
+            .as_ref()
+            .map(|card| card.focus.clone());
         if let Some(focus) = focus {
             glib::idle_add_local_once(move || {
                 if focus.is_mapped() {
@@ -564,110 +504,6 @@ fn add_settings_switch(
     row.set_activatable_widget(Some(&toggle));
     group.add(&row);
     toggle
-}
-
-fn build_about_card(sender: &ComponentSender<App>) -> (gtk::Box, AboutCard) {
-    let card = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    card.add_css_class("rutex-modal-card");
-    card.set_size_request(MODAL_WIDTH, ABOUT_HEIGHT);
-    card.set_overflow(gtk::Overflow::Hidden);
-
-    let (header, close) = modal_header(sender.clone(), "help-about-symbolic", &tr("About RuTex"));
-    card.append(&header);
-
-    let scrolled = gtk::ScrolledWindow::new();
-    scrolled.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-    scrolled.set_vexpand(true);
-
-    let body = gtk::Box::new(gtk::Orientation::Vertical, 8);
-    body.add_css_class("rutex-about-body");
-
-    let icon = gtk::Image::from_icon_name("org.rutex.RuTex");
-    icon.set_pixel_size(72);
-    icon.set_halign(gtk::Align::Center);
-
-    let title = gtk::Label::new(Some("RuTex"));
-    title.add_css_class("title-1");
-    title.set_halign(gtk::Align::Center);
-
-    let version = gtk::Label::new(Some(&format!("{} {}", tr("Version"), APP_VERSION)));
-    version.add_css_class("rutex-about-caption");
-    version.set_halign(gtk::Align::Center);
-
-    let developer = gtk::Label::new(Some(&tr("RuTex Contributors")));
-    developer.add_css_class("rutex-about-caption");
-    developer.set_halign(gtk::Align::Center);
-
-    let comments = gtk::Label::new(Some(&tr("A GNOME-native LaTeX editor written in Rust.")));
-    comments.set_wrap(true);
-    comments.set_justify(gtk::Justification::Center);
-    comments.set_halign(gtk::Align::Center);
-    comments.set_max_width_chars(42);
-
-    let links = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-    links.set_halign(gtk::Align::Center);
-    links.set_margin_top(4);
-    let website =
-        gtk::LinkButton::with_label(&tr("Website"), "https://github.com/dontlookherepls/RuTex");
-    let issues = gtk::LinkButton::with_label(
-        &tr("Issue Tracker"),
-        "https://github.com/dontlookherepls/RuTex/issues",
-    );
-    links.append(&website);
-    links.append(&issues);
-
-    let separate = gtk::Separator::new(gtk::Orientation::Horizontal);
-    separate.add_css_class("rutex-about-separator");
-
-    let copyright = gtk::Label::new(Some(&tr("© 2026 RuTex Contributors")));
-    copyright.add_css_class("rutex-about-caption");
-    copyright.set_halign(gtk::Align::Center);
-
-    let license = gtk::Label::new(Some(&tr(
-        "Licensed under the GNU General Public License v3.0 or later.",
-    )));
-    license.add_css_class("rutex-about-caption");
-    license.set_wrap(true);
-    license.set_justify(gtk::Justification::Center);
-    license.set_halign(gtk::Align::Center);
-    license.set_max_width_chars(42);
-
-    let release_title = gtk::Label::new(Some(&tr("Release Notes")));
-    release_title.add_css_class("rutex-about-section");
-    release_title.set_halign(gtk::Align::Center);
-    release_title.set_margin_top(6);
-
-    let release_notes = gtk::Label::new(Some(&tr(
-        "Added desktop and command-line file opening, durable atomic saves and per-document recovery, cancellable Git operations with safer credentials and selective commit/push, SyncTeX search, responsive PDF fit-width, clickable diagnostics, Italian translations, and automated tests.",
-    )));
-    release_notes.add_css_class("rutex-about-notes");
-    release_notes.set_wrap(true);
-    release_notes.set_justify(gtk::Justification::Center);
-    release_notes.set_halign(gtk::Align::Center);
-    release_notes.set_max_width_chars(46);
-
-    body.append(&icon);
-    body.append(&title);
-    body.append(&version);
-    body.append(&developer);
-    body.append(&comments);
-    body.append(&links);
-    body.append(&separate);
-    body.append(&copyright);
-    body.append(&license);
-    body.append(&release_title);
-    body.append(&release_notes);
-
-    scrolled.set_child(Some(&body));
-    card.append(&scrolled);
-    (
-        card,
-        AboutCard {
-            focus: close,
-            website,
-            issues,
-        },
-    )
 }
 
 #[cfg(test)]

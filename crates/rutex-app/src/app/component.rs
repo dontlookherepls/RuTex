@@ -811,6 +811,7 @@ impl Component for App {
             file_load_restore_highlighting: None,
             loading_dialog: None,
             modal_host,
+            about_dialog: None,
             source_control,
             source_control_visible: false,
             source_control_revealer,
@@ -1024,6 +1025,7 @@ impl Component for App {
             &model.buffer,
         ));
         model.selection_toolbar = Some(install_selection_toolbar(
+            &widgets.editor_overlay,
             &widgets.source_view,
             &model.buffer,
         ));
@@ -1282,6 +1284,9 @@ impl Component for App {
                 if self.dismiss_active_modal() {
                     return;
                 }
+                if self.dismiss_about_dialog() {
+                    return;
+                }
                 if self.find_bar.as_ref().is_some_and(FindBar::close) {
                     return;
                 }
@@ -1471,7 +1476,7 @@ impl Component for App {
                 }
             }
             AppMsg::ShowAbout => {
-                self.show_about_dialog();
+                self.show_about_dialog(root);
             }
             AppMsg::GitConnectRequested => {
                 self.dismiss_active_modal();
