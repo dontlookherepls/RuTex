@@ -468,27 +468,19 @@ fn update_completion(state: &Rc<RefCell<CompletionState>>, widgets: &CompletionW
         return;
     };
 
+    let prefix_lower = context.prefix.to_lowercase();
     let entries = {
         let project_index = project_index.borrow();
         match context.kind {
-            CompletionKind::Command => completion_entries(false),
-            CompletionKind::Environment => completion_entries(true),
+            CompletionKind::Command => completion_entries(false, &prefix_lower),
+            CompletionKind::Environment => completion_entries(true, &prefix_lower),
             CompletionKind::Reference => {
-                indexed_completion_entries(&project_index.labels, &tr("label"))
+                indexed_completion_entries(&project_index.labels, &tr("label"), &prefix_lower)
             }
             CompletionKind::Citation => {
-                indexed_completion_entries(&project_index.citations, &tr("citation"))
+                indexed_completion_entries(&project_index.citations, &tr("citation"), &prefix_lower)
             }
         }
-        .into_iter()
-        .filter(|entry| {
-            entry
-                .label
-                .to_lowercase()
-                .starts_with(&context.prefix.to_lowercase())
-        })
-        .take(COMPLETION_MAX_ENTRIES)
-        .collect::<Vec<_>>()
     };
     if entries.is_empty() {
         hide_completion(popover);
@@ -924,8 +916,33 @@ fn is_key_char(ch: char) -> bool {
     ch.is_ascii_alphanumeric() || matches!(ch, '_' | '-' | ':' | '.' | '/')
 }
 
-fn indexed_completion_entries(keys: &[String], description: &str) -> Vec<CompletionEntry> {
+fn lowercase_prefix_matches(value: &str, lowered_prefix: &str) -> bool {
+    let mut prefix = lowered_prefix.chars();
+    let Some(mut expected) = prefix.next() else {
+        return true;
+    };
+    for ch in value.chars() {
+        for lower in ch.to_lowercase() {
+            if lower != expected {
+                return false;
+            }
+            match prefix.next() {
+                Some(next) => expected = next,
+                None => return true,
+            }
+        }
+    }
+    false
+}
+
+fn indexed_completion_entries(
+    keys: &[String],
+    description: &str,
+    prefix_lower: &str,
+) -> Vec<CompletionEntry> {
     keys.iter()
+        .filter(|key| lowercase_prefix_matches(key, prefix_lower))
+        .take(COMPLETION_MAX_ENTRIES)
         .map(|key| CompletionEntry {
             label: key.clone(),
             description: description.to_string(),
@@ -936,92 +953,112 @@ fn indexed_completion_entries(keys: &[String], description: &str) -> Vec<Complet
 }
 
 fn in_comment_or_verbatim(source: &str) -> bool {
-    let chars: Vec<char> = source.chars().collect();
+    let bytes = source.as_bytes();
     let mut index = 0;
     let mut in_comment = false;
-    let mut verbatim: Option<String> = None;
-    while index < chars.len() {
+    let mut verbatim: Option<&str> = None;
+    while index < bytes.len() {
         if in_comment {
-            if chars[index] == '\n' {
+            if bytes[index] == b'\n' {
                 in_comment = false;
             }
             index += 1;
             continue;
         }
-        if let Some(environment) = verbatim.as_ref() {
-            let end: Vec<char> = format!("\\end{{{environment}}}").chars().collect();
-            if chars[index..].starts_with(&end) {
-                index += end.len();
+        if let Some(environment) = verbatim {
+            if bytes[index] == b'\\'
+                && let Some(end_len) = verbatim_end_len(bytes, index, environment.as_bytes())
+            {
+                index += end_len;
                 verbatim = None;
             } else {
                 index += 1;
             }
             continue;
         }
-        if chars[index] == '%' && !escaped(&chars, index) {
+        if bytes[index] == b'%' && !escaped(bytes, index) {
             in_comment = true;
             index += 1;
             continue;
         }
-        if chars[index] != '\\' {
+        if bytes[index] != b'\\' {
             index += 1;
             continue;
         }
-        let command_start = index;
         index += 1;
         let name_start = index;
-        while index < chars.len() && chars[index].is_ascii_alphabetic() {
+        while index < bytes.len() && bytes[index].is_ascii_alphabetic() {
             index += 1;
         }
         if name_start == index {
             continue;
         }
-        let command: String = chars[name_start..index].iter().collect();
-        if command == "verb" {
-            if chars.get(index) == Some(&'*') {
+        let command = &bytes[name_start..index];
+        if command == b"verb" {
+            if bytes.get(index) == Some(&b'*') {
                 index += 1;
             }
-            if let Some(delimiter) = chars.get(index).copied() {
-                index += 1;
-                while index < chars.len() && chars[index] != delimiter && chars[index] != '\n' {
-                    index += 1;
+            if let Some(delimiter) = char_at(source, index) {
+                index += delimiter.len_utf8();
+                while let Some(ch) = char_at(source, index) {
+                    if ch == delimiter || ch == '\n' {
+                        break;
+                    }
+                    index += ch.len_utf8();
                 }
-                if index < chars.len() && chars[index] == delimiter {
-                    index += 1;
+                if char_at(source, index) == Some(delimiter) {
+                    index += delimiter.len_utf8();
                 }
             }
             continue;
         }
-        if matches!(command.as_str(), "begin" | "end") {
-            while chars.get(index).is_some_and(|ch| ch.is_whitespace()) {
-                index += 1;
-            }
-            if chars.get(index) == Some(&'{')
-                && let Some(close) = chars[index + 1..].iter().position(|ch| *ch == '}')
+        if command == b"begin" || command == b"end" {
+            skip_whitespace(source, &mut index);
+            if bytes.get(index) == Some(&b'{')
+                && let Some(close) = bytes[index + 1..].iter().position(|byte| *byte == b'}')
             {
-                let environment: String = chars[index + 1..index + 1 + close].iter().collect();
-                index += close + 2;
-                if is_verbatim_environment(&environment) {
-                    if command == "begin" {
+                let env_start = index + 1;
+                let env_end = env_start + close;
+                let environment = &source[env_start..env_end];
+                index = env_end + 1;
+                if is_verbatim_environment(environment) {
+                    if command == b"begin" {
                         verbatim = Some(environment);
                     } else {
                         verbatim = None;
                     }
                 }
-                continue;
             }
-        }
-        if index == command_start + 1 {
-            index += 1;
         }
     }
     in_comment || verbatim.is_some()
 }
 
-fn escaped(chars: &[char], index: usize) -> bool {
+fn char_at(source: &str, index: usize) -> Option<char> {
+    source.get(index..)?.chars().next()
+}
+
+fn skip_whitespace(source: &str, index: &mut usize) {
+    while let Some(ch) = char_at(source, *index) {
+        if !ch.is_whitespace() {
+            break;
+        }
+        *index += ch.len_utf8();
+    }
+}
+
+fn verbatim_end_len(bytes: &[u8], index: usize, environment: &[u8]) -> Option<usize> {
+    let rest = bytes.get(index..)?.strip_prefix(b"\\end{")?;
+    if !rest.starts_with(environment) || rest.get(environment.len()) != Some(&b'}') {
+        return None;
+    }
+    Some(5 + environment.len() + 1)
+}
+
+fn escaped(bytes: &[u8], index: usize) -> bool {
     let mut count = 0;
     let mut cursor = index;
-    while cursor > 0 && chars[cursor - 1] == '\\' {
+    while cursor > 0 && bytes[cursor - 1] == b'\\' {
         count += 1;
         cursor -= 1;
     }
@@ -1035,69 +1072,77 @@ fn is_verbatim_environment(environment: &str) -> bool {
     )
 }
 
-fn completion_entries(environment: bool) -> Vec<CompletionEntry> {
+const ENVIRONMENT_NAMES: &[&str] = &[
+    "align",
+    "align*",
+    "document",
+    "enumerate",
+    "equation",
+    "equation*",
+    "figure",
+    "itemize",
+    "minipage",
+    "table",
+    "verbatim",
+];
+
+const COMMAND_SNIPPETS: &[(&str, &str, &str, usize)] = &[
+    (
+        "begin",
+        "Environment snippet",
+        "\\begin{document}\n    \n\\end{document}",
+        21,
+    ),
+    ("caption", "Caption", "\\caption{}", 9),
+    ("cite", "Citation", "\\cite{}", 6),
+    ("documentclass", "Document class", "\\documentclass{}", 15),
+    ("emph", "Emphasis", "\\emph{}", 6),
+    ("end", "End environment", "\\end{}", 5),
+    ("footnote", "Footnote", "\\footnote{}", 10),
+    ("href", "Hyperlink", "\\href{}{}", 6),
+    ("includegraphics", "Image", "\\includegraphics{}", 17),
+    ("item", "List item", "\\item ", 6),
+    ("label", "Label", "\\label{}", 7),
+    ("maketitle", "Title", "\\maketitle", 10),
+    ("paragraph", "Paragraph", "\\paragraph{}", 11),
+    ("ref", "Reference", "\\ref{}", 5),
+    ("section", "Section", "\\section{}", 9),
+    ("subsection", "Subsection", "\\subsection{}", 12),
+    ("textbf", "Bold text", "\\textbf{}", 8),
+    ("textit", "Italic text", "\\textit{}", 8),
+    ("texttt", "Monospace text", "\\texttt{}", 8),
+    ("title", "Title", "\\title{}", 7),
+    ("usepackage", "Package", "\\usepackage{}", 12),
+];
+
+fn completion_entries(environment: bool, prefix_lower: &str) -> Vec<CompletionEntry> {
     if environment {
-        return [
-            "align",
-            "align*",
-            "document",
-            "enumerate",
-            "equation",
-            "equation*",
-            "figure",
-            "itemize",
-            "minipage",
-            "table",
-            "verbatim",
-        ]
-        .into_iter()
-        .map(|name| CompletionEntry {
-            label: name.to_string(),
-            description: "environment".to_string(),
-            insert: name.to_string(),
-            cursor_offset: name.chars().count(),
-        })
-        .collect();
+        return ENVIRONMENT_NAMES
+            .iter()
+            .filter(|name| lowercase_prefix_matches(name, prefix_lower))
+            .take(COMPLETION_MAX_ENTRIES)
+            .map(|name| CompletionEntry {
+                label: (*name).to_string(),
+                description: "environment".to_string(),
+                insert: (*name).to_string(),
+                cursor_offset: name.chars().count(),
+            })
+            .collect();
     }
 
-    [
-        (
-            "begin",
-            "Environment snippet",
-            "\\begin{document}\n    \n\\end{document}",
-            21,
-        ),
-        ("caption", "Caption", "\\caption{}", 9),
-        ("cite", "Citation", "\\cite{}", 6),
-        ("documentclass", "Document class", "\\documentclass{}", 15),
-        ("emph", "Emphasis", "\\emph{}", 6),
-        ("end", "End environment", "\\end{}", 5),
-        ("footnote", "Footnote", "\\footnote{}", 10),
-        ("href", "Hyperlink", "\\href{}{}", 6),
-        ("includegraphics", "Image", "\\includegraphics{}", 17),
-        ("item", "List item", "\\item ", 6),
-        ("label", "Label", "\\label{}", 7),
-        ("maketitle", "Title", "\\maketitle", 10),
-        ("paragraph", "Paragraph", "\\paragraph{}", 11),
-        ("ref", "Reference", "\\ref{}", 5),
-        ("section", "Section", "\\section{}", 9),
-        ("subsection", "Subsection", "\\subsection{}", 12),
-        ("textbf", "Bold text", "\\textbf{}", 8),
-        ("textit", "Italic text", "\\textit{}", 8),
-        ("texttt", "Monospace text", "\\texttt{}", 8),
-        ("title", "Title", "\\title{}", 7),
-        ("usepackage", "Package", "\\usepackage{}", 12),
-    ]
-    .into_iter()
-    .map(
-        |(label, description, insert, cursor_offset)| CompletionEntry {
-            label: label.to_string(),
-            description: description.to_string(),
-            insert: insert.to_string(),
-            cursor_offset,
-        },
-    )
-    .collect()
+    COMMAND_SNIPPETS
+        .iter()
+        .filter(|entry| lowercase_prefix_matches(entry.0, prefix_lower))
+        .take(COMPLETION_MAX_ENTRIES)
+        .map(
+            |(label, description, insert, cursor_offset)| CompletionEntry {
+                label: (*label).to_string(),
+                description: (*description).to_string(),
+                insert: (*insert).to_string(),
+                cursor_offset: *cursor_offset,
+            },
+        )
+        .collect()
 }
 
 #[cfg(test)]
@@ -1144,16 +1189,53 @@ mod tests {
         assert!(completion_context("% \\sect").is_none());
         assert!(completion_context("\\begin{verbatim}\n\\sect").is_none());
         assert!(completion_context("\\verb|\\section|").is_none());
+        assert!(completion_context("\\% \\sect").is_some());
+        assert!(completion_context("\\begin{verbatim}\nx\\end{verbatim}\n\\sect").is_some());
+    }
+
+    #[test]
+    fn handles_large_verbatim_blocks_without_breaking_completion() {
+        let mut source = String::from("\\begin{lstlisting}\n");
+        source.push_str(&"x".repeat(20_000));
+        source.push_str("\\end{lstlisting}\n\\sect");
+        assert!(completion_context(&source).is_some());
     }
 
     #[test]
     fn command_snippets_replace_prefix_and_place_cursor_inside() {
-        let section = completion_entries(false)
+        let section = completion_entries(false, "sect")
             .into_iter()
             .find(|entry| entry.label == "section")
             .unwrap();
         assert_eq!(section.insert, "\\section{}");
         assert_eq!(section.cursor_offset, 9);
+    }
+
+    #[test]
+    fn filters_completion_candidates_before_building_entries() {
+        assert!(lowercase_prefix_matches("Section", "sec"));
+        assert!(!lowercase_prefix_matches("Section", "sectx"));
+        assert!(lowercase_prefix_matches("İstanbul", "i"));
+        assert!(lowercase_prefix_matches("ÉLAN", "él"));
+        assert!(lowercase_prefix_matches("anything", ""));
+
+        let commands = completion_entries(false, "sect");
+        assert_eq!(commands.len(), 1);
+        assert_eq!(commands[0].label, "section");
+        let environments = completion_entries(true, "eq");
+        assert_eq!(
+            environments
+                .iter()
+                .map(|entry| entry.label.as_str())
+                .collect::<Vec<_>>(),
+            vec!["equation", "equation*"]
+        );
+
+        let keys: Vec<String> = (0..100).map(|index| format!("key-{index:03}")).collect();
+        let matches = indexed_completion_entries(&keys, "citation", "key-09");
+        assert_eq!(matches.len(), 10);
+        assert_eq!(matches[0].label, "key-090");
+        assert_eq!(matches[9].label, "key-099");
     }
 
     #[test]

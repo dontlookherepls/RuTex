@@ -536,13 +536,13 @@ impl App {
         }
         self.project_index_generation = self.project_index_generation.wrapping_add(1);
         let generation = self.project_index_generation;
-        *self.project_index.borrow_mut() = ProjectIndex::default();
         let root = self.file_tree.current_root().or_else(|| {
             self.current_file
                 .as_ref()
                 .and_then(|path| path.parent().map(Path::to_path_buf))
         });
         let Some(root) = root else {
+            *self.project_index.borrow_mut() = ProjectIndex::default();
             return;
         };
         let cancel = Arc::new(AtomicBool::new(false));

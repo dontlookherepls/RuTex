@@ -109,73 +109,77 @@ impl IndexScanner<'_> {
 }
 
 pub fn extract_labels(source: &str) -> Vec<String> {
-    let chars: Vec<char> = source.chars().collect();
+    let bytes = source.as_bytes();
     let mut labels = Vec::new();
     let mut index = 0;
     let mut in_comment = false;
-    let mut verbatim: Option<String> = None;
-    while index < chars.len() {
+    let mut verbatim: Option<&str> = None;
+    while index < bytes.len() {
         if in_comment {
-            if chars[index] == '\n' {
+            if bytes[index] == b'\n' {
                 in_comment = false;
             }
             index += 1;
             continue;
         }
-        if let Some(environment) = verbatim.as_ref() {
-            let end: Vec<char> = format!("\\end{{{environment}}}").chars().collect();
-            if chars[index..].starts_with(&end) {
-                index += end.len();
+        if let Some(environment) = verbatim {
+            if bytes[index] == b'\\'
+                && let Some(end_len) = verbatim_end_len(bytes, index, environment.as_bytes())
+            {
+                index += end_len;
                 verbatim = None;
             } else {
                 index += 1;
             }
             continue;
         }
-        if chars[index] == '%' && !escaped(&chars, index) {
+        if bytes[index] == b'%' && !escaped(bytes, index) {
             in_comment = true;
             index += 1;
             continue;
         }
-        if chars[index] != '\\' {
+        if bytes[index] != b'\\' {
             index += 1;
             continue;
         }
         index += 1;
         let name_start = index;
-        while index < chars.len() && chars[index].is_ascii_alphabetic() {
+        while index < bytes.len() && bytes[index].is_ascii_alphabetic() {
             index += 1;
         }
         if name_start == index {
             continue;
         }
-        let command: String = chars[name_start..index].iter().collect();
-        if command == "verb" {
-            if chars.get(index) == Some(&'*') {
+        let command = &bytes[name_start..index];
+        if command == b"verb" {
+            if bytes.get(index) == Some(&b'*') {
                 index += 1;
             }
-            if let Some(delimiter) = chars.get(index).copied() {
-                index += 1;
-                while index < chars.len() && chars[index] != delimiter && chars[index] != '\n' {
-                    index += 1;
+            if let Some(delimiter) = char_at(source, index) {
+                index += delimiter.len_utf8();
+                while let Some(ch) = char_at(source, index) {
+                    if ch == delimiter || ch == '\n' {
+                        break;
+                    }
+                    index += ch.len_utf8();
                 }
-                if chars.get(index) == Some(&delimiter) {
-                    index += 1;
+                if char_at(source, index) == Some(delimiter) {
+                    index += delimiter.len_utf8();
                 }
             }
             continue;
         }
-        if matches!(command.as_str(), "begin" | "end") {
-            while chars.get(index).is_some_and(|ch| ch.is_whitespace()) {
-                index += 1;
-            }
-            if chars.get(index) == Some(&'{')
-                && let Some(close) = chars[index + 1..].iter().position(|ch| *ch == '}')
+        if command == b"begin" || command == b"end" {
+            skip_whitespace(source, &mut index);
+            if bytes.get(index) == Some(&b'{')
+                && let Some(close) = bytes[index + 1..].iter().position(|byte| *byte == b'}')
             {
-                let environment: String = chars[index + 1..index + 1 + close].iter().collect();
-                index += close + 2;
-                if is_verbatim_environment(&environment) {
-                    if command == "begin" {
+                let env_start = index + 1;
+                let env_end = env_start + close;
+                let environment = &source[env_start..env_end];
+                index = env_end + 1;
+                if is_verbatim_environment(environment) {
+                    if command == b"begin" {
                         verbatim = Some(environment);
                     } else {
                         verbatim = None;
@@ -184,21 +188,17 @@ pub fn extract_labels(source: &str) -> Vec<String> {
                 continue;
             }
         }
-        if command == "label" {
-            while chars.get(index).is_some_and(|ch| ch.is_whitespace()) {
-                index += 1;
-            }
-            if chars.get(index) == Some(&'{')
-                && let Some(close) = chars[index + 1..].iter().position(|ch| *ch == '}')
+        if command == b"label" {
+            skip_whitespace(source, &mut index);
+            if bytes.get(index) == Some(&b'{')
+                && let Some(close) = bytes[index + 1..].iter().position(|byte| *byte == b'}')
             {
-                let label: String = chars[index + 1..index + 1 + close]
-                    .iter()
-                    .collect::<String>()
-                    .trim()
-                    .to_string();
-                index += close + 2;
+                let label_start = index + 1;
+                let label_end = label_start + close;
+                let label = source[label_start..label_end].trim();
+                index = label_end + 1;
                 if !label.is_empty() && !label.contains('\n') {
-                    labels.push(label);
+                    labels.push(label.to_string());
                 }
                 continue;
             }
@@ -237,10 +237,31 @@ pub fn extract_bib_keys(source: &str) -> Vec<String> {
     keys
 }
 
-fn escaped(chars: &[char], index: usize) -> bool {
+fn char_at(source: &str, index: usize) -> Option<char> {
+    source.get(index..)?.chars().next()
+}
+
+fn skip_whitespace(source: &str, index: &mut usize) {
+    while let Some(ch) = char_at(source, *index) {
+        if !ch.is_whitespace() {
+            break;
+        }
+        *index += ch.len_utf8();
+    }
+}
+
+fn verbatim_end_len(bytes: &[u8], index: usize, environment: &[u8]) -> Option<usize> {
+    let rest = bytes.get(index..)?.strip_prefix(b"\\end{")?;
+    if !rest.starts_with(environment) || rest.get(environment.len()) != Some(&b'}') {
+        return None;
+    }
+    Some(5 + environment.len() + 1)
+}
+
+fn escaped(bytes: &[u8], index: usize) -> bool {
     let mut count = 0;
     let mut cursor = index;
-    while cursor > 0 && chars[cursor - 1] == '\\' {
+    while cursor > 0 && bytes[cursor - 1] == b'\\' {
         count += 1;
         cursor -= 1;
     }
@@ -262,6 +283,26 @@ mod tests {
     fn extracts_labels_ignoring_comments_and_verbatim() {
         let source = "\\label{sec:intro}\n% \\label{commented}\n\\begin{verbatim}\n\\label{hidden}\n\\end{verbatim}\n\\label{eq:main}\n";
         assert_eq!(extract_labels(source), vec!["sec:intro", "eq:main"]);
+    }
+
+    #[test]
+    fn verbatim_scanner_preserves_unicode_labels_and_escaped_percent() {
+        let source = "\\label{sec:à}\n\\% \\label{visible}\n\\begin{lstlisting}\n\\label{hidden}\n\\end{lstlisting}\n\\verb|\\label{skipped}|\\label{fig:end}\n";
+        assert_eq!(extract_labels(source), vec!["sec:à", "visible", "fig:end"]);
+    }
+
+    #[test]
+    fn skips_all_verbatim_environment_variants() {
+        for environment in ["verbatim", "verbatim*", "lstlisting", "minted", "alltt"] {
+            let source = format!(
+                "\\begin{{{environment}}}\n\\label{{hidden}}\n\\end{{{environment}}}\n\\label{{shown}}"
+            );
+            assert_eq!(extract_labels(&source), vec!["shown"]);
+        }
+        let mut large = String::from("\\begin{minted}{rust}\n");
+        large.push_str(&"x".repeat(20_000));
+        large.push_str("\\end{minted}\n\\label{after}");
+        assert_eq!(extract_labels(&large), vec!["after"]);
     }
 
     #[test]
