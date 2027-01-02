@@ -12,6 +12,10 @@ use relm4::adw::prelude::*;
 use relm4::gtk::gio;
 use relm4::{ComponentSender, adw, gtk};
 
+fn dialog_is_presented(dialog: &impl IsA<gtk::Widget>) -> bool {
+    dialog.parent().is_some()
+}
+
 pub(super) fn build_shortcuts_dialog() -> adw::PreferencesDialog {
     let dialog = adw::PreferencesDialog::new();
     dialog.set_search_enabled(false);
@@ -352,7 +356,7 @@ impl App {
         let Some(dialog) = self.about_dialog.as_ref() else {
             return false;
         };
-        if dialog.is_visible() {
+        if dialog_is_presented(dialog) {
             dialog.close();
             true
         } else {
@@ -364,7 +368,7 @@ impl App {
         let Some(dialog) = self.shortcuts_dialog.as_ref() else {
             return false;
         };
-        if dialog.is_visible() {
+        if dialog_is_presented(dialog) {
             dialog.close();
             true
         } else {
@@ -512,7 +516,7 @@ impl App {
         let Some(dialog) = self.external_conflict_dialog.as_ref() else {
             return false;
         };
-        if !dialog.is_visible() {
+        if !dialog_is_presented(dialog) {
             return false;
         }
         if let Some(dialog) = self.external_conflict_dialog.take() {
@@ -646,16 +650,13 @@ impl App {
             conflict_dialog: self
                 .external_conflict_dialog
                 .as_ref()
-                .is_some_and(|dialog| dialog.is_visible()),
+                .is_some_and(dialog_is_presented),
             modal_dialog: self.modal_host.is_visible(),
-            about_dialog: self
-                .about_dialog
-                .as_ref()
-                .is_some_and(|dialog| dialog.is_visible()),
+            about_dialog: self.about_dialog.as_ref().is_some_and(dialog_is_presented),
             shortcuts_dialog: self
                 .shortcuts_dialog
                 .as_ref()
-                .is_some_and(|dialog| dialog.is_visible()),
+                .is_some_and(dialog_is_presented),
             completion: self
                 .latex_completion
                 .as_ref()

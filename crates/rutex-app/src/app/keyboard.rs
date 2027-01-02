@@ -27,11 +27,11 @@ pub(super) fn install_keyboard_controller(
             {
                 return glib::Propagation::Proceed;
             }
-            if let (Some(completion), Some(focus)) = (&completion, focus.as_ref())
-                && focus.is_ancestor(&arrow_view)
-                && completion.is_active()
-            {
-                return glib::Propagation::Proceed;
+            if let (Some(completion), Some(focus)) = (&completion, focus.as_ref()) {
+                let editor = arrow_view.upcast_ref::<gtk::Widget>();
+                if (focus == editor || focus.is_ancestor(editor)) && completion.is_active() {
+                    return glib::Propagation::Proceed;
+                }
             }
             escape_sender.send_or_ignore(AppMsg::EscapePressed);
             return glib::Propagation::Stop;
