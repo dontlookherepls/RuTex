@@ -1271,6 +1271,7 @@ impl Component for App {
             AppMsg::CursorMoved(line, col) => {
                 self.cursor_line = line;
                 self.cursor_col = col;
+                self.outline.set_cursor_line(line);
                 self.settings.update(|settings| {
                     settings.last_cursor_line = line.max(1).min(i32::MAX as usize) as i32;
                     settings.last_cursor_col = col.max(1).min(i32::MAX as usize) as i32;

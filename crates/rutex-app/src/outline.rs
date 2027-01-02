@@ -1,12 +1,16 @@
+use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use relm4::adw::prelude::*;
-use relm4::gtk::{self, pango};
+use relm4::gtk::{self, glib, pango};
 
 use crate::i18n::tr;
 
 const MAX_OUTLINE_ENTRIES: usize = 500;
 const MAX_TITLE_MARKUP_DEPTH: usize = 32;
+const OUTLINE_INDENT_STEP: i32 = 14;
+const MAX_OUTLINE_DEPTH: u8 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutlineKind {
@@ -25,9 +29,16 @@ pub struct OutlineEntry {
 #[derive(Clone)]
 pub struct Outline {
     root_widget: gtk::Box,
-    list_box: gtk::Box,
+    list_box: gtk::ListBox,
     empty_label: gtk::Label,
-    on_jump: Rc<dyn Fn(usize)>,
+    scrolled: gtk::ScrolledWindow,
+    state: Rc<RefCell<OutlineState>>,
+}
+
+struct OutlineState {
+    entries: Vec<OutlineEntry>,
+    rows: Vec<gtk::ListBoxRow>,
+    cursor_line: usize,
 }
 
 impl Outline {
@@ -62,11 +73,11 @@ impl Outline {
         header.append(&icon);
         header.append(&title_col);
 
-        let list_box = gtk::Box::new(gtk::Orientation::Vertical, 1);
-        list_box.set_margin_top(6);
-        list_box.set_margin_bottom(8);
-        list_box.set_margin_start(4);
-        list_box.set_margin_end(4);
+        let list_box = gtk::ListBox::new();
+        list_box.add_css_class("navigation-sidebar");
+        list_box.add_css_class("outline-list");
+        list_box.set_selection_mode(gtk::SelectionMode::Single);
+        list_box.set_activate_on_single_click(true);
 
         let empty_label = gtk::Label::new(Some(&tr("No headings found")));
         empty_label.add_css_class("rutex-empty-message");
@@ -75,20 +86,46 @@ impl Outline {
         empty_label.set_margin_top(28);
         empty_label.set_margin_bottom(28);
 
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.append(&list_box);
+        content.append(&empty_label);
+
         let scrolled = gtk::ScrolledWindow::new();
         scrolled.set_vexpand(true);
         scrolled.set_hexpand(true);
         scrolled.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Automatic);
-        scrolled.set_child(Some(&list_box));
+        scrolled.set_child(Some(&content));
 
         root_widget.append(&header);
         root_widget.append(&scrolled);
+
+        let state = Rc::new(RefCell::new(OutlineState {
+            entries: Vec::new(),
+            rows: Vec::new(),
+            cursor_line: 1,
+        }));
+        let on_jump: Rc<dyn Fn(usize)> = Rc::new(on_jump);
+
+        let activated_state = Rc::clone(&state);
+        let activated_jump = Rc::clone(&on_jump);
+        list_box.connect_row_activated(move |_, row| {
+            let index = row.index().max(0) as usize;
+            let line = activated_state
+                .borrow()
+                .entries
+                .get(index)
+                .map(|entry| entry.line);
+            if let Some(line) = line {
+                activated_jump(line);
+            }
+        });
 
         Self {
             root_widget,
             list_box,
             empty_label,
-            on_jump: Rc::new(on_jump),
+            scrolled,
+            state,
         }
     }
 
@@ -97,52 +134,140 @@ impl Outline {
     }
 
     pub fn set_entries(&self, entries: Vec<OutlineEntry>) {
-        while let Some(child) = self.list_box.first_child() {
-            self.list_box.remove(&child);
+        {
+            let state = self.state.borrow();
+            if state.entries == entries {
+                return;
+            }
         }
-        let entries = &entries[..entries.len().min(MAX_OUTLINE_ENTRIES)];
-        if entries.is_empty() {
-            self.empty_label.set_visible(true);
-            self.list_box.append(&self.empty_label);
-            return;
+        let scroll_value = self.scrolled.vadjustment().value();
+        while let Some(row) = self.list_box.row_at_index(0) {
+            self.list_box.remove(&row);
         }
-        self.empty_label.set_visible(false);
-        for entry in entries {
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-            row.set_margin_start(4 + i32::from(entry.level) * 12);
-            row.set_margin_end(4);
+
+        let depths = outline_depths(&entries);
+        let visible_count = entries.len().min(MAX_OUTLINE_ENTRIES);
+        let mut rows = Vec::with_capacity(visible_count);
+        for (index, entry) in entries.iter().take(visible_count).enumerate() {
+            let depth = depths[index];
+            let row = gtk::ListBoxRow::new();
+            row.set_activatable(true);
+            row.set_selectable(true);
+
+            let content = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            content.add_css_class("outline-row-content");
+            content.set_margin_start(6 + i32::from(depth) * OUTLINE_INDENT_STEP);
+            content.set_margin_end(8);
+            if depth == 0 && index > 0 {
+                content.add_css_class("outline-group-start");
+            }
 
             if entry.kind == OutlineKind::Label {
                 let icon = gtk::Image::from_icon_name("bookmark-symbolic");
                 icon.set_pixel_size(14);
-                icon.add_css_class("dim-label");
-                row.append(&icon);
+                icon.add_css_class("outline-label-icon");
+                content.append(&icon);
             }
 
             let label = gtk::Label::new(None);
             label.set_markup(&latex_title_to_markup(&entry.title));
-            label.add_css_class("file-tree-label");
-            if entry.kind == OutlineKind::Label {
-                label.add_css_class("outline-label-key");
+            label.add_css_class("outline-row-label");
+            match entry.kind {
+                OutlineKind::Section => {
+                    label.add_css_class("outline-section-label");
+                    label.add_css_class(&format!("outline-depth-{depth}"));
+                }
+                OutlineKind::Label => {
+                    label.add_css_class("outline-label-key");
+                }
             }
             label.set_halign(gtk::Align::Fill);
             label.set_xalign(0.0);
             label.set_hexpand(true);
             label.set_ellipsize(pango::EllipsizeMode::End);
-            label.set_tooltip_text(Some(&entry.title));
-            row.append(&label);
+            content.append(&label);
 
-            let button = gtk::Button::new();
-            button.add_css_class("flat");
-            button.add_css_class("file-tree-row");
-            button.add_css_class("outline-row");
-            button.set_child(Some(&row));
-            let callback = Rc::clone(&self.on_jump);
-            let line = entry.line;
-            button.connect_clicked(move |_| callback(line));
-            self.list_box.append(&button);
+            row.set_child(Some(&content));
+            row.set_tooltip_text(Some(&entry.title));
+            row.update_property(&[gtk::accessible::Property::Label(&entry.title)]);
+            self.list_box.append(&row);
+            rows.push(row);
+        }
+
+        let is_empty = rows.is_empty();
+        self.list_box.set_visible(!is_empty);
+        self.empty_label.set_visible(is_empty);
+        self.list_box.set_selection_mode(if is_empty {
+            gtk::SelectionMode::None
+        } else {
+            gtk::SelectionMode::Single
+        });
+
+        {
+            let mut state = self.state.borrow_mut();
+            state.entries = entries;
+            state.rows = rows;
+        }
+        let cursor_line = self.state.borrow().cursor_line;
+        self.set_cursor_line(cursor_line);
+        if !is_empty {
+            restore_scroll_value(&self.scrolled.vadjustment(), scroll_value);
         }
     }
+
+    pub fn set_cursor_line(&self, cursor_line: usize) {
+        let desired = {
+            let mut state = self.state.borrow_mut();
+            state.cursor_line = cursor_line;
+            active_section_index(&state.entries, cursor_line)
+                .filter(|index| *index < state.rows.len())
+                .and_then(|index| state.rows.get(index).cloned())
+        };
+        let current = self.list_box.selected_row();
+        let same = match (&desired, &current) {
+            (Some(desired), Some(current)) => desired.index() == current.index(),
+            (None, None) => true,
+            _ => false,
+        };
+        if same {
+            return;
+        }
+        self.list_box.select_row(desired.as_ref());
+    }
+}
+
+fn outline_depths(entries: &[OutlineEntry]) -> Vec<u8> {
+    let base = entries.iter().map(|entry| entry.level).min().unwrap_or(0);
+    entries
+        .iter()
+        .map(|entry| entry.level.saturating_sub(base).min(MAX_OUTLINE_DEPTH))
+        .collect()
+}
+
+fn active_section_index(entries: &[OutlineEntry], cursor_line: usize) -> Option<usize> {
+    entries
+        .iter()
+        .enumerate()
+        .rev()
+        .find(|(_, entry)| entry.kind == OutlineKind::Section && entry.line <= cursor_line)
+        .map(|(index, _)| index)
+}
+
+fn restore_scroll_value(adjustment: &gtk::Adjustment, value: f64) {
+    let apply = {
+        let adjustment = adjustment.clone();
+        move || {
+            let lower = adjustment.lower();
+            let upper = (adjustment.upper() - adjustment.page_size()).max(lower);
+            adjustment.set_value(value.clamp(lower, upper));
+        }
+    };
+    apply();
+    let idle_apply = apply.clone();
+    glib::idle_add_local_once(move || {
+        idle_apply();
+    });
+    glib::timeout_add_local_once(Duration::from_millis(24), apply);
 }
 
 pub fn parse_outline(source: &str) -> Vec<OutlineEntry> {
@@ -574,5 +699,28 @@ mod tests {
         assert_eq!(entries.len(), 2);
         assert_eq!(entries[0].title, "Long \\textbf{Title}");
         assert_eq!(entries[1].level, 4);
+    }
+
+    #[test]
+    fn computes_relative_depths_for_sections_and_labels() {
+        let entries = parse_outline(
+            "\\section{One}\n\\label{sec:one}\n\\subsection{Two}\n\\subsubsection{Three}\n",
+        );
+        assert_eq!(outline_depths(&entries), vec![0, 1, 1, 2]);
+        let book = parse_outline("\\chapter{One}\n\\section{Two}\n\\label{sec:two}\n");
+        assert_eq!(outline_depths(&book), vec![0, 1, 2]);
+    }
+
+    #[test]
+    fn active_section_tracks_the_last_heading_before_the_cursor() {
+        let entries = parse_outline(
+            "\\section{One}\n\\label{sec:one}\n\\subsection{Two}\n\\section{Three}\n",
+        );
+        assert_eq!(active_section_index(&entries, 1), Some(0));
+        assert_eq!(active_section_index(&entries, 2), Some(0));
+        assert_eq!(active_section_index(&entries, 3), Some(2));
+        assert_eq!(active_section_index(&entries, 4), Some(3));
+        assert_eq!(active_section_index(&entries, 99), Some(3));
+        assert_eq!(active_section_index(&entries, 0), None);
     }
 }

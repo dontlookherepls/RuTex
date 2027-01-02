@@ -201,13 +201,63 @@ headerbar {
     background-color: alpha(@sidebar_fg_color, 0.07);
 }
 
-.outline-row {
-    min-height: 30px;
+.outline-list {
+    background-color: transparent;
+}
+
+.outline-list row {
+    min-height: 34px;
+    padding: 0;
+    border-radius: 8px;
+    background-color: transparent;
+    transition: background-color 160ms ease, color 160ms ease;
+}
+
+.outline-list row:hover {
+    background-color: alpha(@sidebar_fg_color, 0.07);
+}
+
+.outline-list row:selected {
+    background-color: @accent_bg_color;
+    color: @accent_fg_color;
+}
+
+.outline-row-content {
+    padding: 4px 0;
+}
+
+.outline-section-label {
+    font-size: 0.94em;
+}
+
+.outline-depth-0 {
+    font-weight: 700;
+}
+
+.outline-depth-1 {
+    font-weight: 600;
 }
 
 .outline-label-key {
     font-family: monospace;
-    font-size: 0.88em;
+    font-size: 0.86em;
+    color: alpha(@sidebar_fg_color, 0.72);
+}
+
+.outline-label-icon {
+    color: alpha(@sidebar_fg_color, 0.62);
+}
+
+.outline-list row:selected .outline-label-key {
+    color: alpha(@accent_fg_color, 0.88);
+}
+
+.outline-list row:selected .outline-label-icon {
+    color: @accent_fg_color;
+}
+
+.outline-group-start {
+    border-top: 1px solid alpha(@borders, 0.55);
 }
 
 .file-tree-folder .file-tree-label {
