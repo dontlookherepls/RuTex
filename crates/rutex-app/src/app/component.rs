@@ -988,6 +988,7 @@ impl Component for App {
             synctex_generation: 0,
             synctex_cancel: None,
             pending_recovery: std::collections::VecDeque::new(),
+            master_cache: RefCell::new(master::MasterCache::default()),
         };
 
         let widgets = view_output!();
@@ -1464,6 +1465,9 @@ impl Component for App {
             AppMsg::FileMonitorEvent(path) => {
                 self.handle_file_monitor_event(path, &sender);
             }
+            AppMsg::MasterCacheInvalidated => {
+                self.master_cache.borrow_mut().clear();
+            }
             AppMsg::DelayedExternalCheck { generation, path } => {
                 self.handle_delayed_external_check(generation, path, &sender, root);
             }
@@ -1629,6 +1633,7 @@ impl Component for App {
                     .update(|settings| settings.last_folder = folder_string);
                 self.settings.schedule_save();
                 trace_folder("settings updated");
+                self.master_cache.borrow_mut().clear();
                 self.file_tree.set_root_dir(dir);
                 trace_folder("file tree refresh scheduled");
                 // Cancel any in-flight Git work from the previously open folder.
@@ -2160,7 +2165,7 @@ impl Component for App {
                 if generation != self.compile_gen {
                     return;
                 }
-                self.append_log(&text);
+                self.append_log(&text, true);
             }
             AppCmdMsg::CompileFinished {
                 generation,
@@ -2183,9 +2188,9 @@ impl Component for App {
                     tr("Compilation failed")
                 };
                 if self.log_buffer.char_count() > 0 {
-                    self.append_log(&format!("\n{message}\n"));
+                    self.append_log(&format!("\n{message}\n"), false);
                 } else {
-                    self.append_log(&format!("{message}\n"));
+                    self.append_log(&format!("{message}\n"), false);
                 }
 
                 if !success && !cancelled {
@@ -2393,7 +2398,7 @@ impl Component for App {
                         if err.is_cancelled() {
                             let message = tr("Git operation cancelled");
                             self.status_text = message.clone();
-                            self.append_log(&format!("\n{message}\n"));
+                            self.append_log(&format!("\n{message}\n"), false);
                             if project.is_some() {
                                 self.git_preserved_error = None;
                                 self.refresh_git_status(&sender, false);
@@ -2410,10 +2415,10 @@ impl Component for App {
                             } else {
                                 format!("{} {} {}", tr("Git"), kind.label(), tr("failed"))
                             };
-                            self.append_log(&format!(
-                                "\nGit {} failed:\n{reported}\n",
-                                kind.label()
-                            ));
+                            self.append_log(
+                                &format!("\nGit {} failed:\n{reported}\n", kind.label()),
+                                false,
+                            );
                             if project.is_some() {
                                 // A failed push/pull/connect may still have changed
                                 // the repository (e.g. a local commit), so refresh

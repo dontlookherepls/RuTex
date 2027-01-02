@@ -201,7 +201,7 @@ impl App {
                 tr("Current file has unsaved changes and was not reloaded after")
             );
             self.status_text = message.clone();
-            self.append_log(&format!("\n{message}\n"));
+            self.append_log(&format!("\n{message}\n"), false);
             return;
         }
         sender.send_or_ignore(AppMsg::FileOpened(path));

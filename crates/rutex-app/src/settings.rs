@@ -360,6 +360,22 @@ impl SettingsStore {
         self.inner.borrow().clone()
     }
 
+    pub fn main_document(&self) -> String {
+        self.inner.borrow().main_document.clone()
+    }
+
+    pub fn last_file(&self) -> String {
+        self.inner.borrow().last_file.clone()
+    }
+
+    pub fn recent_files(&self) -> Vec<String> {
+        self.inner.borrow().recent_files.clone()
+    }
+
+    pub fn cursor_position(&self, path: &str) -> Option<(usize, usize)> {
+        self.inner.borrow().cursor_position(path)
+    }
+
     pub fn update(&self, update: impl FnOnce(&mut AppSettings)) {
         update(&mut self.inner.borrow_mut());
     }

@@ -89,19 +89,90 @@ fn zoom_by_steps(current: f64, steps: f64) -> f64 {
     (current * (1.0 + ZOOM_STEP * steps)).clamp(MIN_ZOOM, MAX_ZOOM)
 }
 
+fn page_left(page_width: f64, zoom: f64, canvas_width: f64) -> f64 {
+    ((canvas_width - page_width * zoom) / 2.0).max(CANVAS_PAD)
+}
+
+fn content_canvas_width(page_sizes: &[(f64, f64)], zoom: f64, viewport_width: f64) -> f64 {
+    let max_page_width = page_sizes
+        .iter()
+        .map(|(width, _)| *width)
+        .fold(0.0_f64, f64::max);
+    (max_page_width * zoom + CANVAS_PAD * 2.0)
+        .ceil()
+        .max(viewport_width.max(0.0))
+}
+
+fn zoom_anchor_at(
+    page_sizes: &[(f64, f64)],
+    zoom: f64,
+    canvas_width: f64,
+    point_x: f64,
+    point_y: f64,
+) -> Option<ZoomAnchor> {
+    if page_sizes.is_empty() || zoom <= 0.0 {
+        return None;
+    }
+    let vertical = compute_scroll_anchor(page_sizes, zoom, point_y);
+    let page_width = page_sizes[vertical.page_index.min(page_sizes.len() - 1)].0;
+    let page_x = page_left(page_width, zoom, canvas_width);
+    Some(ZoomAnchor {
+        vertical,
+        x_points: (point_x - page_x) / zoom,
+    })
+}
+
+fn zoom_anchor_canvas_point(
+    page_sizes: &[(f64, f64)],
+    zoom: f64,
+    canvas_width: f64,
+    anchor: ZoomAnchor,
+) -> (f64, f64) {
+    if page_sizes.is_empty() || zoom <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let page_index = anchor.vertical.page_index.min(page_sizes.len() - 1);
+    let page_width = page_sizes[page_index].0;
+    let x = page_left(page_width, zoom, canvas_width) + anchor.x_points * zoom;
+    let y = scroll_offset_for_anchor(page_sizes, zoom, anchor.vertical);
+    (x, y)
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ZoomViewport {
+    viewport_width: f64,
+    scroll_left: f64,
+    scroll_top: f64,
+    pointer_x: f64,
+    pointer_y: f64,
+}
+
 fn anchored_zoom_scroll(
     page_sizes: &[(f64, f64)],
     old_zoom: f64,
     new_zoom: f64,
-    scroll_top: f64,
-    pointer_y: f64,
-) -> Option<f64> {
+    viewport: ZoomViewport,
+) -> Option<(f64, f64)> {
     if page_sizes.is_empty() || old_zoom <= 0.0 || new_zoom <= 0.0 {
         return None;
     }
-    let anchor = compute_scroll_anchor(page_sizes, old_zoom, pointer_y);
-    let new_pointer_y = scroll_offset_for_anchor(page_sizes, new_zoom, anchor);
-    Some((new_pointer_y - (pointer_y - scroll_top)).max(0.0))
+    let old_canvas_width = content_canvas_width(page_sizes, old_zoom, viewport.viewport_width);
+    let new_canvas_width = content_canvas_width(page_sizes, new_zoom, viewport.viewport_width);
+    let anchor = zoom_anchor_at(
+        page_sizes,
+        old_zoom,
+        old_canvas_width,
+        viewport.pointer_x,
+        viewport.pointer_y,
+    )?;
+    let (new_scroll_x, new_scroll_y) =
+        zoom_anchor_canvas_point(page_sizes, new_zoom, new_canvas_width, anchor);
+    let offset_x = viewport.pointer_x - viewport.scroll_left;
+    let offset_y = viewport.pointer_y - viewport.scroll_top;
+    Some((
+        (new_scroll_x - offset_x).max(0.0),
+        (new_scroll_y - offset_y).max(0.0),
+    ))
 }
 
 fn page_scroll_offset(page_sizes: &[(f64, f64)], zoom: f64, page: usize) -> f64 {
@@ -828,6 +899,12 @@ struct ScrollAnchor {
     offset_points: f64,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct ZoomAnchor {
+    vertical: ScrollAnchor,
+    x_points: f64,
+}
+
 fn compute_scroll_anchor(page_sizes: &[(f64, f64)], zoom: f64, scroll_top: f64) -> ScrollAnchor {
     if page_sizes.is_empty() || zoom <= 0.0 {
         return ScrollAnchor {
@@ -1516,26 +1593,38 @@ impl SimpleComponent for PdfPreview {
             }
             PdfPreviewMsg::ZoomIn => {
                 self.set_manual_fit(false, false);
-                self.set_zoom((self.zoom + ZOOM_STEP).min(MAX_ZOOM));
+                self.zoom_preserving_view_center(
+                    (self.zoom + ZOOM_STEP).min(MAX_ZOOM),
+                    true,
+                    ZOOM_RENDER_DELAY_MS,
+                );
             }
             PdfPreviewMsg::ZoomOut => {
                 self.set_manual_fit(false, false);
-                self.set_zoom((self.zoom - ZOOM_STEP).max(MIN_ZOOM));
+                self.zoom_preserving_view_center(
+                    (self.zoom - ZOOM_STEP).max(MIN_ZOOM),
+                    true,
+                    ZOOM_RENDER_DELAY_MS,
+                );
             }
             PdfPreviewMsg::ZoomReset => {
                 self.set_manual_fit(false, false);
-                self.set_zoom(1.0_f64.clamp(MIN_ZOOM, MAX_ZOOM));
+                self.zoom_preserving_view_center(
+                    1.0_f64.clamp(MIN_ZOOM, MAX_ZOOM),
+                    true,
+                    ZOOM_RENDER_DELAY_MS,
+                );
             }
             PdfPreviewMsg::ZoomFitWidth => {
                 if let Some(zoom) = self.fit_to_width_zoom() {
                     self.set_manual_fit(true, false);
-                    self.set_zoom(zoom);
+                    self.zoom_preserving_view_center(zoom, true, ZOOM_RENDER_DELAY_MS);
                 }
             }
             PdfPreviewMsg::ZoomFitPage => {
                 if let Some(zoom) = self.fit_to_page_zoom() {
                     self.set_manual_fit(false, true);
-                    self.set_zoom(zoom);
+                    self.zoom_preserving_view_center(zoom, true, ZOOM_RENDER_DELAY_MS);
                 }
             }
             PdfPreviewMsg::ZoomAt { steps, x, y } => {
@@ -1543,21 +1632,28 @@ impl SimpleComponent for PdfPreview {
                 if (target - self.zoom).abs() < 0.0001 {
                     return;
                 }
-                let scroll_top = self
-                    .scroll
-                    .as_ref()
-                    .map(|scrolled| scrolled.vadjustment().value())
-                    .unwrap_or(0.0);
-                let target_scroll = {
-                    let state = self.state.borrow();
-                    anchored_zoom_scroll(&state.page_sizes, self.zoom, target, scroll_top, y)
-                };
+                let target_scroll = self.scroll_metrics().and_then(
+                    |(scroll_left, scroll_top, viewport_width, _)| {
+                        let state = self.state.borrow();
+                        anchored_zoom_scroll(
+                            &state.page_sizes,
+                            self.zoom,
+                            target,
+                            ZoomViewport {
+                                viewport_width,
+                                scroll_left,
+                                scroll_top,
+                                pointer_x: x,
+                                pointer_y: y,
+                            },
+                        )
+                    },
+                );
                 self.set_manual_fit(false, false);
                 self.set_zoom_internal(target, true, ZOOM_RENDER_DELAY_MS);
-                if let Some(value) = target_scroll {
-                    self.restore_scroll(value);
+                if let Some((scroll_left, scroll_top)) = target_scroll {
+                    self.restore_scroll_2d(scroll_left, scroll_top);
                 }
-                let _ = x;
             }
             PdfPreviewMsg::ViewportResized => {
                 if !self.fit_width && !self.fit_page {
@@ -1907,6 +2003,36 @@ impl PdfPreview {
         restore_adjustment_value(&scrolled.vadjustment(), value);
     }
 
+    fn restore_scroll_2d(&self, scroll_left: f64, scroll_top: f64) {
+        let Some(scrolled) = self.scroll.as_ref() else {
+            return;
+        };
+        restore_adjustment_value(&scrolled.hadjustment(), scroll_left);
+        restore_adjustment_value(&scrolled.vadjustment(), scroll_top);
+    }
+
+    fn scroll_metrics(&self) -> Option<(f64, f64, f64, f64)> {
+        let scrolled = self.scroll.as_ref()?;
+        let horizontal = scrolled.hadjustment();
+        let vertical = scrolled.vadjustment();
+        let viewport_width = if horizontal.page_size() > 0.0 {
+            horizontal.page_size()
+        } else {
+            f64::from(scrolled.width())
+        };
+        let viewport_height = if vertical.page_size() > 0.0 {
+            vertical.page_size()
+        } else {
+            f64::from(scrolled.height())
+        };
+        (viewport_width > 0.0 && viewport_height > 0.0).then_some((
+            horizontal.value(),
+            vertical.value(),
+            viewport_width,
+            viewport_height,
+        ))
+    }
+
     fn fit_to_width_zoom(&self) -> Option<f64> {
         let viewport_width = self.scroll.as_ref().and_then(|scrolled| {
             let page_size = scrolled.hadjustment().page_size();
@@ -1989,8 +2115,28 @@ impl PdfPreview {
         }
     }
 
-    fn set_zoom(&mut self, zoom: f64) {
-        self.set_zoom_internal(zoom, true, ZOOM_RENDER_DELAY_MS);
+    fn zoom_preserving_view_center(&mut self, target: f64, save_now: bool, render_delay_ms: u64) {
+        let target_scroll = self.scroll_metrics().and_then(
+            |(scroll_left, scroll_top, viewport_width, viewport_height)| {
+                let state = self.state.borrow();
+                anchored_zoom_scroll(
+                    &state.page_sizes,
+                    self.zoom,
+                    target,
+                    ZoomViewport {
+                        viewport_width,
+                        scroll_left,
+                        scroll_top,
+                        pointer_x: scroll_left + viewport_width / 2.0,
+                        pointer_y: scroll_top + viewport_height / 2.0,
+                    },
+                )
+            },
+        );
+        self.set_zoom_internal(target, save_now, render_delay_ms);
+        if let Some((scroll_left, scroll_top)) = target_scroll {
+            self.restore_scroll_2d(scroll_left, scroll_top);
+        }
     }
 
     fn set_zoom_internal(&mut self, zoom: f64, save_now: bool, render_delay_ms: u64) {
@@ -2087,14 +2233,54 @@ mod tests {
         let pages = [(612.0, 792.0), (612.0, 792.0)];
         let old_zoom = 1.0;
         let new_zoom = 2.0;
+        let scroll_left = 12.0;
         let scroll_top = 100.0;
+        let pointer_x = 350.0;
         let pointer_y = 500.0;
-        let new_scroll =
-            anchored_zoom_scroll(&pages, old_zoom, new_zoom, scroll_top, pointer_y).unwrap();
-        let old_anchor = compute_scroll_anchor(&pages, old_zoom, pointer_y);
-        let new_pointer_y = scroll_offset_for_anchor(&pages, new_zoom, old_anchor);
-        let new_visual_pointer = new_pointer_y - new_scroll;
-        assert!((new_visual_pointer - (pointer_y - scroll_top)).abs() < 1e-9);
+        let viewport = ZoomViewport {
+            viewport_width: 700.0,
+            scroll_left,
+            scroll_top,
+            pointer_x,
+            pointer_y,
+        };
+        let (new_scroll_left, new_scroll_top) =
+            anchored_zoom_scroll(&pages, old_zoom, new_zoom, viewport).unwrap();
+        let old_canvas_width = content_canvas_width(&pages, old_zoom, viewport.viewport_width);
+        let new_canvas_width = content_canvas_width(&pages, new_zoom, viewport.viewport_width);
+        let anchor =
+            zoom_anchor_at(&pages, old_zoom, old_canvas_width, pointer_x, pointer_y).unwrap();
+        let (new_pointer_x, new_pointer_y) =
+            zoom_anchor_canvas_point(&pages, new_zoom, new_canvas_width, anchor);
+        assert!((new_pointer_x - new_scroll_left - (pointer_x - scroll_left)).abs() < 1e-9);
+        assert!((new_pointer_y - new_scroll_top - (pointer_y - scroll_top)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn anchored_zoom_handles_pages_with_different_widths() {
+        let pages = [(200.0, 300.0), (400.0, 300.0)];
+        let viewport = ZoomViewport {
+            viewport_width: 300.0,
+            scroll_left: 0.0,
+            scroll_top: 0.0,
+            pointer_x: 250.0,
+            pointer_y: CANVAS_PAD + 300.0 * 1.5 + PAGE_GAP + 100.0,
+        };
+        let (new_left, new_top) = anchored_zoom_scroll(&pages, 1.5, 2.5, viewport).unwrap();
+        let old_canvas_width = content_canvas_width(&pages, 1.5, viewport.viewport_width);
+        let new_canvas_width = content_canvas_width(&pages, 2.5, viewport.viewport_width);
+        let anchor = zoom_anchor_at(
+            &pages,
+            1.5,
+            old_canvas_width,
+            viewport.pointer_x,
+            viewport.pointer_y,
+        )
+        .unwrap();
+        assert_eq!(anchor.vertical.page_index, 1);
+        let (new_x, new_y) = zoom_anchor_canvas_point(&pages, 2.5, new_canvas_width, anchor);
+        assert!((new_x - new_left - viewport.pointer_x).abs() < 1e-9);
+        assert!((new_y - new_top - viewport.pointer_y).abs() < 1e-9);
     }
 
     #[test]

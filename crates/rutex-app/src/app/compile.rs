@@ -27,26 +27,28 @@ fn describe_compile_error(err: &CompileError) -> String {
 }
 
 impl App {
-    pub(super) fn append_log(&self, text: &str) {
+    pub(super) fn append_log(&self, text: &str, mark_diagnostics: bool) {
         let insert_offset = self.log_buffer.end_iter().offset();
         let mut end = self.log_buffer.end_iter();
         self.log_buffer.insert(&mut end, text);
 
-        let mut line_start = self.log_buffer.iter_at_offset(insert_offset);
-        let insert_end = self.log_buffer.end_iter();
-        while line_start < insert_end {
-            let mut line_end = line_start;
-            if !line_end.forward_to_line_end() {
-                break;
-            }
-            let line = self.log_buffer.text(&line_start, &line_end, true);
-            let fallback = self.compile_master.as_ref().or(self.current_file.as_ref());
-            if parse_latex_diagnostic_with_fallback(&line, fallback).is_some() {
-                self.log_buffer
-                    .apply_tag_by_name("diagnostic", &line_start, &line_end);
-            }
-            if !line_start.forward_line() {
-                break;
+        if mark_diagnostics {
+            let mut line_start = self.log_buffer.iter_at_offset(insert_offset);
+            let insert_end = self.log_buffer.end_iter();
+            while line_start < insert_end {
+                let mut line_end = line_start;
+                if !line_end.forward_to_line_end() {
+                    break;
+                }
+                let line = self.log_buffer.text(&line_start, &line_end, true);
+                let fallback = self.compile_master.as_ref().or(self.current_file.as_ref());
+                if parse_latex_diagnostic_with_fallback(&line, fallback).is_some() {
+                    self.log_buffer
+                        .apply_tag_by_name("diagnostic", &line_start, &line_end);
+                }
+                if !line_start.forward_line() {
+                    break;
+                }
             }
         }
 

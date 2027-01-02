@@ -167,7 +167,7 @@ impl App {
         let key = self.current_file_key.clone();
         let saved_cursor = key
             .as_deref()
-            .and_then(|key| self.settings.get().cursor_position(key));
+            .and_then(|key| self.settings.cursor_position(key));
         if let Some(diagnostic) = self.pending_jump.take()
             && diagnostic.path == path
         {
@@ -229,23 +229,10 @@ impl App {
 
     pub(super) fn master_document_for(&self, current: &Path) -> PathBuf {
         let root = self.project_root_for(current);
-        let override_path = self.settings.get().main_document;
-        if !override_path.is_empty() {
-            let override_path = PathBuf::from(override_path);
-            if override_path.is_file() {
-                let canonical = override_path
-                    .canonicalize()
-                    .unwrap_or_else(|_| override_path.clone());
-                if canonical.starts_with(&root) {
-                    return canonical;
-                }
-            }
-        }
-        let canonical_current = current
-            .canonicalize()
-            .unwrap_or_else(|_| current.to_path_buf());
-        crate::app::master::detect_master_in_dir(&root, Some(&canonical_current))
-            .unwrap_or_else(|| current.to_path_buf())
+        let override_document = self.settings.main_document();
+        self.master_cache
+            .borrow_mut()
+            .resolve(&root, &override_document, current)
     }
 
     pub(super) fn compile_target_for(&self, source: &Path) -> PathBuf {
@@ -267,6 +254,7 @@ impl App {
             settings.main_document = path_string;
         });
         self.settings.save_now();
+        self.master_cache.borrow_mut().clear();
         self.set_status_with_toast(format!("{} {filename}", tr("Main document:")));
     }
 
@@ -274,6 +262,7 @@ impl App {
         self.settings
             .update(|settings| settings.main_document.clear());
         self.settings.save_now();
+        self.master_cache.borrow_mut().clear();
         self.set_status_with_toast(tr("Using automatic main document"));
     }
 
@@ -404,14 +393,24 @@ impl App {
                 return;
             }
             let target_name = file_name.as_os_str();
-            let matches_file = file
-                .path()
+            let file_path = file.path();
+            let other_path = other_file.and_then(|file| file.path());
+            let matches_file = file_path
+                .as_ref()
                 .is_some_and(|path| path.file_name().is_some_and(|name| name == target_name));
-            let matches_other = other_file
-                .and_then(|file| file.path())
+            let matches_other = other_path
+                .as_ref()
                 .is_some_and(|path| path.file_name().is_some_and(|name| name == target_name));
             if matches_file || matches_other {
                 monitor_sender.send_or_ignore(AppMsg::FileMonitorEvent(event_path.clone()));
+            } else if file_path
+                .as_deref()
+                .is_some_and(super::master::is_tex_source)
+                || other_path
+                    .as_deref()
+                    .is_some_and(super::master::is_tex_source)
+            {
+                monitor_sender.send_or_ignore(AppMsg::MasterCacheInvalidated);
             }
         });
         self.file_monitor = Some(monitor);
@@ -425,6 +424,7 @@ impl App {
         if self.current_file.as_deref() != Some(path.as_path()) || self.pending_open.is_some() {
             return;
         }
+        self.master_cache.borrow_mut().clear();
         self.external_check_generation = self.external_check_generation.wrapping_add(1);
         let generation = self.external_check_generation;
         let delayed_sender = sender.clone();
@@ -491,7 +491,7 @@ impl App {
     }
 
     pub(super) fn refresh_recent_menu(&self) {
-        let recent_files = self.settings.get().recent_files;
+        let recent_files = self.settings.recent_files();
         let mut existing: Vec<String> = recent_files
             .iter()
             .filter(|path| Path::new(path).is_file())
@@ -680,6 +680,7 @@ impl App {
                         }
                         self.current_file = Some(path.clone());
                         self.file_stamp = modified;
+                        self.master_cache.borrow_mut().clear();
                         let revision_matches = self.content_revision.get() == context.revision;
                         if revision_matches {
                             self.buffer.set_modified(false);
@@ -926,12 +927,12 @@ impl App {
             );
             return;
         }
-        let settings = self.settings.get();
         let mut candidates = Vec::new();
-        if !settings.last_file.is_empty() {
-            candidates.push(PathBuf::from(settings.last_file));
+        let last_file = self.settings.last_file();
+        if !last_file.is_empty() {
+            candidates.push(PathBuf::from(last_file));
         }
-        for recent in settings.recent_files {
+        for recent in self.settings.recent_files() {
             let path = PathBuf::from(recent);
             if !candidates.iter().any(|candidate| candidate == &path) {
                 candidates.push(path);

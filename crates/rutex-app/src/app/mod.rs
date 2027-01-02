@@ -247,6 +247,7 @@ pub(crate) struct App {
     synctex_generation: u64,
     synctex_cancel: Option<SyncTexCancel>,
     pending_recovery: std::collections::VecDeque<recovery::PendingRecovery>,
+    master_cache: RefCell<master::MasterCache>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -348,6 +349,7 @@ pub(crate) enum AppMsg {
     ShowShortcuts,
     DroppedPaths(Vec<PathBuf>),
     FileMonitorEvent(PathBuf),
+    MasterCacheInvalidated,
     DelayedExternalCheck {
         generation: u64,
         path: PathBuf,

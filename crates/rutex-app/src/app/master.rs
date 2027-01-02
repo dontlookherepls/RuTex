@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -115,36 +116,142 @@ fn file_name_lower(path: &Path) -> String {
 /// A file named `main.tex` always wins. Otherwise an explicitly active file
 /// that declares a document root is preferred, followed by the remaining
 /// candidates in deterministic alphabetical order.
-pub(super) fn detect_master_in_dir(dir: &Path, current: Option<&Path>) -> Option<PathBuf> {
-    let entries = fs::read_dir(dir).ok()?;
-    let mut candidates: Vec<PathBuf> = entries
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| path.is_file() && is_tex_source(path))
-        .collect();
-    if candidates.is_empty() {
-        return None;
-    }
-    if let Some(main) = candidates
-        .iter()
-        .find(|path| file_name_lower(path) == "main.tex")
-    {
-        return Some(main.clone());
-    }
-    candidates.sort_by_key(|path| file_name_lower(path));
-    if let Some(current) = current {
-        let current_name = current.file_name();
-        if let Some(candidate) = candidates
+#[cfg(test)]
+fn detect_master_in_dir(dir: &Path, current: Option<&Path>) -> Option<PathBuf> {
+    let mut scan = DirectoryScan::load(dir);
+    scan.resolve(current)
+}
+
+#[derive(Default)]
+pub(super) struct MasterCache {
+    scans: HashMap<PathBuf, DirectoryScan>,
+    resolved: HashMap<ResolveKey, PathBuf>,
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct ResolveKey {
+    root: PathBuf,
+    override_document: String,
+    current: PathBuf,
+}
+
+#[derive(Default)]
+struct DirectoryScan {
+    main: Option<PathBuf>,
+    candidates: Vec<PathBuf>,
+    has_root: HashMap<PathBuf, bool>,
+}
+
+impl DirectoryScan {
+    fn load(dir: &Path) -> Self {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return Self::default();
+        };
+        let mut candidates: Vec<PathBuf> = entries
+            .flatten()
+            .map(|entry| entry.path())
+            .filter(|path| path.is_file() && is_tex_source(path))
+            .collect();
+        candidates.sort_by_key(|path| file_name_lower(path));
+        let main = candidates
             .iter()
-            .find(|candidate| *candidate == current || candidate.file_name() == current_name)
-            && file_contains_document_root(candidate)
-        {
-            return Some(candidate.clone());
+            .find(|path| file_name_lower(path) == "main.tex")
+            .cloned();
+        Self {
+            main,
+            candidates,
+            has_root: HashMap::new(),
         }
     }
-    candidates
-        .into_iter()
-        .find(|candidate| file_contains_document_root(candidate))
+
+    fn declares_root(&mut self, path: &Path) -> bool {
+        if let Some(&known) = self.has_root.get(path) {
+            return known;
+        }
+        let flag = file_contains_document_root(path);
+        self.has_root.insert(path.to_path_buf(), flag);
+        flag
+    }
+
+    fn resolve(&mut self, current: Option<&Path>) -> Option<PathBuf> {
+        if let Some(main) = &self.main {
+            return Some(main.clone());
+        }
+        if let Some(current) = current {
+            let current_name = current.file_name();
+            if let Some(index) = self
+                .candidates
+                .iter()
+                .position(|candidate| candidate == current || candidate.file_name() == current_name)
+            {
+                let candidate = self.candidates[index].clone();
+                if self.declares_root(&candidate) {
+                    return Some(candidate);
+                }
+            }
+        }
+        for index in 0..self.candidates.len() {
+            let candidate = self.candidates[index].clone();
+            if self.declares_root(&candidate) {
+                return Some(candidate);
+            }
+        }
+        None
+    }
+}
+
+impl MasterCache {
+    pub(super) fn clear(&mut self) {
+        self.scans.clear();
+        self.resolved.clear();
+    }
+
+    pub(super) fn resolve(
+        &mut self,
+        root: &Path,
+        override_document: &str,
+        current: &Path,
+    ) -> PathBuf {
+        let key = ResolveKey {
+            root: root.to_path_buf(),
+            override_document: override_document.to_string(),
+            current: current.to_path_buf(),
+        };
+        if let Some(path) = self.resolved.get(&key) {
+            return path.clone();
+        }
+        let resolved = self.resolve_uncached(root, override_document, current);
+        self.resolved.insert(key, resolved.clone());
+        resolved
+    }
+
+    fn resolve_uncached(
+        &mut self,
+        root: &Path,
+        override_document: &str,
+        current: &Path,
+    ) -> PathBuf {
+        if !override_document.is_empty() {
+            let override_path = PathBuf::from(override_document);
+            if override_path.is_file() {
+                let canonical = override_path
+                    .canonicalize()
+                    .unwrap_or_else(|_| override_path.clone());
+                if canonical.starts_with(root) {
+                    return canonical;
+                }
+            }
+        }
+        let canonical_current = current
+            .canonicalize()
+            .unwrap_or_else(|_| current.to_path_buf());
+        let scan = self
+            .scans
+            .entry(root.to_path_buf())
+            .or_insert_with(|| DirectoryScan::load(root));
+        scan.resolve(Some(&canonical_current))
+            .unwrap_or_else(|| current.to_path_buf())
+    }
 }
 
 #[cfg(test)]
@@ -198,6 +305,70 @@ mod tests {
         assert_eq!(
             detect_master_in_dir(&base, Some(&base.join("zeta.tex"))),
             Some(base.join("zeta.tex"))
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn cache_resolves_override_and_invalidates_after_clear() {
+        let base = std::env::temp_dir().join(format!("rutex-master-cache-{}", std::process::id()));
+        let outside =
+            std::env::temp_dir().join(format!("rutex-master-cache-outside-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let _ = fs::remove_dir_all(&outside);
+        fs::create_dir_all(&base).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(base.join("alpha.tex"), "\\documentclass{article}").unwrap();
+        fs::write(base.join("chapter.tex"), "no root").unwrap();
+        fs::write(outside.join("other.tex"), "\\documentclass{article}").unwrap();
+
+        let canonical_base = base.canonicalize().unwrap();
+        let alpha = base.join("alpha.tex");
+        let mut cache = MasterCache::default();
+        assert_eq!(
+            cache.resolve(&canonical_base, "", &base.join("chapter.tex")),
+            alpha
+        );
+        let override_path = base.join("chapter.tex");
+        assert_eq!(
+            cache.resolve(
+                &canonical_base,
+                override_path.to_string_lossy().as_ref(),
+                &base.join("chapter.tex")
+            ),
+            override_path.canonicalize().unwrap()
+        );
+        assert_eq!(
+            cache.resolve(
+                &canonical_base,
+                outside.join("other.tex").to_string_lossy().as_ref(),
+                &base.join("chapter.tex")
+            ),
+            alpha
+        );
+
+        fs::write(base.join("main.tex"), "not even a root").unwrap();
+        cache.clear();
+        assert_eq!(
+            cache.resolve(&canonical_base, "", &base.join("chapter.tex")),
+            base.join("main.tex")
+        );
+        let _ = fs::remove_dir_all(&base);
+        let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn cache_falls_back_to_current_when_no_candidate_declares_a_root() {
+        let base =
+            std::env::temp_dir().join(format!("rutex-master-fallback-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        fs::write(base.join("plain.tex"), "just text").unwrap();
+        let current = base.join("plain.tex");
+        let mut cache = MasterCache::default();
+        assert_eq!(
+            cache.resolve(&base.canonicalize().unwrap(), "", &current),
+            current
         );
         let _ = fs::remove_dir_all(&base);
     }
