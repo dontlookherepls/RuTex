@@ -5,8 +5,9 @@ use std::fs;
 use std::path::Path;
 
 use crate::i18n::tr;
+use crate::pdf_preview::PdfPreviewMsg;
 use crate::synctex;
-use relm4::ComponentSender;
+use relm4::{ComponentController, ComponentSender};
 
 impl App {
     fn begin_synctex_request(&mut self) -> (u64, synctex::SyncTexCancel) {
@@ -87,5 +88,66 @@ impl App {
             generation,
             result: synctex::inverse_search_cancellable(&pdf_path, page, x, y, &cancel),
         });
+    }
+
+    pub(super) fn handle_synctex_forward_finished(
+        &mut self,
+        generation: u64,
+        pdf_path: PathBuf,
+        result: Result<synctex::SyncTexView, String>,
+    ) {
+        if generation != self.synctex_generation {
+            return;
+        }
+        self.synctex_cancel = None;
+        let current_pdf = self
+            .current_file
+            .as_ref()
+            .map(|path| self.master_document_for(path).with_extension("pdf"));
+        if current_pdf.as_deref() != Some(pdf_path.as_path()) {
+            return;
+        }
+        match result {
+            Ok(view) => {
+                self.pdf_preview.emit(PdfPreviewMsg::SyncTexForward {
+                    path: pdf_path,
+                    page: view.page,
+                    x: view.x,
+                    y: view.y,
+                });
+            }
+            Err(err) => {
+                self.set_status_with_toast(format!("{}: {err}", tr("SyncTeX error")));
+            }
+        }
+    }
+
+    pub(super) fn handle_synctex_inverse_finished(
+        &mut self,
+        generation: u64,
+        result: Result<synctex::SyncTexEdit, String>,
+        sender: &ComponentSender<Self>,
+        root: &adw::ApplicationWindow,
+    ) {
+        if generation != self.synctex_generation {
+            return;
+        }
+        self.synctex_cancel = None;
+        match result {
+            Ok(edit) => {
+                self.open_diagnostic(
+                    Diagnostic {
+                        path: edit.input,
+                        line: edit.line,
+                        column: Some(edit.column),
+                    },
+                    sender,
+                    root,
+                );
+            }
+            Err(err) => {
+                self.set_status_with_toast(format!("{}: {err}", tr("SyncTeX error")));
+            }
+        }
     }
 }

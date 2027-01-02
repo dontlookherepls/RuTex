@@ -4,13 +4,11 @@ use super::keyboard::install_keyboard_controller;
 use super::*;
 
 use std::cell::{Cell, RefCell};
-use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
 use super::writer::WriteWorker;
 use crate::diagnostics::parse_latex_diagnostic_with_fallback;
-use crate::file_load::PendingFileLoad;
 use crate::file_tree::FileTree;
 use crate::i18n::tr;
 use crate::latex_completion::LatexCompletionController;
@@ -26,7 +24,7 @@ use crate::smooth_scroll::install_smooth_scrolling;
 use crate::source_control::SourceControl;
 use crate::spellcheck::{PersonalDictionary, SpellOptions, SpellcheckController};
 use relm4::adw::prelude::*;
-use relm4::gtk::{gdk, gio, glib};
+use relm4::gtk::{gdk, glib};
 use relm4::{
     Component, ComponentController, ComponentParts, ComponentSender, RelmWidgetExt, adw, gtk,
 };
@@ -1256,26 +1254,8 @@ impl Component for App {
                 recover,
                 content_path,
                 original_path,
-            } => {
-                if recover {
-                    self.recover_document(content_path, original_path, &sender);
-                } else {
-                    recovery::clear_document(original_path.as_deref());
-                    if !self.show_next_recovery_dialog(&sender, root)
-                        && self.pending_open.is_none()
-                        && self.current_file.is_none()
-                    {
-                        self.restore_session_file(&sender, root);
-                    }
-                }
-            }
-            AppMsg::OpenRecent(path) => {
-                if !path.is_file() {
-                    self.set_status_with_toast(tr("File not found"));
-                    return;
-                }
-                self.request_open_path(path, &sender, root);
-            }
+            } => self.handle_recovery_response(recover, content_path, original_path, &sender, root),
+            AppMsg::OpenRecent(path) => self.handle_open_recent(path, &sender, root),
             AppMsg::SyncTexForward => {
                 self.start_synctex_forward(&sender);
             }
@@ -1302,187 +1282,11 @@ impl Component for App {
             AppMsg::FileDialogFinished => {
                 self.file_dialog = None;
             }
-            AppMsg::FolderDialogResult(path) => {
-                trace_folder("folder dialog result received");
-                self.file_dialog = None;
-                trace_folder("folder dialog released");
-                if let Some(path) = path {
-                    trace_folder(&format!("folder selected: {}", path.display()));
-                    sender.send_or_ignore(AppMsg::FolderOpened(path));
-                } else {
-                    trace_folder("folder selection cancelled or unavailable");
-                }
-            }
-            AppMsg::OpenFolderDialog => {
-                trace_folder("open folder dialog requested");
-                self.dismiss_active_modal();
-                let dialog = gtk::FileDialog::builder()
-                    .title(tr("Open Project Folder"))
-                    .modal(true)
-                    .build();
-                trace_folder("folder dialog built");
-
-                if let Some(dir) = self.file_tree.current_root().or_else(|| {
-                    self.current_file
-                        .as_ref()
-                        .and_then(|p| p.parent().map(Path::to_path_buf))
-                }) {
-                    trace_folder(&format!("setting initial folder: {}", dir.display()));
-                    dialog.set_initial_folder(Some(&gio::File::for_path(dir)));
-                }
-
-                self.file_dialog = Some(dialog.clone());
-                let folder_sender = sender.clone();
-                trace_folder("calling select_folder");
-                dialog.select_folder(Some(root), gio::Cancellable::NONE, move |res| {
-                    match &res {
-                        Ok(file) => trace_folder(&format!(
-                            "folder dialog callback: selected {}",
-                            file.path()
-                                .map(|path| path.display().to_string())
-                                .unwrap_or_else(|| "<no path>".to_string())
-                        )),
-                        Err(err) => trace_folder(&format!("folder dialog callback error: {err}")),
-                    }
-                    let chosen = res.ok().and_then(|file| file.path());
-                    // Deliver the result outside the portal callback and keep
-                    // the FileDialog alive until the idle runs.
-                    glib::idle_add_local_once(move || {
-                        trace_folder("folder dialog result dispatched");
-                        folder_sender.send_or_ignore(AppMsg::FolderDialogResult(chosen));
-                    });
-                });
-                trace_folder("select_folder returned");
-            }
-            AppMsg::FolderOpened(dir) => {
-                trace_folder(&format!("open start: {}", dir.display()));
-                let folder_string = dir.to_string_lossy().into_owned();
-                self.settings
-                    .update(|settings| settings.last_folder = folder_string);
-                self.settings.schedule_save();
-                trace_folder("settings updated");
-                self.master_cache.borrow_mut().clear();
-                self.file_tree.set_root_dir(dir);
-                trace_folder("file tree refresh scheduled");
-                // Cancel any in-flight Git work from the previously open folder.
-                if let Some(cancel) = self.git_cancel.take() {
-                    cancel.cancel();
-                }
-                if let Some(cancel) = self.git_refresh_cancel.take() {
-                    cancel.cancel();
-                }
-                self.git_busy = false;
-                self.git_auth = None;
-                self.git_preserved_error = None;
-                self.git_op_gen = self.git_op_gen.wrapping_add(1);
-                self.git_refresh_gen = self.git_refresh_gen.wrapping_add(1);
-                self.cancel_git_debounce();
-                self.git_refresh_pending = false;
-                self.git_status = GitStatus::default();
-                let project = self.git_project_dir();
-                self.source_control.set_busy(false, "");
-                self.source_control.set_status_ready(true);
-                self.source_control
-                    .set_status(&self.git_status, project.as_deref(), None);
-                trace_folder("source control reset");
-                self.schedule_project_index_refresh(&sender);
-                self.show_sidebar(&sender);
-                trace_folder("open end");
-            }
-            AppMsg::TreeFileClicked(path) => {
-                let is_pdf = path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
-                if is_pdf {
-                    self.pdf_preview.emit(PdfPreviewMsg::LoadIfNeeded(path));
-                } else if is_binary_file(&path) {
-                    let file = gio::File::for_path(&path);
-                    let launcher = gtk::FileLauncher::new(Some(&file));
-                    launcher.launch(Some(root), gio::Cancellable::NONE, |_| {});
-                } else {
-                    self.request_open_path(path, &sender, root);
-                }
-            }
-            AppMsg::EscapePressed => {
-                let state = EscapeState {
-                    conflict_dialog: self
-                        .external_conflict_dialog
-                        .as_ref()
-                        .is_some_and(|dialog| dialog.is_visible()),
-                    modal_dialog: self.modal_host.is_visible(),
-                    about_dialog: self
-                        .about_dialog
-                        .as_ref()
-                        .is_some_and(|dialog| dialog.is_visible()),
-                    shortcuts_dialog: self
-                        .shortcuts_dialog
-                        .as_ref()
-                        .is_some_and(|dialog| dialog.is_visible()),
-                    completion: self
-                        .latex_completion
-                        .as_ref()
-                        .is_some_and(LatexCompletionController::is_active),
-                    find_bar: self
-                        .find_bar
-                        .as_ref()
-                        .is_some_and(FindBar::is_open_or_visible),
-                    file_tree_search: self.file_tree.has_search(),
-                    selection_toolbar: self
-                        .selection_toolbar
-                        .as_ref()
-                        .is_some_and(SelectionToolbarHandle::is_active),
-                    log: self.log_visible,
-                    source_control: self.source_control_visible,
-                    outline: self.outline_visible,
-                    sidebar: self.sidebar_visible,
-                };
-                match escape_target(state) {
-                    EscapeTarget::ConflictDialog => {
-                        self.dismiss_external_conflict_dialog();
-                    }
-                    EscapeTarget::ModalDialog => {
-                        self.dismiss_active_modal();
-                    }
-                    EscapeTarget::AboutDialog => {
-                        self.dismiss_about_dialog();
-                    }
-                    EscapeTarget::ShortcutsDialog => {
-                        self.dismiss_shortcuts_dialog();
-                    }
-                    EscapeTarget::Completion => {
-                        if let Some(completion) = &self.latex_completion {
-                            completion.close();
-                        }
-                    }
-                    EscapeTarget::FindBar => {
-                        if let Some(find_bar) = &self.find_bar {
-                            find_bar.close();
-                        }
-                    }
-                    EscapeTarget::FileTreeSearch => {
-                        self.file_tree.clear_search();
-                    }
-                    EscapeTarget::SelectionToolbar => {
-                        if let Some(toolbar) = &self.selection_toolbar {
-                            toolbar.hide();
-                        }
-                    }
-                    EscapeTarget::Log => {
-                        self.hide_log();
-                    }
-                    EscapeTarget::SourceControl => {
-                        self.hide_source_control(&sender);
-                    }
-                    EscapeTarget::Outline => {
-                        self.hide_outline(&sender);
-                    }
-                    EscapeTarget::Sidebar => {
-                        self.hide_sidebar(&sender);
-                    }
-                    EscapeTarget::None => {}
-                }
-            }
+            AppMsg::FolderDialogResult(path) => self.handle_folder_dialog_result(path, &sender),
+            AppMsg::OpenFolderDialog => self.handle_open_folder_dialog_request(&sender, root),
+            AppMsg::FolderOpened(dir) => self.handle_folder_opened(dir, &sender),
+            AppMsg::TreeFileClicked(path) => self.handle_tree_file_clicked(path, &sender, root),
+            AppMsg::EscapePressed => self.handle_escape_pressed(&sender),
             AppMsg::ToggleLog => {
                 if self.log_visible {
                     self.hide_log();
@@ -1586,64 +1390,9 @@ impl Component for App {
                     self.start_inverse_synctex(path, page, x, y, &sender);
                 }
             },
-            AppMsg::NewDocument => {
-                if self.file_dialog.is_some() || self.unsaved_prompt_open {
-                    return;
-                }
-                self.dismiss_active_modal();
-                if self.is_dirty {
-                    self.confirm_unsaved_changes(PendingAction::NewDocument, &sender, root);
-                } else {
-                    self.create_new_document(&sender);
-                }
-            }
-            AppMsg::OpenDialog => {
-                self.dismiss_active_modal();
-                if self.is_dirty {
-                    self.confirm_unsaved_changes(PendingAction::OpenDialog, &sender, root);
-                    return;
-                }
-                self.show_open_dialog(&sender, root);
-            }
-            AppMsg::FileOpened(path) => {
-                if path.is_dir() {
-                    let folder_sender = sender.clone();
-                    glib::idle_add_local_once(move || {
-                        folder_sender.send_or_ignore(AppMsg::FolderOpened(path));
-                    });
-                    return;
-                }
-                if self.file_load_restore_highlighting.is_some() {
-                    self.finish_file_load();
-                    self.clear_buffer_irreversibly();
-                    self.suppress_modified_notify.set(false);
-                }
-                self.file_loader = None;
-                self.open_generation = self.open_generation.wrapping_add(1);
-                let generation = self.open_generation;
-                self.pending_open = Some(generation);
-                self.close_loading_dialog();
-                self.status_text = tr("Opening file…");
-
-                match PendingFileLoad::open(path.clone()) {
-                    Ok(loader) => {
-                        self.file_loader = Some(loader);
-                        schedule_file_load_tick(sender.clone(), generation);
-                    }
-                    Err(err) => {
-                        self.pending_open = None;
-                        self.report_file_open_error(&path, err);
-                    }
-                }
-
-                let loading_sender = sender.clone();
-                glib::timeout_add_local_once(
-                    Duration::from_millis(OPEN_LOADING_DELAY_MS),
-                    move || {
-                        loading_sender.send_or_ignore(AppMsg::ShowLoading(generation, path));
-                    },
-                );
-            }
+            AppMsg::NewDocument => self.handle_new_document_request(&sender, root),
+            AppMsg::OpenDialog => self.handle_open_dialog_request(&sender, root),
+            AppMsg::FileOpened(path) => self.handle_file_opened(path, &sender),
             AppMsg::FileLoadTick(generation) => {
                 if self.pending_open != Some(generation) {
                     return;
@@ -1656,21 +1405,7 @@ impl Component for App {
                     self.show_loading_dialog(&path, root);
                 }
             }
-            AppMsg::Save => {
-                if let Some(path) = self.current_file.clone() {
-                    let request = ExplicitSaveRequest {
-                        path,
-                        remember_recent: false,
-                        pending_action: None,
-                        compile_after_save: self.compile_on_save,
-                        push_after_save: None,
-                    };
-                    let _ = self.request_explicit_save(request, &sender, root);
-                } else {
-                    self.compile_after_save = self.compile_on_save;
-                    sender.send_or_ignore(AppMsg::SaveAsDialog);
-                }
-            }
+            AppMsg::Save => self.handle_save_request(&sender, root),
             AppMsg::ShowFind => {
                 if let Some(completion) = &self.latex_completion {
                     completion.close();
@@ -1682,104 +1417,13 @@ impl Component for App {
                     find_bar.open();
                 }
             }
-            AppMsg::SaveAsDialog => {
-                self.dismiss_active_modal();
-                let dialog = gtk::FileDialog::builder()
-                    .title(tr("Save LaTeX Document"))
-                    .filters(&tex_file_filters())
-                    .modal(true)
-                    .build();
-
-                if let Some(ref path) = self.current_file {
-                    if let Some(dir) = path.parent() {
-                        dialog.set_initial_folder(Some(&gio::File::for_path(dir)));
-                    }
-                    if let Some(name) = path.file_name() {
-                        dialog.set_initial_name(Some(&name.to_string_lossy()));
-                    }
-                } else {
-                    if let Some(folder) = self.file_tree.current_root().or_else(|| {
-                        let last_folder = self.settings.last_folder();
-                        (!last_folder.is_empty()).then(|| PathBuf::from(last_folder))
-                    }) {
-                        dialog.set_initial_folder(Some(&gio::File::for_path(folder)));
-                    }
-                    dialog.set_initial_name(Some("Untitled.tex"));
-                }
-
-                self.file_dialog = Some(dialog.clone());
-                let save_sender = sender.clone();
-                dialog.save(Some(root), gio::Cancellable::NONE, move |res| {
-                    save_sender.send_or_ignore(AppMsg::FileDialogFinished);
-                    let path = res.ok().and_then(|file| file.path());
-                    if let Some(path) = path {
-                        save_sender.send_or_ignore(AppMsg::FileSaved(path));
-                    } else {
-                        save_sender.send_or_ignore(AppMsg::SaveAsCancelled);
-                    }
-                });
-            }
-            AppMsg::SaveAsCancelled => {
-                self.pending_action = None;
-                self.pending_push = None;
-                self.pending_jump = None;
-                self.compile_after_save = false;
-            }
-            AppMsg::FileSaved(path) => {
-                let pending = self.pending_action.take();
-                let compile_after = self.compile_after_save;
-                self.compile_after_save = false;
-                let request = ExplicitSaveRequest {
-                    path,
-                    remember_recent: true,
-                    pending_action: pending,
-                    compile_after_save: compile_after,
-                    push_after_save: self.pending_push.take(),
-                };
-                let _ = self.request_explicit_save(request, &sender, root);
-            }
+            AppMsg::SaveAsDialog => self.handle_save_as_dialog_request(&sender, root),
+            AppMsg::SaveAsCancelled => self.handle_save_as_cancelled(),
+            AppMsg::FileSaved(path) => self.handle_file_saved(path, &sender, root),
             AppMsg::WriteFinished(outcome) => {
                 self.handle_write_finished(outcome, &sender, root);
             }
-            AppMsg::Compile => {
-                let Some(source_file) = self.current_file.clone() else {
-                    self.compile_after_save = true;
-                    self.status_text = tr("Save file before compiling…");
-                    sender.send_or_ignore(AppMsg::SaveAsDialog);
-                    return;
-                };
-
-                if self.is_compiling {
-                    if let Some(cancel) = self.compile_cancel.clone() {
-                        cancel.cancel();
-                        self.status_text = tr("Cancelling compilation…");
-                    }
-                    return;
-                }
-
-                if self.is_dirty {
-                    let request = ExplicitSaveRequest {
-                        path: source_file,
-                        remember_recent: false,
-                        pending_action: None,
-                        compile_after_save: true,
-                        push_after_save: None,
-                    };
-                    let _ = self.request_explicit_save(request, &sender, root);
-                    return;
-                }
-                if let Some(changed) = self.external_changed_path_for(&source_file) {
-                    self.show_external_conflict(
-                        changed,
-                        ExternalConflictIntent::Review,
-                        &sender,
-                        root,
-                    );
-                    return;
-                }
-                let target = self.compile_target_for(&source_file);
-                self.start_compile(target, &sender);
-            }
+            AppMsg::Compile => self.handle_compile_request(&sender, root),
             AppMsg::PdfZoomIn => {
                 self.pdf_preview.emit(PdfPreviewMsg::ZoomIn);
             }
@@ -1918,270 +1562,41 @@ impl Component for App {
                 cancelled,
                 message,
                 pdf_path,
-            } => {
-                if generation != self.compile_gen {
-                    return;
-                }
-                self.is_compiling = false;
-                self.compile_cancel = None;
-                self.primary_menu.set_compiling(false);
-                self.status_text = if cancelled {
-                    tr("Compilation cancelled")
-                } else if success {
-                    message.clone()
-                } else {
-                    tr("Compilation failed")
-                };
-                if self.log_buffer.char_count() > 0 {
-                    self.append_log(&format!("\n{message}\n"), false);
-                } else {
-                    self.append_log(&format!("{message}\n"), false);
-                }
-
-                if !success && !cancelled {
-                    self.show_log();
-                    self.show_toast(&self.status_text.clone());
-                }
-
-                if let Some(pdf_path) = pdf_path {
-                    self.pdf_preview.emit(PdfPreviewMsg::Load(pdf_path));
-                }
-                if !cancelled {
-                    self.set_pdf_stale(!success || self.is_dirty);
-                }
-
-                // Notify via GNOME / Notification portal when the window is unfocused.
-                if !root.is_active() && !cancelled {
-                    let title = if success {
-                        tr("Compilation Succeeded")
-                    } else {
-                        tr("Compilation Failed")
-                    };
-                    let notification = gio::Notification::new(&title);
-                    notification.set_body(Some(&self.status_text));
-                    let icon = gio::ThemedIcon::new(if success {
-                        "emblem-ok-symbolic"
-                    } else {
-                        "dialog-error-symbolic"
-                    });
-                    notification.set_icon(&icon);
-                    relm4::main_adw_application()
-                        .send_notification(Some("compile-status"), &notification);
-                }
-
-                if self.source_control_visible && !self.git_busy {
-                    self.schedule_git_refresh(&sender);
-                }
-                if self.is_dirty {
-                    sender.send_or_ignore(AppMsg::ScheduleAutoSave);
-                }
-            }
+            } => self.handle_compile_finished(
+                super::compile::CompileFinished {
+                    generation,
+                    success,
+                    cancelled,
+                    message,
+                    pdf_path,
+                },
+                &sender,
+                root,
+            ),
             AppCmdMsg::SyncTexForwardFinished {
                 generation,
                 pdf_path,
                 result,
-            } => {
-                if generation != self.synctex_generation {
-                    return;
-                }
-                self.synctex_cancel = None;
-                let current_pdf = self
-                    .current_file
-                    .as_ref()
-                    .map(|path| self.master_document_for(path).with_extension("pdf"));
-                if current_pdf.as_deref() != Some(pdf_path.as_path()) {
-                    return;
-                }
-                match result {
-                    Ok(view) => {
-                        self.pdf_preview.emit(PdfPreviewMsg::SyncTexForward {
-                            path: pdf_path,
-                            page: view.page,
-                            x: view.x,
-                            y: view.y,
-                        });
-                    }
-                    Err(err) => {
-                        self.set_status_with_toast(format!("{}: {err}", tr("SyncTeX error")));
-                    }
-                }
-            }
+            } => self.handle_synctex_forward_finished(generation, pdf_path, result),
             AppCmdMsg::SyncTexInverseFinished { generation, result } => {
-                if generation != self.synctex_generation {
-                    return;
-                }
-                self.synctex_cancel = None;
-                match result {
-                    Ok(edit) => {
-                        self.open_diagnostic(
-                            Diagnostic {
-                                path: edit.input,
-                                line: edit.line,
-                                column: Some(edit.column),
-                            },
-                            &sender,
-                            root,
-                        );
-                    }
-                    Err(err) => {
-                        self.set_status_with_toast(format!("{}: {err}", tr("SyncTeX error")));
-                    }
-                }
+                self.handle_synctex_inverse_finished(generation, result, &sender, root)
             }
             AppCmdMsg::RecoveryLoaded {
                 content_path,
                 original_path,
                 result,
-            } => {
-                match result {
-                    Ok(contents) => {
-                        if original_path.is_none() {
-                            let _ = recovery::adopt_untitled_snapshot(&content_path);
-                        }
-                        self.apply_recovered_document(contents, original_path, &sender);
-                    }
-                    Err(err) => {
-                        recovery::clear_document(original_path.as_deref());
-                        self.set_status_with_toast(format!(
-                            "{}: {err}",
-                            tr("Failed to recover document")
-                        ));
-                    }
-                }
-                self.show_next_recovery_dialog(&sender, root);
-            }
+            } => self.handle_recovery_loaded(content_path, original_path, result, &sender, root),
             AppCmdMsg::GitRefreshFinished {
                 generation,
                 fetched,
                 result,
                 warning,
-            } => {
-                if self.git_busy || generation != self.git_refresh_gen {
-                    return;
-                }
-                self.git_refresh_cancel = None;
-                let preserved_error = self.git_preserved_error.take();
-                self.source_control.set_status_ready(true);
-                match result {
-                    Ok(status) => {
-                        let has_remote = status.remote_url.is_some();
-                        self.git_status = status;
-                        let project = self.git_project_dir();
-                        self.source_control.set_status(
-                            &self.git_status,
-                            project.as_deref(),
-                            warning.as_deref(),
-                        );
-                        if let Some(err) = preserved_error {
-                            self.source_control.set_error(&err);
-                        }
-                        if !has_remote {
-                            self.git_need_fetch = false;
-                        } else if !fetched && self.git_need_fetch && self.source_control_visible {
-                            self.git_need_fetch = false;
-                            self.refresh_git_status(&sender, true);
-                        }
-                    }
-                    Err(err) => {
-                        let project = self.git_project_dir();
-                        self.source_control
-                            .set_status(&self.git_status, project.as_deref(), None);
-                        let reported = preserved_error.unwrap_or(err);
-                        self.source_control.set_error(&reported);
-                    }
-                }
-            }
+            } => self.handle_git_refresh_finished(generation, fetched, result, warning, &sender),
             AppCmdMsg::GitOpFinished {
                 generation,
                 kind,
                 result,
-            } => {
-                if generation != self.git_op_gen {
-                    return;
-                }
-                self.git_busy = false;
-                self.git_cancel = None;
-                let queued_refresh = std::mem::take(&mut self.git_refresh_pending);
-                let project = self.git_project_dir();
-                match result {
-                    Ok(status) => {
-                        self.git_status = status;
-                        if !queued_refresh {
-                            self.git_need_fetch = false;
-                        }
-                        self.source_control.set_status_ready(true);
-                        self.source_control
-                            .set_status(&self.git_status, project.as_deref(), None);
-                        self.source_control.set_busy(false, "");
-                        match kind {
-                            GitTaskKind::Connect => {
-                                self.status_text = tr("Connected to Git repository");
-                            }
-                            GitTaskKind::Disconnect => {
-                                self.git_auth = None;
-                                self.status_text = tr("Disconnected from Git remote");
-                            }
-                            GitTaskKind::Pull => {
-                                self.status_text = tr("Pulled changes from origin");
-                            }
-                            GitTaskKind::Push => {
-                                self.status_text = tr("Pushed changes to origin");
-                            }
-                        }
-                        if matches!(kind, GitTaskKind::Connect | GitTaskKind::Pull) {
-                            self.reload_file_after_git(&sender, kind.label());
-                        }
-                    }
-                    Err(err) => {
-                        if kind == GitTaskKind::Connect {
-                            self.git_auth = None;
-                        }
-                        self.source_control.set_status_ready(true);
-                        self.source_control
-                            .set_status(&self.git_status, project.as_deref(), None);
-                        self.source_control.set_busy(false, "");
-                        if err.is_cancelled() {
-                            let message = tr("Git operation cancelled");
-                            self.status_text = message.clone();
-                            self.append_log(&format!("\n{message}\n"), false);
-                            if project.is_some() {
-                                self.git_preserved_error = None;
-                                self.refresh_git_status(&sender, false);
-                            }
-                        } else {
-                            let reported = if err.is_timeout() {
-                                tr("Git operation timed out")
-                            } else {
-                                super::git::describe_git_error(&err)
-                            };
-                            self.source_control.set_error(&reported);
-                            self.status_text = if err.is_timeout() {
-                                tr("Git operation timed out")
-                            } else {
-                                format!("{} {} {}", tr("Git"), kind.label(), tr("failed"))
-                            };
-                            self.append_log(
-                                &format!("\nGit {} failed:\n{reported}\n", kind.label()),
-                                false,
-                            );
-                            if project.is_some() {
-                                // A failed push/pull/connect may still have changed
-                                // the repository (e.g. a local commit), so refresh
-                                // the status while keeping the operation error.
-                                self.git_preserved_error = None;
-                                self.refresh_git_status(&sender, false);
-                                self.git_preserved_error = Some(reported);
-                            }
-                        }
-                    }
-                }
-                if queued_refresh
-                    && self.source_control_visible
-                    && self.git_refresh_cancel.is_none()
-                {
-                    self.refresh_git_status(&sender, false);
-                }
-            }
+            } => self.handle_git_op_finished(generation, kind, result, &sender),
         }
     }
 }

@@ -1099,6 +1099,231 @@ impl App {
         }
         self.focus_editor();
     }
+    pub(super) fn handle_new_document_request(
+        &mut self,
+        sender: &ComponentSender<Self>,
+        root: &adw::ApplicationWindow,
+    ) {
+        if self.file_dialog.is_some() || self.unsaved_prompt_open {
+            return;
+        }
+        self.dismiss_active_modal();
+        if self.is_dirty {
+            self.confirm_unsaved_changes(PendingAction::NewDocument, sender, root);
+        } else {
+            self.create_new_document(sender);
+        }
+    }
+
+    pub(super) fn handle_open_dialog_request(
+        &mut self,
+        sender: &ComponentSender<Self>,
+        root: &adw::ApplicationWindow,
+    ) {
+        self.dismiss_active_modal();
+        if self.is_dirty {
+            self.confirm_unsaved_changes(PendingAction::OpenDialog, sender, root);
+            return;
+        }
+        self.show_open_dialog(sender, root);
+    }
+
+    pub(super) fn handle_file_opened(&mut self, path: PathBuf, sender: &ComponentSender<Self>) {
+        if path.is_dir() {
+            let folder_sender = sender.clone();
+            glib::idle_add_local_once(move || {
+                folder_sender.send_or_ignore(AppMsg::FolderOpened(path));
+            });
+            return;
+        }
+        if self.file_load_restore_highlighting.is_some() {
+            self.finish_file_load();
+            self.clear_buffer_irreversibly();
+            self.suppress_modified_notify.set(false);
+        }
+        self.file_loader = None;
+        self.open_generation = self.open_generation.wrapping_add(1);
+        let generation = self.open_generation;
+        self.pending_open = Some(generation);
+        self.close_loading_dialog();
+        self.status_text = tr("Opening file…");
+
+        match PendingFileLoad::open(path.clone()) {
+            Ok(loader) => {
+                self.file_loader = Some(loader);
+                schedule_file_load_tick(sender.clone(), generation);
+            }
+            Err(err) => {
+                self.pending_open = None;
+                self.report_file_open_error(&path, err);
+            }
+        }
+
+        let loading_sender = sender.clone();
+        glib::timeout_add_local_once(Duration::from_millis(OPEN_LOADING_DELAY_MS), move || {
+            loading_sender.send_or_ignore(AppMsg::ShowLoading(generation, path));
+        });
+    }
+
+    pub(super) fn handle_save_request(
+        &mut self,
+        sender: &ComponentSender<Self>,
+        root: &adw::ApplicationWindow,
+    ) {
+        if let Some(path) = self.current_file.clone() {
+            let request = ExplicitSaveRequest {
+                path,
+                remember_recent: false,
+                pending_action: None,
+                compile_after_save: self.compile_on_save,
+                push_after_save: None,
+            };
+            let _ = self.request_explicit_save(request, sender, root);
+        } else {
+            self.compile_after_save = self.compile_on_save;
+            sender.send_or_ignore(AppMsg::SaveAsDialog);
+        }
+    }
+
+    pub(super) fn handle_save_as_cancelled(&mut self) {
+        self.pending_action = None;
+        self.pending_push = None;
+        self.pending_jump = None;
+        self.compile_after_save = false;
+    }
+
+    pub(super) fn handle_file_saved(
+        &mut self,
+        path: PathBuf,
+        sender: &ComponentSender<Self>,
+        root: &adw::ApplicationWindow,
+    ) {
+        let pending = self.pending_action.take();
+        let compile_after = self.compile_after_save;
+        self.compile_after_save = false;
+        let request = ExplicitSaveRequest {
+            path,
+            remember_recent: true,
+            pending_action: pending,
+            compile_after_save: compile_after,
+            push_after_save: self.pending_push.take(),
+        };
+        let _ = self.request_explicit_save(request, sender, root);
+    }
+
+    pub(super) fn handle_tree_file_clicked(
+        &mut self,
+        path: PathBuf,
+        sender: &ComponentSender<Self>,
+        root: &adw::ApplicationWindow,
+    ) {
+        let is_pdf = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("pdf"));
+        if is_pdf {
+            self.pdf_preview.emit(PdfPreviewMsg::LoadIfNeeded(path));
+        } else if is_binary_file(&path) {
+            let file = gio::File::for_path(&path);
+            let launcher = gtk::FileLauncher::new(Some(&file));
+            launcher.launch(Some(root), gio::Cancellable::NONE, |_| {});
+        } else {
+            self.request_open_path(path, sender, root);
+        }
+    }
+
+    pub(super) fn handle_open_recent(
+        &mut self,
+        path: PathBuf,
+        sender: &ComponentSender<Self>,
+        root: &adw::ApplicationWindow,
+    ) {
+        if !path.is_file() {
+            self.set_status_with_toast(tr("File not found"));
+            return;
+        }
+        self.request_open_path(path, sender, root);
+    }
+
+    pub(super) fn handle_recovery_response(
+        &mut self,
+        recover: bool,
+        content_path: PathBuf,
+        original_path: Option<PathBuf>,
+        sender: &ComponentSender<Self>,
+        root: &adw::ApplicationWindow,
+    ) {
+        if recover {
+            self.recover_document(content_path, original_path, sender);
+        } else {
+            recovery::clear_document(original_path.as_deref());
+            if !self.show_next_recovery_dialog(sender, root)
+                && self.pending_open.is_none()
+                && self.current_file.is_none()
+            {
+                self.restore_session_file(sender, root);
+            }
+        }
+    }
+
+    pub(super) fn handle_folder_opened(&mut self, dir: PathBuf, sender: &ComponentSender<Self>) {
+        trace_folder(&format!("open start: {}", dir.display()));
+        let folder_string = dir.to_string_lossy().into_owned();
+        self.settings
+            .update(|settings| settings.last_folder = folder_string);
+        self.settings.schedule_save();
+        trace_folder("settings updated");
+        self.master_cache.borrow_mut().clear();
+        self.file_tree.set_root_dir(dir);
+        trace_folder("file tree refresh scheduled");
+        // Cancel any in-flight Git work from the previously open folder.
+        if let Some(cancel) = self.git_cancel.take() {
+            cancel.cancel();
+        }
+        if let Some(cancel) = self.git_refresh_cancel.take() {
+            cancel.cancel();
+        }
+        self.git_busy = false;
+        self.git_auth = None;
+        self.git_preserved_error = None;
+        self.git_op_gen = self.git_op_gen.wrapping_add(1);
+        self.git_refresh_gen = self.git_refresh_gen.wrapping_add(1);
+        self.cancel_git_debounce();
+        self.git_refresh_pending = false;
+        self.git_status = GitStatus::default();
+        let project = self.git_project_dir();
+        self.source_control.set_busy(false, "");
+        self.source_control.set_status_ready(true);
+        self.source_control
+            .set_status(&self.git_status, project.as_deref(), None);
+        trace_folder("source control reset");
+        self.schedule_project_index_refresh(sender);
+        self.show_sidebar(sender);
+        trace_folder("open end");
+    }
+
+    pub(super) fn handle_recovery_loaded(
+        &mut self,
+        content_path: PathBuf,
+        original_path: Option<PathBuf>,
+        result: Result<String, String>,
+        sender: &ComponentSender<Self>,
+        root: &adw::ApplicationWindow,
+    ) {
+        match result {
+            Ok(contents) => {
+                if original_path.is_none() {
+                    let _ = recovery::adopt_untitled_snapshot(&content_path);
+                }
+                self.apply_recovered_document(contents, original_path, sender);
+            }
+            Err(err) => {
+                recovery::clear_document(original_path.as_deref());
+                self.set_status_with_toast(format!("{}: {err}", tr("Failed to recover document")));
+            }
+        }
+        self.show_next_recovery_dialog(sender, root);
+    }
 }
 
 #[cfg(test)]

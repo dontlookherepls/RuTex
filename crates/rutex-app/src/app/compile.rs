@@ -6,9 +6,19 @@ use std::time::{Duration, Instant};
 
 use crate::diagnostics::parse_latex_diagnostic_with_fallback;
 use crate::i18n::tr;
-use relm4::ComponentSender;
+use crate::pdf_preview::PdfPreviewMsg;
+use crate::safe_send::SafeSender;
 use relm4::adw::prelude::*;
+use relm4::{ComponentController, ComponentSender};
 use rutex_compiler::{CompileError, CompileOptions, compile_with_latexmk};
+
+pub(super) struct CompileFinished {
+    pub(super) generation: u64,
+    pub(super) success: bool,
+    pub(super) cancelled: bool,
+    pub(super) message: String,
+    pub(super) pdf_path: Option<PathBuf>,
+}
 
 fn describe_compile_error(err: &CompileError) -> String {
     match err {
@@ -161,5 +171,114 @@ impl App {
         }
         self.log_visible = false;
         animate_revealer(&self.log_revealer, false);
+    }
+
+    pub(super) fn handle_compile_request(
+        &mut self,
+        sender: &ComponentSender<Self>,
+        root: &adw::ApplicationWindow,
+    ) {
+        let Some(source_file) = self.current_file.clone() else {
+            self.compile_after_save = true;
+            self.status_text = tr("Save file before compiling…");
+            sender.send_or_ignore(AppMsg::SaveAsDialog);
+            return;
+        };
+
+        if self.is_compiling {
+            if let Some(cancel) = self.compile_cancel.clone() {
+                cancel.cancel();
+                self.status_text = tr("Cancelling compilation…");
+            }
+            return;
+        }
+
+        if self.is_dirty {
+            let request = ExplicitSaveRequest {
+                path: source_file,
+                remember_recent: false,
+                pending_action: None,
+                compile_after_save: true,
+                push_after_save: None,
+            };
+            let _ = self.request_explicit_save(request, sender, root);
+            return;
+        }
+        if let Some(changed) = self.external_changed_path_for(&source_file) {
+            self.show_external_conflict(changed, ExternalConflictIntent::Review, sender, root);
+            return;
+        }
+        let target = self.compile_target_for(&source_file);
+        self.start_compile(target, sender);
+    }
+
+    pub(super) fn handle_compile_finished(
+        &mut self,
+        finished: CompileFinished,
+        sender: &ComponentSender<Self>,
+        root: &adw::ApplicationWindow,
+    ) {
+        let CompileFinished {
+            generation,
+            success,
+            cancelled,
+            message,
+            pdf_path,
+        } = finished;
+        if generation != self.compile_gen {
+            return;
+        }
+        self.is_compiling = false;
+        self.compile_cancel = None;
+        self.primary_menu.set_compiling(false);
+        self.status_text = if cancelled {
+            tr("Compilation cancelled")
+        } else if success {
+            message.clone()
+        } else {
+            tr("Compilation failed")
+        };
+        if self.log_buffer.char_count() > 0 {
+            self.append_log(&format!("\n{message}\n"), false);
+        } else {
+            self.append_log(&format!("{message}\n"), false);
+        }
+
+        if !success && !cancelled {
+            self.show_log();
+            self.show_toast(&self.status_text.clone());
+        }
+
+        if let Some(pdf_path) = pdf_path {
+            self.pdf_preview.emit(PdfPreviewMsg::Load(pdf_path));
+        }
+        if !cancelled {
+            self.set_pdf_stale(!success || self.is_dirty);
+        }
+
+        // Notify via GNOME / Notification portal when the window is unfocused.
+        if !root.is_active() && !cancelled {
+            let title = if success {
+                tr("Compilation Succeeded")
+            } else {
+                tr("Compilation Failed")
+            };
+            let notification = gio::Notification::new(&title);
+            notification.set_body(Some(&self.status_text));
+            let icon = gio::ThemedIcon::new(if success {
+                "emblem-ok-symbolic"
+            } else {
+                "dialog-error-symbolic"
+            });
+            notification.set_icon(&icon);
+            relm4::main_adw_application().send_notification(Some("compile-status"), &notification);
+        }
+
+        if self.source_control_visible && !self.git_busy {
+            self.schedule_git_refresh(sender);
+        }
+        if self.is_dirty {
+            sender.send_or_ignore(AppMsg::ScheduleAutoSave);
+        }
     }
 }

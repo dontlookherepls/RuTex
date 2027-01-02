@@ -346,6 +346,140 @@ impl App {
             }
         });
     }
+    pub(super) fn handle_git_refresh_finished(
+        &mut self,
+        generation: u64,
+        fetched: bool,
+        result: Result<GitStatus, String>,
+        warning: Option<String>,
+        sender: &ComponentSender<Self>,
+    ) {
+        if self.git_busy || generation != self.git_refresh_gen {
+            return;
+        }
+        self.git_refresh_cancel = None;
+        let preserved_error = self.git_preserved_error.take();
+        self.source_control.set_status_ready(true);
+        match result {
+            Ok(status) => {
+                let has_remote = status.remote_url.is_some();
+                self.git_status = status;
+                let project = self.git_project_dir();
+                self.source_control.set_status(
+                    &self.git_status,
+                    project.as_deref(),
+                    warning.as_deref(),
+                );
+                if let Some(err) = preserved_error {
+                    self.source_control.set_error(&err);
+                }
+                if !has_remote {
+                    self.git_need_fetch = false;
+                } else if !fetched && self.git_need_fetch && self.source_control_visible {
+                    self.git_need_fetch = false;
+                    self.refresh_git_status(sender, true);
+                }
+            }
+            Err(err) => {
+                let project = self.git_project_dir();
+                self.source_control
+                    .set_status(&self.git_status, project.as_deref(), None);
+                let reported = preserved_error.unwrap_or(err);
+                self.source_control.set_error(&reported);
+            }
+        }
+    }
+
+    pub(super) fn handle_git_op_finished(
+        &mut self,
+        generation: u64,
+        kind: GitTaskKind,
+        result: Result<GitStatus, GitError>,
+        sender: &ComponentSender<Self>,
+    ) {
+        if generation != self.git_op_gen {
+            return;
+        }
+        self.git_busy = false;
+        self.git_cancel = None;
+        let queued_refresh = std::mem::take(&mut self.git_refresh_pending);
+        let project = self.git_project_dir();
+        match result {
+            Ok(status) => {
+                self.git_status = status;
+                if !queued_refresh {
+                    self.git_need_fetch = false;
+                }
+                self.source_control.set_status_ready(true);
+                self.source_control
+                    .set_status(&self.git_status, project.as_deref(), None);
+                self.source_control.set_busy(false, "");
+                match kind {
+                    GitTaskKind::Connect => {
+                        self.status_text = tr("Connected to Git repository");
+                    }
+                    GitTaskKind::Disconnect => {
+                        self.git_auth = None;
+                        self.status_text = tr("Disconnected from Git remote");
+                    }
+                    GitTaskKind::Pull => {
+                        self.status_text = tr("Pulled changes from origin");
+                    }
+                    GitTaskKind::Push => {
+                        self.status_text = tr("Pushed changes to origin");
+                    }
+                }
+                if matches!(kind, GitTaskKind::Connect | GitTaskKind::Pull) {
+                    self.reload_file_after_git(sender, kind.label());
+                }
+            }
+            Err(err) => {
+                if kind == GitTaskKind::Connect {
+                    self.git_auth = None;
+                }
+                self.source_control.set_status_ready(true);
+                self.source_control
+                    .set_status(&self.git_status, project.as_deref(), None);
+                self.source_control.set_busy(false, "");
+                if err.is_cancelled() {
+                    let message = tr("Git operation cancelled");
+                    self.status_text = message.clone();
+                    self.append_log(&format!("\n{message}\n"), false);
+                    if project.is_some() {
+                        self.git_preserved_error = None;
+                        self.refresh_git_status(sender, false);
+                    }
+                } else {
+                    let reported = if err.is_timeout() {
+                        tr("Git operation timed out")
+                    } else {
+                        super::git::describe_git_error(&err)
+                    };
+                    self.source_control.set_error(&reported);
+                    self.status_text = if err.is_timeout() {
+                        tr("Git operation timed out")
+                    } else {
+                        format!("{} {} {}", tr("Git"), kind.label(), tr("failed"))
+                    };
+                    self.append_log(
+                        &format!("\nGit {} failed:\n{reported}\n", kind.label()),
+                        false,
+                    );
+                    if project.is_some() {
+                        // A failed push/pull/connect may still have changed
+                        // the repository (e.g. a local commit), so refresh
+                        // the status while keeping the operation error.
+                        self.git_preserved_error = None;
+                        self.refresh_git_status(sender, false);
+                        self.git_preserved_error = Some(reported);
+                    }
+                }
+            }
+        }
+        if queued_refresh && self.source_control_visible && self.git_refresh_cancel.is_none() {
+            self.refresh_git_status(sender, false);
+        }
+    }
 }
 
 #[cfg(test)]

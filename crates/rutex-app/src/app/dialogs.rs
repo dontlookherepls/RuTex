@@ -641,6 +641,188 @@ impl App {
         });
         dialog.present(Some(root));
     }
+    pub(super) fn handle_escape_pressed(&mut self, sender: &ComponentSender<Self>) {
+        let state = EscapeState {
+            conflict_dialog: self
+                .external_conflict_dialog
+                .as_ref()
+                .is_some_and(|dialog| dialog.is_visible()),
+            modal_dialog: self.modal_host.is_visible(),
+            about_dialog: self
+                .about_dialog
+                .as_ref()
+                .is_some_and(|dialog| dialog.is_visible()),
+            shortcuts_dialog: self
+                .shortcuts_dialog
+                .as_ref()
+                .is_some_and(|dialog| dialog.is_visible()),
+            completion: self
+                .latex_completion
+                .as_ref()
+                .is_some_and(LatexCompletionController::is_active),
+            find_bar: self
+                .find_bar
+                .as_ref()
+                .is_some_and(FindBar::is_open_or_visible),
+            file_tree_search: self.file_tree.has_search(),
+            selection_toolbar: self
+                .selection_toolbar
+                .as_ref()
+                .is_some_and(SelectionToolbarHandle::is_active),
+            log: self.log_visible,
+            source_control: self.source_control_visible,
+            outline: self.outline_visible,
+            sidebar: self.sidebar_visible,
+        };
+        match escape_target(state) {
+            EscapeTarget::ConflictDialog => {
+                self.dismiss_external_conflict_dialog();
+            }
+            EscapeTarget::ModalDialog => {
+                self.dismiss_active_modal();
+            }
+            EscapeTarget::AboutDialog => {
+                self.dismiss_about_dialog();
+            }
+            EscapeTarget::ShortcutsDialog => {
+                self.dismiss_shortcuts_dialog();
+            }
+            EscapeTarget::Completion => {
+                if let Some(completion) = &self.latex_completion {
+                    completion.close();
+                }
+            }
+            EscapeTarget::FindBar => {
+                if let Some(find_bar) = &self.find_bar {
+                    find_bar.close();
+                }
+            }
+            EscapeTarget::FileTreeSearch => {
+                self.file_tree.clear_search();
+            }
+            EscapeTarget::SelectionToolbar => {
+                if let Some(toolbar) = &self.selection_toolbar {
+                    toolbar.hide();
+                }
+            }
+            EscapeTarget::Log => {
+                self.hide_log();
+            }
+            EscapeTarget::SourceControl => {
+                self.hide_source_control(sender);
+            }
+            EscapeTarget::Outline => {
+                self.hide_outline(sender);
+            }
+            EscapeTarget::Sidebar => {
+                self.hide_sidebar(sender);
+            }
+            EscapeTarget::None => {}
+        }
+    }
+
+    pub(super) fn handle_folder_dialog_result(
+        &mut self,
+        path: Option<PathBuf>,
+        sender: &ComponentSender<Self>,
+    ) {
+        trace_folder("folder dialog result received");
+        self.file_dialog = None;
+        trace_folder("folder dialog released");
+        if let Some(path) = path {
+            trace_folder(&format!("folder selected: {}", path.display()));
+            sender.send_or_ignore(AppMsg::FolderOpened(path));
+        } else {
+            trace_folder("folder selection cancelled or unavailable");
+        }
+    }
+
+    pub(super) fn handle_open_folder_dialog_request(
+        &mut self,
+        sender: &ComponentSender<Self>,
+        root: &adw::ApplicationWindow,
+    ) {
+        self.dismiss_active_modal();
+        let dialog = gtk::FileDialog::builder()
+            .title(tr("Open Project Folder"))
+            .modal(true)
+            .build();
+        trace_folder("folder dialog built");
+
+        if let Some(dir) = self.file_tree.current_root().or_else(|| {
+            self.current_file
+                .as_ref()
+                .and_then(|p| p.parent().map(Path::to_path_buf))
+        }) {
+            trace_folder(&format!("setting initial folder: {}", dir.display()));
+            dialog.set_initial_folder(Some(&gio::File::for_path(dir)));
+        }
+
+        self.file_dialog = Some(dialog.clone());
+        let folder_sender = sender.clone();
+        trace_folder("calling select_folder");
+        dialog.select_folder(Some(root), gio::Cancellable::NONE, move |res| {
+            match &res {
+                Ok(file) => trace_folder(&format!(
+                    "folder dialog callback: selected {}",
+                    file.path()
+                        .map(|path| path.display().to_string())
+                        .unwrap_or_else(|| "<no path>".to_string())
+                )),
+                Err(err) => trace_folder(&format!("folder dialog callback error: {err}")),
+            }
+            let chosen = res.ok().and_then(|file| file.path());
+            // Deliver the result outside the portal callback and keep
+            // the FileDialog alive until the idle runs.
+            glib::idle_add_local_once(move || {
+                trace_folder("folder dialog result dispatched");
+                folder_sender.send_or_ignore(AppMsg::FolderDialogResult(chosen));
+            });
+        });
+        trace_folder("select_folder returned");
+    }
+
+    pub(super) fn handle_save_as_dialog_request(
+        &mut self,
+        sender: &ComponentSender<Self>,
+        root: &adw::ApplicationWindow,
+    ) {
+        self.dismiss_active_modal();
+        let dialog = gtk::FileDialog::builder()
+            .title(tr("Save LaTeX Document"))
+            .filters(&tex_file_filters())
+            .modal(true)
+            .build();
+
+        if let Some(ref path) = self.current_file {
+            if let Some(dir) = path.parent() {
+                dialog.set_initial_folder(Some(&gio::File::for_path(dir)));
+            }
+            if let Some(name) = path.file_name() {
+                dialog.set_initial_name(Some(&name.to_string_lossy()));
+            }
+        } else {
+            if let Some(folder) = self.file_tree.current_root().or_else(|| {
+                let last_folder = self.settings.last_folder();
+                (!last_folder.is_empty()).then(|| PathBuf::from(last_folder))
+            }) {
+                dialog.set_initial_folder(Some(&gio::File::for_path(folder)));
+            }
+            dialog.set_initial_name(Some("Untitled.tex"));
+        }
+
+        self.file_dialog = Some(dialog.clone());
+        let save_sender = sender.clone();
+        dialog.save(Some(root), gio::Cancellable::NONE, move |res| {
+            save_sender.send_or_ignore(AppMsg::FileDialogFinished);
+            let path = res.ok().and_then(|file| file.path());
+            if let Some(path) = path {
+                save_sender.send_or_ignore(AppMsg::FileSaved(path));
+            } else {
+                save_sender.send_or_ignore(AppMsg::SaveAsCancelled);
+            }
+        });
+    }
 }
 
 struct ConflictDialogResponder {
