@@ -55,7 +55,7 @@ const WORD_COUNT_DEBOUNCE_MS: u64 = 260;
 const MAX_LOG_CHARS: i32 = 200_000;
 const FILE_LOAD_MAX_STEPS_PER_TICK: usize = 16;
 const FILE_LOAD_TICK_BUDGET_MS: u64 = 6;
-const PANED_HANDLE_WIDTH: i32 = 6;
+const PANED_HANDLE_WIDTH: i32 = 12;
 
 const SAMPLE_DOCUMENT: &str = r#"\documentclass{article}
 \usepackage[utf8]{inputenc}
@@ -161,6 +161,7 @@ pub(crate) struct App {
     log_view: gtk::TextView,
     log_droplet: gtk::Box,
     caret_layer: gtk::Fixed,
+    editor_paned: Option<gtk::Paned>,
     file_tree: FileTree,
     outline: Outline,
     outline_visible: bool,
@@ -324,6 +325,9 @@ pub(crate) enum AppMsg {
     TreeFileClicked(PathBuf),
     ToggleSidebar,
     ToggleOutline,
+    WidenEditorPane,
+    WidenPdfPane,
+    BalancePanes,
     OutlineJump(usize),
     ScheduleOutline,
     UpdateOutline(u64),

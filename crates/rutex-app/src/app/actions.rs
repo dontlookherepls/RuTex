@@ -36,6 +36,27 @@ pub(super) fn install_actions(
     });
     actions.add_action(&toggle_outline_action);
 
+    let widen_editor_action = gio::SimpleAction::new("widen-editor", None);
+    let widen_editor_sender = sender.clone();
+    widen_editor_action.connect_activate(move |_, _| {
+        widen_editor_sender.send_or_ignore(AppMsg::WidenEditorPane);
+    });
+    actions.add_action(&widen_editor_action);
+
+    let widen_pdf_action = gio::SimpleAction::new("widen-pdf", None);
+    let widen_pdf_sender = sender.clone();
+    widen_pdf_action.connect_activate(move |_, _| {
+        widen_pdf_sender.send_or_ignore(AppMsg::WidenPdfPane);
+    });
+    actions.add_action(&widen_pdf_action);
+
+    let balance_panes_action = gio::SimpleAction::new("balance-panes", None);
+    let balance_panes_sender = sender.clone();
+    balance_panes_action.connect_activate(move |_, _| {
+        balance_panes_sender.send_or_ignore(AppMsg::BalancePanes);
+    });
+    actions.add_action(&balance_panes_action);
+
     let open_sender = sender.clone();
     open_action.connect_activate(move |_, _| {
         open_sender.send_or_ignore(AppMsg::OpenDialog);

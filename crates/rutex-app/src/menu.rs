@@ -98,6 +98,9 @@ pub fn build_primary_menu(sender: ComponentSender<App>) -> PrimaryMenu {
         Some(&tr("Toggle Document Outline")),
         Some("win.toggle-outline"),
     );
+    view_section.append(Some(&tr("Widen Editor Pane")), Some("win.widen-editor"));
+    view_section.append(Some(&tr("Widen PDF Preview Pane")), Some("win.widen-pdf"));
+    view_section.append(Some(&tr("Balance Panes")), Some("win.balance-panes"));
     model.append_section(None, &view_section);
 
     let app_section = gio::Menu::new();

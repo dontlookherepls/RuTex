@@ -66,6 +66,9 @@ msgstr ""
 msgid "Auto-saved"
 msgstr ""
 
+msgid "Balance Panes"
+msgstr ""
+
 msgid "Bold"
 msgstr ""
 
@@ -848,6 +851,12 @@ msgid "View or remove words you added."
 msgstr ""
 
 msgid "Whole word"
+msgstr ""
+
+msgid "Widen Editor Pane"
+msgstr ""
+
+msgid "Widen PDF Preview Pane"
 msgstr ""
 
 msgid "Word wrap"

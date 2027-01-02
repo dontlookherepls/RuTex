@@ -303,13 +303,24 @@ headerbar {
     font-size: 0.86em;
 }
 
-paned > separator {
-    min-width: 1px;
-    background-color: alpha(@borders, 0.85);
+.editor-split > separator {
+    min-width: 12px;
+    background-color: transparent;
+    background-image: linear-gradient(
+        to right,
+        transparent,
+        alpha(@borders, 0.85),
+        transparent
+    );
 }
 
-paned > separator:hover {
-    background-color: alpha(@accent_bg_color, 0.55);
+.editor-split > separator:hover {
+    background-image: linear-gradient(
+        to right,
+        transparent,
+        @accent_bg_color,
+        transparent
+    );
 }
 
 .rutex-pane {

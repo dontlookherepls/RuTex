@@ -28,13 +28,74 @@ pub(super) fn set_git_badge_state(widget: &impl IsA<gtk::Widget>, state: &str) {
     });
 }
 
-pub(super) fn initial_paned_position(width: i32, saved_position: i32) -> i32 {
-    let max = (width - PANED_HANDLE_WIDTH).max(1);
-    if saved_position > 0 {
-        saved_position.clamp(1, max)
-    } else {
-        ((width - PANED_HANDLE_WIDTH).max(0) + 1) / 2
+const PANED_CONTEXT_TOLERANCE: f64 = 8.0;
+
+pub(super) fn clamp_paned_position(position: i32, width: i32) -> i32 {
+    if width <= PANED_HANDLE_WIDTH + 1 {
+        return 0;
     }
+    let max = width - PANED_HANDLE_WIDTH;
+    let min_pane = (width / 5).clamp(140, 280);
+    if max <= min_pane * 2 {
+        return max / 2;
+    }
+    position.clamp(min_pane, max - min_pane)
+}
+
+pub(super) fn paned_center_position(width: i32) -> i32 {
+    if width <= PANED_HANDLE_WIDTH {
+        0
+    } else {
+        (width - PANED_HANDLE_WIDTH) / 2
+    }
+}
+
+pub(super) fn paned_resize_step(width: i32) -> i32 {
+    (width.max(0) / 8).max(32)
+}
+
+pub(super) fn is_near_paned_handle(x: f64, position: i32, handle_width: i32) -> bool {
+    let left = f64::from(position) - PANED_CONTEXT_TOLERANCE;
+    let right = f64::from(position + handle_width) + PANED_CONTEXT_TOLERANCE;
+    x >= left && x <= right
+}
+
+pub(super) fn initial_paned_position(width: i32, saved_position: i32) -> i32 {
+    if saved_position > 0 {
+        clamp_paned_position(saved_position, width)
+    } else {
+        paned_center_position(width)
+    }
+}
+
+pub(super) fn install_paned_context_menu(paned: &gtk::Paned) {
+    let menu = gio::Menu::new();
+    menu.append(Some(&tr("Widen Editor Pane")), Some("win.widen-editor"));
+    menu.append(Some(&tr("Widen PDF Preview Pane")), Some("win.widen-pdf"));
+    menu.append(Some(&tr("Balance Panes")), Some("win.balance-panes"));
+    let popover = gtk::PopoverMenu::from_model(Some(&menu));
+    popover.set_has_arrow(false);
+    popover.set_parent(paned);
+
+    let paned_weak = paned.downgrade();
+    let popover_weak = popover.downgrade();
+    let gesture = gtk::GestureClick::new();
+    gesture.set_button(3);
+    gesture.connect_pressed(move |_, _, x, y| {
+        let Some(paned) = paned_weak.upgrade() else {
+            return;
+        };
+        if !is_near_paned_handle(x, paned.position(), PANED_HANDLE_WIDTH) {
+            return;
+        }
+        let Some(popover) = popover_weak.upgrade() else {
+            return;
+        };
+        let rect = gdk::Rectangle::new(x as i32 - 2, y as i32 - 2, 4, 4);
+        popover.set_pointing_to(Some(&rect));
+        popover.popup();
+    });
+    paned.add_controller(gesture);
 }
 
 pub(super) fn tex_file_filters() -> gio::ListStore {
@@ -640,6 +701,30 @@ impl App {
     pub(super) fn apply_editor_style_scheme(&self) {
         apply_editor_style_scheme(&self.buffer, self.dark_editor);
     }
+
+    pub(super) fn adjust_paned(&mut self, direction: i32) {
+        let Some(paned) = &self.editor_paned else {
+            return;
+        };
+        let width = paned.width();
+        if width <= 0 {
+            return;
+        }
+        let step = paned_resize_step(width);
+        let target = clamp_paned_position(paned.position() + direction * step, width);
+        paned.set_position(target);
+    }
+
+    pub(super) fn balance_panes(&self) {
+        let Some(paned) = &self.editor_paned else {
+            return;
+        };
+        let width = paned.width();
+        if width <= 0 {
+            return;
+        }
+        paned.set_position(clamp_paned_position(paned_center_position(width), width));
+    }
 }
 
 #[cfg(test)]
@@ -704,6 +789,27 @@ mod tests {
         assert_eq!(escape_target(state), EscapeTarget::Sidebar);
         state.sidebar = false;
         assert_eq!(escape_target(state), EscapeTarget::None);
+    }
+
+    #[test]
+    fn paned_positions_stay_within_usable_bounds() {
+        assert_eq!(clamp_paned_position(10, 1000), 200);
+        assert_eq!(clamp_paned_position(500, 1000), 500);
+        assert_eq!(clamp_paned_position(990, 1000), 788);
+        assert_eq!(clamp_paned_position(10, 300), 140);
+        assert_eq!(initial_paned_position(1000, 0), paned_center_position(1000));
+        assert_eq!(initial_paned_position(1000, 10), 200);
+        assert_eq!(paned_resize_step(1000), 125);
+        assert_eq!(paned_resize_step(100), 32);
+    }
+
+    #[test]
+    fn paned_handle_hit_area_is_wide_and_centered_on_the_separator() {
+        assert!(is_near_paned_handle(500.0, 500, 12));
+        assert!(is_near_paned_handle(493.0, 500, 12));
+        assert!(is_near_paned_handle(518.0, 500, 12));
+        assert!(!is_near_paned_handle(480.0, 500, 12));
+        assert!(!is_near_paned_handle(530.0, 500, 12));
     }
 
     #[test]

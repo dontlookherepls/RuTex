@@ -134,6 +134,7 @@ impl Component for App {
                     #[wrap(Some)]
                     #[name = "editor_paned"]
                     set_child = &gtk::Paned::new(gtk::Orientation::Horizontal) {
+                    add_css_class: "editor-split",
                     set_wide_handle: true,
                     set_position: 542,
                     set_hexpand: true,
@@ -653,6 +654,7 @@ impl Component for App {
             log_view: log_view.clone(),
             log_droplet,
             caret_layer,
+            editor_paned: None,
             file_tree,
             outline,
             outline_visible: false,
@@ -760,6 +762,8 @@ impl Component for App {
 
         let widgets = view_output!();
         model.sidebar_split_view = Some(widgets.split_view.clone());
+        model.editor_paned = Some(widgets.editor_paned.clone());
+        install_paned_context_menu(&widgets.editor_paned);
         model.main_overlay = Some(widgets.main_overlay.clone());
         install_file_drop_target(&root, sender.clone());
         let toast_overlay = adw::ToastOverlay::new();
@@ -1069,6 +1073,9 @@ impl Component for App {
                     self.show_outline(&sender);
                 }
             }
+            AppMsg::WidenEditorPane => self.adjust_paned(1),
+            AppMsg::WidenPdfPane => self.adjust_paned(-1),
+            AppMsg::BalancePanes => self.balance_panes(),
             AppMsg::OutlineJump(line) => {
                 self.jump_to_line(line, 1);
             }

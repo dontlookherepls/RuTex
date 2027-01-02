@@ -64,6 +64,9 @@ msgstr "Salvataggio automatico fallito; snapshot di recupero salvata"
 msgid "Auto-saved"
 msgstr "Salvato automaticamente"
 
+msgid "Balance Panes"
+msgstr "Bilancia pannelli"
+
 msgid "Bold"
 msgstr "Grassetto"
 
@@ -865,6 +868,12 @@ msgstr "Visualizza o rimuovi le parole aggiunte."
 
 msgid "Whole word"
 msgstr "Parola intera"
+
+msgid "Widen Editor Pane"
+msgstr "Allarga editor"
+
+msgid "Widen PDF Preview Pane"
+msgstr "Allarga anteprima PDF"
 
 msgid "Word wrap"
 msgstr "A capo automatico"
