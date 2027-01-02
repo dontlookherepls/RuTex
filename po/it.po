@@ -91,6 +91,9 @@ msgstr "Annullamento compilazione…"
 msgid "Cannot open binary file as text"
 msgstr "Impossibile aprire un file binario come testo"
 
+msgid "Case sensitive"
+msgstr "Distingui maiuscole/minuscole"
+
 msgid "Check Italian and English prose while ignoring LaTeX syntax."
 msgstr "Controlla il testo in italiano e inglese ignorando la sintassi LaTeX."
 
@@ -318,8 +321,8 @@ msgstr "Filtra file…"
 msgid "Find in document"
 msgstr "Trova nel documento"
 
-msgid "Find in document (3+ characters)"
-msgstr "Trova nel documento (almeno 3 caratteri)"
+msgid "Fit PDF to Page"
+msgstr "Adatta il PDF alla pagina"
 
 msgid "Fit PDF to Width"
 msgstr "Adatta il PDF alla larghezza"
@@ -356,6 +359,9 @@ msgstr "Operazione Git scaduta"
 
 msgid "Go to PDF (SyncTeX)"
 msgstr "Vai al PDF (SyncTeX)"
+
+msgid "Go to page"
+msgstr "Vai alla pagina"
 
 msgid "Hide PDF Files"
 msgstr "Nascondi file PDF"
@@ -401,6 +407,9 @@ msgstr "Riga"
 
 msgid "Main Menu"
 msgstr "Menu principale"
+
+msgid "Main document:"
+msgstr "Documento principale:"
 
 msgid "Manage…"
 msgstr "Gestisci…"
@@ -516,6 +525,9 @@ msgstr "Sovrascrivi comunque"
 
 msgid "PDF Preview"
 msgstr "Anteprima PDF"
+
+msgid "PDF not up to date"
+msgstr "PDF non aggiornato"
 
 msgid "Paste"
 msgstr "Incolla"
@@ -662,6 +674,9 @@ msgstr "Salva il file prima di compilare…"
 msgid "Save the document before using SyncTeX"
 msgstr "Salva il documento prima di usare SyncTeX"
 
+msgid "Save the file before choosing it as main document"
+msgstr "Salva il file prima di sceglierlo come documento principale"
+
 msgid "Saved"
 msgstr "Salvato"
 
@@ -682,6 +697,9 @@ msgstr "Seleziona i file da includere nel commit e nell’invio:"
 
 msgid "Selection"
 msgstr "Selezione"
+
+msgid "Set Current File as Main Document"
+msgstr "Imposta il file corrente come documento principale"
 
 msgid "Settings"
 msgstr "Impostazioni"
@@ -763,14 +781,23 @@ msgstr "Mostra/nascondi controllo sorgenti"
 msgid "Toggle Terminal"
 msgstr "Mostra/nascondi terminale"
 
+msgid "Toggle bold (\\textbf{…})"
+msgstr "Attiva/disattiva grassetto (\\textbf{…})"
+
 msgid "Toggle document outline"
 msgstr "Mostra/nascondi struttura documento"
+
+msgid "Toggle italic (\\textit{…})"
+msgstr "Attiva/disattiva corsivo (\\textit{…})"
 
 msgid "Toggle project files"
 msgstr "Mostra/nascondi file del progetto"
 
 msgid "Toggle source control"
 msgstr "Mostra/nascondi controllo sorgenti"
+
+msgid "Toggle underline (\\underline{…})"
+msgstr "Attiva/disattiva sottolineato (\\underline{…})"
 
 msgid "Toggle word wrap"
 msgstr "Attiva/disattiva a capo automatico"
@@ -803,6 +830,9 @@ msgstr "Senza titolo.tex"
 msgid "Up to date with"
 msgstr "Aggiornato rispetto a"
 
+msgid "Use Automatic Main Document"
+msgstr "Usa documento principale automatico"
+
 msgid "Use the English (en_US) dictionary."
 msgstr "Usa il dizionario inglese (en_US)."
 
@@ -815,11 +845,17 @@ msgstr "Usa lo schema scuro dell’editor."
 msgid "Username (optional)"
 msgstr "Nome utente (opzionale)"
 
+msgid "Using automatic main document"
+msgstr "Uso del documento principale automatico"
+
 msgid "View"
 msgstr "Vista"
 
 msgid "View or remove words you added."
 msgstr "Visualizza o rimuovi le parole aggiunte."
+
+msgid "Whole word"
+msgstr "Parola intera"
 
 msgid "Word wrap"
 msgstr "A capo automatico"
@@ -833,15 +869,6 @@ msgstr "Manda a capo le righe lunghe nel pannello dell’editor."
 msgid "Wrap selection in \\href{URL}{…}"
 msgstr "Avvolgi la selezione in \\href{URL}{…}"
 
-msgid "Wrap selection in \\textbf{…}"
-msgstr "Avvolgi la selezione in \\textbf{…}"
-
-msgid "Wrap selection in \\textit{…}"
-msgstr "Avvolgi la selezione in \\textit{…}"
-
-msgid "Wrap selection in \\underline{…}"
-msgstr "Avvolgi la selezione in \\underline{…}"
-
 msgid "Your personal dictionary is empty."
 msgstr "Il dizionario personale è vuoto."
 
@@ -850,6 +877,9 @@ msgstr "Ingrandisci"
 
 msgid "Zoom Out"
 msgstr "Riduci"
+
+msgid "Zoom to 100%"
+msgstr "Zoom al 100%"
 
 msgid "ahead,"
 msgstr "avanti,"
@@ -860,14 +890,8 @@ msgstr "e invia"
 msgid "behind"
 msgstr "dietro"
 
-msgid "cancel"
-msgstr "annulla"
-
 msgid "citation"
 msgstr "citazione"
-
-msgid "compile"
-msgstr "compila"
 
 msgid "detached HEAD"
 msgstr "HEAD scollegato"
@@ -958,6 +982,24 @@ msgstr[1] "{count} parole"
 
 msgid "© 2026 RuTex Contributors"
 msgstr "© 2026 Contributori RuTex"
+
+#~ msgid "Find in document (3+ characters)"
+#~ msgstr "Trova nel documento (almeno 3 caratteri)"
+
+#~ msgid "Wrap selection in \\textbf{…}"
+#~ msgstr "Avvolgi la selezione in \\textbf{…}"
+
+#~ msgid "Wrap selection in \\textit{…}"
+#~ msgstr "Avvolgi la selezione in \\textit{…}"
+
+#~ msgid "Wrap selection in \\underline{…}"
+#~ msgstr "Avvolgi la selezione in \\underline{…}"
+
+#~ msgid "cancel"
+#~ msgstr "annulla"
+
+#~ msgid "compile"
+#~ msgstr "compila"
 
 #~ msgid ""
 #~ "Added desktop and command-line file opening, durable atomic saves and per-"

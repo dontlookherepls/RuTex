@@ -28,6 +28,7 @@ pub struct SelectionToolbarHandle {
     toolbar: SelectionToolbar,
     suspended: Rc<Cell<bool>>,
     schedule_sync: ScheduleSync,
+    context: ActionContext,
 }
 
 impl SelectionToolbarHandle {
@@ -37,6 +38,21 @@ impl SelectionToolbarHandle {
             self.toolbar.hide();
         }
         active
+    }
+
+    pub fn toggle_bold(&self) {
+        self.context
+            .run_action(|buffer| toggle_latex_to_selection(buffer, r"\textbf{", "}"));
+    }
+
+    pub fn toggle_italic(&self) {
+        self.context
+            .run_action(|buffer| toggle_latex_to_selection(buffer, r"\textit{", "}"));
+    }
+
+    pub fn toggle_underline(&self) {
+        self.context
+            .run_action(|buffer| toggle_latex_to_selection(buffer, r"\underline{", "}"));
     }
 
     pub fn set_transitioning(&self, transitioning: bool) {
@@ -94,12 +110,13 @@ pub fn install_selection_toolbar(
         })
     };
 
-    toolbar.populate_buttons(
-        view,
-        buffer,
-        Rc::clone(&applying_action),
-        Rc::clone(&schedule_sync),
-    );
+    let context = ActionContext {
+        view: view.downgrade(),
+        buffer: buffer.clone(),
+        applying_action: Rc::clone(&applying_action),
+        schedule_sync: Rc::clone(&schedule_sync),
+    };
+    toolbar.populate_buttons(context.clone());
 
     let mark_schedule = Rc::clone(&schedule_sync);
     let mark_pressed = Rc::clone(&pressed);
@@ -203,6 +220,7 @@ pub fn install_selection_toolbar(
         toolbar,
         suspended,
         schedule_sync,
+        context,
     }
 }
 
@@ -247,24 +265,12 @@ impl SelectionToolbar {
         }
     }
 
-    fn populate_buttons(
-        &self,
-        view: &sourceview5::View,
-        buffer: &sourceview5::Buffer,
-        applying_action: Rc<Cell<bool>>,
-        schedule_sync: ScheduleSync,
-    ) {
-        let context = ActionContext {
-            view: view.downgrade(),
-            buffer: buffer.clone(),
-            applying_action,
-            schedule_sync,
-        };
+    fn populate_buttons(&self, context: ActionContext) {
         add_glyph_toolbar_button(
             &self.toolbar,
             ToolbarGlyph::Bold,
             &tr("Bold"),
-            &tr("Wrap selection in \\textbf{…}"),
+            &tr("Toggle bold (\\textbf{…})"),
             r"\textbf{",
             "}",
             &context,
@@ -273,7 +279,7 @@ impl SelectionToolbar {
             &self.toolbar,
             ToolbarGlyph::Italic,
             &tr("Italic"),
-            &tr("Wrap selection in \\textit{…}"),
+            &tr("Toggle italic (\\textit{…})"),
             r"\textit{",
             "}",
             &context,
@@ -282,7 +288,7 @@ impl SelectionToolbar {
             &self.toolbar,
             ToolbarGlyph::Underline,
             &tr("Underline"),
-            &tr("Wrap selection in \\underline{…}"),
+            &tr("Toggle underline (\\underline{…})"),
             r"\underline{",
             "}",
             &context,
@@ -538,7 +544,7 @@ fn add_glyph_toolbar_button(
     let button = make_toolbar_button(&label, accessible_label, tooltip);
     let context = context.clone();
     button.connect_clicked(move |_| {
-        context.run_action(|buffer| apply_latex_to_selection(buffer, prefix, suffix));
+        context.run_action(|buffer| toggle_latex_to_selection(buffer, prefix, suffix));
     });
     toolbar.append(&button);
 }
@@ -565,6 +571,105 @@ fn add_symbolic_toolbar_button(
     toolbar.append(&button);
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum TogglePlan<'a> {
+    Wrap,
+    UnwrapSelected(&'a str),
+    UnwrapNeighbors,
+}
+
+fn plan_toggle<'a>(
+    selected: &'a str,
+    preceding: &str,
+    following: &str,
+    prefix: &str,
+    suffix: &str,
+) -> TogglePlan<'a> {
+    if !selected.is_empty()
+        && let Some(inner) = selected
+            .strip_prefix(prefix)
+            .and_then(|rest| rest.strip_suffix(suffix))
+    {
+        return TogglePlan::UnwrapSelected(inner);
+    }
+    if !selected.is_empty() && preceding == prefix && following == suffix {
+        return TogglePlan::UnwrapNeighbors;
+    }
+    TogglePlan::Wrap
+}
+
+fn toggle_latex_to_selection(buffer: &sourceview5::Buffer, prefix: &str, suffix: &str) -> bool {
+    let Some((start, end)) = buffer.selection_bounds() else {
+        return false;
+    };
+    if start.offset() == end.offset() {
+        return apply_latex_to_selection(buffer, prefix, suffix);
+    }
+    let selected = buffer.text(&start, &end, true);
+    let prefix_chars = prefix.chars().count() as i32;
+    let suffix_chars = suffix.chars().count() as i32;
+    let before_start = (start.offset() - prefix_chars).max(0);
+    let preceding = if start.offset() >= prefix_chars {
+        let before_begin = buffer.iter_at_offset(before_start);
+        let before_end = buffer.iter_at_offset(start.offset());
+        buffer.text(&before_begin, &before_end, true).to_string()
+    } else {
+        String::new()
+    };
+    let total = buffer.char_count();
+    let after_end = (end.offset() + suffix_chars).min(total);
+    let following = if after_end > end.offset() {
+        let after_begin = buffer.iter_at_offset(end.offset());
+        let after_end_iter = buffer.iter_at_offset(after_end);
+        buffer.text(&after_begin, &after_end_iter, true).to_string()
+    } else {
+        String::new()
+    };
+
+    match plan_toggle(&selected, &preceding, &following, prefix, suffix) {
+        TogglePlan::Wrap => apply_latex_to_selection(buffer, prefix, suffix),
+        TogglePlan::UnwrapSelected(inner) => {
+            let inner_chars = inner.chars().count() as i32;
+            apply_wrapped_replacement(buffer, start.offset(), Some((start, end)), inner);
+            select_or_place_cursor(buffer, start.offset(), inner_chars);
+            true
+        }
+        TogglePlan::UnwrapNeighbors => {
+            let selected_chars = selected.chars().count() as i32;
+            let replace_start = buffer.iter_at_offset(before_start);
+            let replace_end = buffer.iter_at_offset(end.offset() + suffix_chars);
+            apply_wrapped_replacement(
+                buffer,
+                before_start,
+                Some((replace_start, replace_end)),
+                &selected,
+            );
+            select_or_place_cursor(buffer, before_start, selected_chars);
+            true
+        }
+    }
+}
+
+fn apply_wrapped_replacement(
+    buffer: &sourceview5::Buffer,
+    base_offset: i32,
+    selection: Option<(gtk::TextIter, gtk::TextIter)>,
+    replacement: &str,
+) {
+    replace_at(buffer, base_offset, selection, replacement);
+}
+
+fn select_or_place_cursor(buffer: &sourceview5::Buffer, base_offset: i32, chars: i32) {
+    if chars > 0 {
+        let inner_start = buffer.iter_at_offset(base_offset);
+        let inner_end = buffer.iter_at_offset(base_offset + chars);
+        buffer.select_range(&inner_start, &inner_end);
+    } else {
+        let inner = buffer.iter_at_offset(base_offset);
+        buffer.place_cursor(&inner);
+    }
+}
+
 fn apply_latex_to_selection(buffer: &sourceview5::Buffer, prefix: &str, suffix: &str) -> bool {
     let Some((start, end)) = buffer.selection_bounds() else {
         return false;
@@ -575,14 +680,7 @@ fn apply_latex_to_selection(buffer: &sourceview5::Buffer, prefix: &str, suffix: 
     let base_offset = start.offset();
     let replacement = latex_wrap(prefix, &selected, suffix);
     replace_at(buffer, base_offset, Some((start, end)), &replacement);
-    if selected_chars > 0 {
-        let inner_start = buffer.iter_at_offset(base_offset + prefix_chars);
-        let inner_end = buffer.iter_at_offset(base_offset + prefix_chars + selected_chars);
-        buffer.select_range(&inner_start, &inner_end);
-    } else {
-        let inner = buffer.iter_at_offset(base_offset + prefix_chars);
-        buffer.place_cursor(&inner);
-    }
+    select_or_place_cursor(buffer, base_offset + prefix_chars, selected_chars);
     true
 }
 
@@ -697,6 +795,30 @@ mod tests {
         assert_eq!(
             latex_wrap(r"\includegraphics{", "image.png", "}"),
             r"\includegraphics{image.png}"
+        );
+    }
+
+    #[test]
+    fn toolbar_toggle_unwraps_exact_wrappers() {
+        assert_eq!(
+            plan_toggle(r"\textbf{ciao}", "", "", r"\textbf{", "}"),
+            TogglePlan::UnwrapSelected("ciao")
+        );
+        assert_eq!(
+            plan_toggle("ciao", r"\textbf{", "}", r"\textbf{", "}"),
+            TogglePlan::UnwrapNeighbors
+        );
+        assert_eq!(
+            plan_toggle("ciao", "", "", r"\textbf{", "}"),
+            TogglePlan::Wrap
+        );
+        assert_eq!(
+            plan_toggle("", r"\textbf{", "}", r"\textbf{", "}"),
+            TogglePlan::Wrap
+        );
+        assert_eq!(
+            plan_toggle(r"\textbf{x}", r"\textbf{", "}", r"\textbf{", "}"),
+            TogglePlan::UnwrapSelected("x")
         );
     }
 

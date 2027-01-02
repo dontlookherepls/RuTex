@@ -40,7 +40,8 @@ impl App {
                 break;
             }
             let line = self.log_buffer.text(&line_start, &line_end, true);
-            if parse_latex_diagnostic_with_fallback(&line, self.current_file.as_ref()).is_some() {
+            let fallback = self.compile_master.as_ref().or(self.current_file.as_ref());
+            if parse_latex_diagnostic_with_fallback(&line, fallback).is_some() {
                 self.log_buffer
                     .apply_tag_by_name("diagnostic", &line_start, &line_end);
             }
@@ -71,6 +72,8 @@ impl App {
         self.compile_gen = self.compile_gen.wrapping_add(1);
         let generation = self.compile_gen;
         self.is_compiling = true;
+        self.compile_master = Some(tex_file.clone());
+        self.primary_menu.set_compiling(true);
         let cancel = CompileCancel::new();
         self.compile_cancel = Some(cancel.clone());
         self.status_text = tr("Compiling with latexmk…");

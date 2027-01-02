@@ -8,7 +8,7 @@ use relm4::gtk::{self, gdk, glib};
 use crate::app::helpers::animations_enabled;
 use crate::i18n::tr;
 
-const MIN_QUERY_CHARS: usize = 3;
+const MIN_QUERY_CHARS: usize = 1;
 const DEBOUNCE_MS: u64 = 150;
 const SEARCH_CHUNK_CHARS: i32 = 16_384;
 const TAG_APPLY_BATCH: usize = 64;
@@ -19,11 +19,17 @@ const MAX_MATCHES: usize = 5000;
 struct SearchPattern {
     chars: Vec<char>,
     prefix: Vec<usize>,
+    case_sensitive: bool,
+    whole_word: bool,
 }
 
 impl SearchPattern {
-    fn new(query: &str) -> Self {
-        let chars: Vec<char> = query.chars().flat_map(char::to_lowercase).collect();
+    fn new(query: &str, case_sensitive: bool, whole_word: bool) -> Self {
+        let chars: Vec<char> = if case_sensitive {
+            query.chars().collect()
+        } else {
+            query.chars().flat_map(char::to_lowercase).collect()
+        };
         let mut prefix = vec![0; chars.len()];
         let mut matched = 0;
         for index in 1..chars.len() {
@@ -35,7 +41,12 @@ impl SearchPattern {
             }
             prefix[index] = matched;
         }
-        Self { chars, prefix }
+        Self {
+            chars,
+            prefix,
+            case_sensitive,
+            whole_word,
+        }
     }
 }
 
@@ -55,11 +66,15 @@ struct SearchState {
     job: Option<SearchJob>,
     matches: Vec<(i32, i32)>,
     current_index: Option<usize>,
+    truncated: bool,
+    debounce_pending: bool,
 }
 
 struct FindBarInner {
     revealer: gtk::Revealer,
     entry: gtk::SearchEntry,
+    case_button: gtk::ToggleButton,
+    whole_word_button: gtk::ToggleButton,
     count_label: gtk::Label,
     prev_button: gtk::Button,
     next_button: gtk::Button,
@@ -101,17 +116,28 @@ impl FindBar {
 impl FindBarInner {
     fn new(view: &sourceview5::View, buffer: &sourceview5::Buffer) -> Self {
         let entry = gtk::SearchEntry::new();
-        entry.set_placeholder_text(Some(&tr("Find in document (3+ characters)")));
+        entry.set_placeholder_text(Some(&tr("Find in document")));
         entry.set_width_chars(16);
         entry.set_max_width_chars(24);
         entry.set_tooltip_text(Some(&tr("Search in document (Ctrl+F)")));
         let entry_accessible = tr("Find in document");
         entry.update_property(&[gtk::accessible::Property::Label(&entry_accessible)]);
 
+        let case_button = gtk::ToggleButton::with_label("Aa");
+        case_button.add_css_class("find-bar-toggle");
+        let case_label = tr("Case sensitive");
+        case_button.set_tooltip_text(Some(&case_label));
+        case_button.update_property(&[gtk::accessible::Property::Label(&case_label)]);
+        let whole_word_button = gtk::ToggleButton::with_label("ab");
+        whole_word_button.add_css_class("find-bar-toggle");
+        let whole_word_label = tr("Whole word");
+        whole_word_button.set_tooltip_text(Some(&whole_word_label));
+        whole_word_button.update_property(&[gtk::accessible::Property::Label(&whole_word_label)]);
+
         let count_label = gtk::Label::new(None);
         count_label.add_css_class("find-count");
         count_label.set_xalign(0.5);
-        count_label.set_width_chars(7);
+        count_label.set_width_chars(12);
 
         let prev_button = make_find_button(
             "go-up-symbolic",
@@ -132,6 +158,8 @@ impl FindBarInner {
         let bar = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         bar.add_css_class("find-bar");
         bar.append(&entry);
+        bar.append(&case_button);
+        bar.append(&whole_word_button);
         bar.append(&count_label);
         bar.append(&prev_button);
         bar.append(&next_button);
@@ -169,6 +197,8 @@ impl FindBarInner {
         let inner = Self {
             revealer,
             entry,
+            case_button,
+            whole_word_button,
             count_label,
             prev_button,
             next_button,
@@ -252,6 +282,20 @@ impl FindBarInner {
         });
 
         let weak = Rc::downgrade(self);
+        self.case_button.connect_toggled(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                inner.on_search_option_changed();
+            }
+        });
+
+        let weak = Rc::downgrade(self);
+        self.whole_word_button.connect_toggled(move |_| {
+            if let Some(inner) = weak.upgrade() {
+                inner.on_search_option_changed();
+            }
+        });
+
+        let weak = Rc::downgrade(self);
         self.close_button.connect_clicked(move |_| {
             if let Some(inner) = weak.upgrade() {
                 inner.close();
@@ -314,6 +358,8 @@ impl FindBarInner {
             state.job = None;
             state.matches.clear();
             state.current_index = None;
+            state.truncated = false;
+            state.debounce_pending = false;
         }
         self.remove_all_tags();
         self.set_status("");
@@ -355,6 +401,18 @@ impl FindBarInner {
         }
     }
 
+    fn on_search_option_changed(self: &Rc<Self>) {
+        if !self.is_open() {
+            return;
+        }
+        self.invalidate_search();
+        self.set_status("");
+        self.set_navigation_enabled(false);
+        if self.searchable_query().is_some() {
+            self.schedule_debounce();
+        }
+    }
+
     fn on_buffer_changed(self: &Rc<Self>) {
         if !self.is_open() {
             return;
@@ -379,6 +437,8 @@ impl FindBarInner {
             state.job = None;
             state.matches.clear();
             state.current_index = None;
+            state.truncated = false;
+            state.debounce_pending = false;
             state.generation
         };
         self.remove_all_tags();
@@ -386,7 +446,11 @@ impl FindBarInner {
     }
 
     fn schedule_debounce(self: &Rc<Self>) {
-        let generation = self.state.borrow().generation;
+        let generation = {
+            let mut state = self.state.borrow_mut();
+            state.debounce_pending = true;
+            state.generation
+        };
         let weak = Rc::downgrade(self);
         glib::timeout_add_local_once(Duration::from_millis(DEBOUNCE_MS), move || {
             let Some(inner) = weak.upgrade() else {
@@ -394,7 +458,8 @@ impl FindBarInner {
             };
             let should_search = {
                 let state = inner.state.borrow();
-                is_current_result(state.open, generation, state.generation)
+                state.debounce_pending
+                    && is_current_result(state.open, generation, state.generation)
             };
             if should_search {
                 inner.start_search(generation);
@@ -406,7 +471,11 @@ impl FindBarInner {
         let Some(query) = self.searchable_query() else {
             return;
         };
-        let pattern = Rc::new(SearchPattern::new(&query));
+        let pattern = Rc::new(SearchPattern::new(
+            &query,
+            self.case_button.is_active(),
+            self.whole_word_button.is_active(),
+        ));
         if pattern.chars.is_empty() {
             return;
         }
@@ -423,6 +492,8 @@ impl FindBarInner {
             }
             state.matches.clear();
             state.current_index = None;
+            state.truncated = false;
+            state.debounce_pending = false;
             state.job = Some(SearchJob {
                 pattern,
                 next_chunk_start: 0,
@@ -514,21 +585,25 @@ impl FindBarInner {
             };
 
             if let Some((chunk_start, chunk_end, total_chars, pattern)) = scan {
-                let scan_end = chunk_end
-                    .saturating_add(pattern.chars.len() as i32)
-                    .min(total_chars);
-                let start_iter = self.buffer.iter_at_offset(chunk_start);
+                let read_start = if pattern.whole_word && chunk_start > 0 {
+                    chunk_start - 1
+                } else {
+                    chunk_start
+                };
+                let overlap = pattern.chars.len() as i32 + i32::from(pattern.whole_word);
+                let scan_end = chunk_end.saturating_add(overlap).min(total_chars);
+                let start_iter = self.buffer.iter_at_offset(read_start);
                 let end_iter = self.buffer.iter_at_offset(scan_end);
                 let text = self.buffer.text(&start_iter, &end_iter, true);
                 let new_matches: Vec<(i32, i32)> =
-                    find_matches_in_chunk(&text, &pattern, chunk_start)
+                    find_matches_in_chunk(&text, &pattern, read_start, total_chars)
                         .into_iter()
                         .filter(|(start, _)| *start >= chunk_start && *start < chunk_end)
                         .collect();
                 {
                     let mut state = self.state.borrow_mut();
                     let remaining = MAX_MATCHES.saturating_sub(state.matches.len());
-                    let truncated = new_matches.len() > remaining;
+                    let truncated = new_matches.len() >= remaining;
                     state
                         .matches
                         .extend(new_matches.into_iter().take(remaining));
@@ -537,6 +612,9 @@ impl FindBarInner {
                         if truncated || chunk_end >= total_chars {
                             job.scanning_done = true;
                         }
+                    }
+                    if truncated || state.matches.len() >= MAX_MATCHES {
+                        state.truncated = true;
                     }
                 }
                 if started.elapsed() >= budget {
@@ -570,6 +648,8 @@ impl FindBarInner {
             let Some(job) = state.job.take() else {
                 return;
             };
+            let truncated = state.truncated || state.matches.len() >= MAX_MATCHES;
+            state.truncated = truncated;
             let total = state.matches.len();
             if total == 0 {
                 state.current_index = None;
@@ -579,14 +659,14 @@ impl FindBarInner {
                 let index = state.matches.partition_point(|(start, _)| *start < origin);
                 let index = if index >= total { 0 } else { index };
                 state.current_index = Some(index);
-                Some((index, total))
+                Some((index, total, truncated))
             }
         };
 
         match result {
-            Some((index, total)) => {
+            Some((index, total, truncated)) => {
                 self.set_navigation_enabled(true);
-                self.apply_current_match(index, total);
+                self.apply_current_match(index, total, truncated);
             }
             None => {
                 self.remove_current_tag();
@@ -596,7 +676,7 @@ impl FindBarInner {
         }
     }
 
-    fn apply_current_match(&self, index: usize, total: usize) {
+    fn apply_current_match(&self, index: usize, total: usize, truncated: bool) {
         let range = {
             let state = self.state.borrow();
             state.matches.get(index).copied()
@@ -618,33 +698,43 @@ impl FindBarInner {
         let mut scroll_iter = start_iter;
         self.view
             .scroll_to_iter(&mut scroll_iter, 0.12, true, 0.0, 0.5);
-        self.set_status(&format!("{} / {}", index + 1, total));
+        self.set_status(&count_status_text(index, total, truncated));
     }
 
-    fn navigate(&self, forward: bool) {
+    fn navigate(self: &Rc<Self>, forward: bool) {
         if !self.is_open() {
             return;
         }
-        let next = {
+        let (debounce_generation, next) = {
             let state = self.state.borrow();
             if state.job.is_some() {
                 return;
             }
-            let total = state.matches.len();
-            if total == 0 {
-                return;
-            }
-            let current = state
-                .current_index
-                .unwrap_or(if forward { total - 1 } else { 0 });
-            let index = if forward {
-                (current + 1) % total
+            if state.debounce_pending {
+                (Some(state.generation), None)
             } else {
-                (current + total - 1) % total
-            };
-            (index, total)
+                let total = state.matches.len();
+                if total == 0 {
+                    return;
+                }
+                let current = state
+                    .current_index
+                    .unwrap_or(if forward { total - 1 } else { 0 });
+                let index = if forward {
+                    (current + 1) % total
+                } else {
+                    (current + total - 1) % total
+                };
+                (None, Some((index, total, state.truncated)))
+            }
         };
-        self.apply_current_match(next.0, next.1);
+        if let Some(generation) = debounce_generation {
+            self.start_search(generation);
+            return;
+        }
+        if let Some((index, total, truncated)) = next {
+            self.apply_current_match(index, total, truncated);
+        }
     }
 
     fn remove_all_tags(&self) {
@@ -692,20 +782,80 @@ fn query_is_searchable(query: &str) -> bool {
     query.trim().chars().count() >= MIN_QUERY_CHARS
 }
 
-fn find_matches_in_chunk(text: &str, pattern: &SearchPattern, base_offset: i32) -> Vec<(i32, i32)> {
+fn count_status_text(index: usize, total: usize, truncated: bool) -> String {
+    if truncated {
+        format!("{} / {}+", index + 1, total)
+    } else {
+        format!("{} / {}", index + 1, total)
+    }
+}
+
+fn is_word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_'
+}
+
+fn whole_word_boundaries(
+    chars: &[char],
+    start: usize,
+    end: usize,
+    base_offset: i32,
+    total_chars: i32,
+) -> bool {
+    let global_end = base_offset + end as i32;
+    let before_ok = if start > 0 {
+        !is_word_char(chars[start - 1])
+    } else {
+        base_offset <= 0
+    };
+    let after_ok = if end < chars.len() {
+        !is_word_char(chars[end])
+    } else {
+        global_end >= total_chars
+    };
+    before_ok && after_ok
+}
+
+fn find_matches_in_chunk(
+    text: &str,
+    pattern: &SearchPattern,
+    base_offset: i32,
+    total_chars: i32,
+) -> Vec<(i32, i32)> {
     if pattern.chars.is_empty() {
         return Vec::new();
     }
-
+    let chars: Vec<char> = text.chars().collect();
     let mut matches = Vec::new();
+    if pattern.case_sensitive {
+        let mut matched = 0usize;
+        for (index, &ch) in chars.iter().enumerate() {
+            while matched > 0 && pattern.chars[matched] != ch {
+                matched = pattern.prefix[matched - 1];
+            }
+            if pattern.chars[matched] == ch {
+                matched += 1;
+            }
+            if matched == pattern.chars.len() {
+                let start = index + 1 - matched;
+                let end = index + 1;
+                if !pattern.whole_word
+                    || whole_word_boundaries(&chars, start, end, base_offset, total_chars)
+                {
+                    matches.push((base_offset + start as i32, base_offset + end as i32));
+                }
+                matched = pattern.prefix[matched - 1];
+            }
+        }
+        return matches;
+    }
+
     let mut offsets = Vec::with_capacity(text.len());
     let mut matched = 0usize;
     let mut normalized_index = 0usize;
 
     for (original_index, ch) in text.chars().enumerate() {
-        let global_original = base_offset + original_index as i32;
         for lower in ch.to_lowercase() {
-            offsets.push(global_original);
+            offsets.push(original_index);
             while matched > 0 && pattern.chars[matched] != lower {
                 matched = pattern.prefix[matched - 1];
             }
@@ -714,9 +864,21 @@ fn find_matches_in_chunk(text: &str, pattern: &SearchPattern, base_offset: i32) 
             }
             if matched == pattern.chars.len() {
                 let start_normalized = normalized_index + 1 - matched;
-                let start = offsets[start_normalized];
-                let end = global_original + 1;
-                matches.push((start, end));
+                let start_original = offsets[start_normalized];
+                let end_original = original_index + 1;
+                let start = base_offset + start_original as i32;
+                let end = base_offset + end_original as i32;
+                if !pattern.whole_word
+                    || whole_word_boundaries(
+                        &chars,
+                        start_original,
+                        end_original,
+                        base_offset,
+                        total_chars,
+                    )
+                {
+                    matches.push((start, end));
+                }
                 matched = pattern.prefix[matched - 1];
             }
             normalized_index += 1;
@@ -731,42 +893,70 @@ mod tests {
     use super::*;
 
     #[test]
-    fn requires_three_non_whitespace_characters() {
+    fn requires_one_non_whitespace_character() {
         assert!(!query_is_searchable(""));
-        assert!(!query_is_searchable("ab"));
-        assert!(!query_is_searchable("  a"));
-        assert!(query_is_searchable("abc"));
-        assert!(query_is_searchable("àèì"));
+        assert!(!query_is_searchable("  "));
+        assert!(query_is_searchable("a"));
+        assert!(query_is_searchable("à"));
     }
 
     #[test]
     fn matches_case_insensitively_with_unicode() {
-        let pattern = SearchPattern::new("CAFÉ");
+        let pattern = SearchPattern::new("CAFÉ", false, false);
         assert_eq!(
-            find_matches_in_chunk("Café CAFÉ café", &pattern, 0),
+            find_matches_in_chunk("Café CAFÉ café", &pattern, 0, 13),
             vec![(0, 4), (5, 9), (10, 14)]
         );
     }
 
     #[test]
-    fn finds_adjacent_and_overlapping_matches() {
-        let overlapping = SearchPattern::new("aaa");
+    fn case_sensitive_search_respects_case() {
+        let pattern = SearchPattern::new("Case", true, false);
         assert_eq!(
-            find_matches_in_chunk("aaaa", &overlapping, 10),
+            find_matches_in_chunk("case Case CASE", &pattern, 0, 14),
+            vec![(5, 9)]
+        );
+    }
+
+    #[test]
+    fn whole_word_search_uses_unicode_word_boundaries() {
+        let pattern = SearchPattern::new("casa", false, true);
+        assert_eq!(
+            find_matches_in_chunk("casa, casa_di (CASA) cascata", &pattern, 0, 30),
+            vec![(0, 4), (15, 19)]
+        );
+        let unicode = SearchPattern::new("perché", false, true);
+        assert_eq!(
+            find_matches_in_chunk("perché perchéché", &unicode, 0, 16),
+            vec![(0, 6)]
+        );
+    }
+
+    #[test]
+    fn finds_adjacent_and_overlapping_matches() {
+        let overlapping = SearchPattern::new("aaa", false, false);
+        assert_eq!(
+            find_matches_in_chunk("aaaa", &overlapping, 10, 14),
             vec![(10, 13), (11, 14)]
         );
 
-        let adjacent = SearchPattern::new("abc");
+        let adjacent = SearchPattern::new("abc", false, false);
         assert_eq!(
-            find_matches_in_chunk("abcabcx", &adjacent, 0),
+            find_matches_in_chunk("abcabcx", &adjacent, 0, 7),
             vec![(0, 3), (3, 6)]
         );
     }
 
     #[test]
     fn maps_expanding_lowercase_back_to_original_offsets() {
-        let pattern = SearchPattern::new("İİİ");
-        assert_eq!(find_matches_in_chunk("xİİİ", &pattern, 5), vec![(6, 9)]);
+        let pattern = SearchPattern::new("İİİ", false, false);
+        assert_eq!(find_matches_in_chunk("xİİİ", &pattern, 5, 9), vec![(6, 9)]);
+    }
+
+    #[test]
+    fn count_status_marks_truncated_results() {
+        assert_eq!(count_status_text(0, 5000, true), "1 / 5000+");
+        assert_eq!(count_status_text(0, 12, false), "1 / 12");
     }
 
     #[test]

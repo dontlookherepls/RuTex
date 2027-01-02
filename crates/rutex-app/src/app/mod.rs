@@ -4,6 +4,7 @@ mod dialogs;
 mod files;
 mod git;
 pub(crate) mod helpers;
+mod master;
 mod synctex_actions;
 mod writer;
 
@@ -167,8 +168,10 @@ pub(crate) struct App {
     project_index_cancel: Option<Arc<AtomicBool>>,
     pdf_preview: Controller<PdfPreview>,
     current_file: Option<PathBuf>,
+    current_file_key: Option<String>,
     file_stamp: Option<FileStamp>,
     is_dirty: bool,
+    pdf_stale: bool,
     close_dirty: Rc<Cell<bool>>,
     allow_close: Rc<Cell<bool>>,
     is_compiling: bool,
@@ -202,6 +205,7 @@ pub(crate) struct App {
     log_revealer: gtk::Revealer,
     compile_after_save: bool,
     compile_cancel: Option<CompileCancel>,
+    compile_master: Option<PathBuf>,
     write_worker: Rc<RefCell<WriteWorker>>,
     pending_saves: HashMap<u64, PendingSaveKind>,
     content_revision: Rc<Cell<u64>>,
@@ -374,6 +378,16 @@ pub(crate) enum AppMsg {
         choice: String,
     },
     Compile,
+    PdfZoomIn,
+    PdfZoomOut,
+    PdfZoomReset,
+    PdfFitWidth,
+    PdfFitPage,
+    SetMainDocument,
+    ClearMainDocument,
+    ToggleBold,
+    ToggleItalic,
+    ToggleUnderline,
     ToggleLog,
     EscapePressed,
     OpenPdfExternal,

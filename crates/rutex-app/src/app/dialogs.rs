@@ -31,6 +31,9 @@ pub(super) fn build_shortcuts_dialog() -> adw::PreferencesDialog {
 
     let editor_group = adw::PreferencesGroup::builder().title(tr("Editor")).build();
     add_shortcut_row(&editor_group, &tr("Find in document"), "<Primary>f");
+    add_shortcut_row(&editor_group, &tr("Bold"), "<Primary><Alt>b");
+    add_shortcut_row(&editor_group, &tr("Italic"), "<Primary><Alt>i");
+    add_shortcut_row(&editor_group, &tr("Underline"), "<Primary><Alt>u");
     add_shortcut_row(&editor_group, &tr("Toggle word wrap"), "<Alt>z");
     add_shortcut_row(&editor_group, &tr("Close search or dialog"), "Escape");
 
@@ -55,6 +58,9 @@ pub(super) fn build_shortcuts_dialog() -> adw::PreferencesDialog {
         &tr("Toggle document outline"),
         "<Primary><Shift>o",
     );
+    add_shortcut_row(&view_group, &tr("Zoom In"), "<Primary>plus");
+    add_shortcut_row(&view_group, &tr("Zoom Out"), "<Primary>minus");
+    add_shortcut_row(&view_group, &tr("Zoom to 100%"), "<Primary>0");
 
     let compile_group = adw::PreferencesGroup::builder()
         .title(tr("Compilation"))

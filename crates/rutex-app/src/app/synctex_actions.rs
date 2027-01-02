@@ -2,6 +2,7 @@ use super::helpers::*;
 use super::*;
 
 use std::fs;
+use std::path::Path;
 
 use crate::i18n::tr;
 use crate::synctex;
@@ -26,26 +27,33 @@ impl App {
     }
 
     pub(super) fn start_synctex_forward(&mut self, sender: &ComponentSender<Self>) {
-        let Some(tex_file) = self.current_file.clone() else {
+        let Some(source_file) = self.current_file.clone() else {
             self.status_text = tr("Save the document before using SyncTeX");
             return;
         };
-        let pdf_path = tex_file.with_extension("pdf");
+        let master_file = self.master_document_for(&source_file);
+        let pdf_path = master_file.with_extension("pdf");
         if !pdf_path.is_file() {
             self.status_text = tr("Compile the document before using SyncTeX");
             return;
         }
-        let synctex_gz = tex_file.with_extension("synctex.gz");
-        let synctex_plain = tex_file.with_extension("synctex");
+        let synctex_gz = master_file.with_extension("synctex.gz");
+        let synctex_plain = master_file.with_extension("synctex");
         if !synctex_gz.is_file() && !synctex_plain.is_file() {
             self.status_text = tr("No SyncTeX data for this document; recompile it");
             return;
         }
-        if let (Ok(pdf_time), Ok(tex_time)) = (
-            fs::metadata(&pdf_path).and_then(|meta| meta.modified()),
-            fs::metadata(&tex_file).and_then(|meta| meta.modified()),
-        ) && pdf_time < tex_time
-        {
+        let pdf_time = fs::metadata(&pdf_path)
+            .and_then(|meta| meta.modified())
+            .ok();
+        let is_older = |source: &Path| {
+            fs::metadata(source)
+                .and_then(|meta| meta.modified())
+                .ok()
+                .zip(pdf_time)
+                .is_some_and(|(source_time, pdf_time)| pdf_time < source_time)
+        };
+        if is_older(&master_file) || is_older(&source_file) {
             self.status_text =
                 tr("The PDF is older than the source; recompile before using SyncTeX");
             return;
@@ -57,7 +65,11 @@ impl App {
             generation,
             pdf_path: result_pdf,
             result: synctex::forward_search_cancellable(
-                &pdf_path, &tex_file, line, column, &cancel,
+                &pdf_path,
+                &source_file,
+                line,
+                column,
+                &cancel,
             ),
         });
     }

@@ -20,6 +20,36 @@ use sourceview5::prelude::*;
 
 const EXTERNAL_CHANGE_DEBOUNCE_MS: u64 = 350;
 
+fn recent_file_label(path: &Path) -> String {
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string());
+    let parent = path
+        .parent()
+        .and_then(Path::file_name)
+        .map(|folder| folder.to_string_lossy().into_owned())
+        .filter(|folder| !folder.is_empty());
+    match parent {
+        Some(folder) => format!("{name} — {folder}"),
+        None => name,
+    }
+}
+
+fn pdf_is_older_than_sources<'a>(
+    pdf_path: &Path,
+    sources: impl IntoIterator<Item = &'a PathBuf>,
+) -> bool {
+    let Ok(pdf_time) = fs::metadata(pdf_path).and_then(|metadata| metadata.modified()) else {
+        return false;
+    };
+    sources.into_iter().any(|source| {
+        fs::metadata(source)
+            .and_then(|metadata| metadata.modified())
+            .is_ok_and(|source_time| pdf_time < source_time)
+    })
+}
+
 impl App {
     pub(super) fn process_file_load_tick(
         &mut self,
@@ -87,13 +117,18 @@ impl App {
         self.file_loader = None;
         self.cancel_synctex();
         self.finish_file_load();
+        self.settings.save_now();
         if let Some(cancel) = self.compile_cancel.take() {
             cancel.cancel();
         }
         self.compile_gen = self.compile_gen.wrapping_add(1);
         self.is_compiling = false;
+        self.compile_master = None;
+        self.primary_menu.set_compiling(false);
         self.buffer.set_modified(false);
         self.current_file = Some(path.to_path_buf());
+        let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        self.current_file_key = Some(canonical.to_string_lossy().into_owned());
         self.file_stamp = read_file_stamp(path);
         self.install_file_monitor(path, sender);
         self.is_dirty = false;
@@ -109,15 +144,36 @@ impl App {
         self.file_tree.set_active_file(Some(path.clone()));
         self.remember_recent_file(&path);
 
-        let pdf_path = path.with_extension("pdf");
+        let master = self.master_document_for(&path);
+        let pdf_path = master.with_extension("pdf");
+        let stale = pdf_path.is_file() && pdf_is_older_than_sources(&pdf_path, [&path, &master]);
+        self.set_pdf_stale(stale);
         if pdf_path.exists() {
             self.pdf_preview.emit(PdfPreviewMsg::Load(pdf_path));
         }
         self.close_loading_dialog();
+        let key = self.current_file_key.clone();
+        let saved_cursor = key
+            .as_deref()
+            .and_then(|key| self.settings.get().cursor_position(key));
         if let Some(diagnostic) = self.pending_jump.take()
             && diagnostic.path == path
         {
             self.jump_to_line(diagnostic.line, diagnostic.column.unwrap_or(1));
+        } else if let Some((line, column)) = saved_cursor {
+            if self
+                .restore_cursor_for
+                .as_ref()
+                .is_some_and(|(restore_path, _, _)| {
+                    restore_path
+                        .canonicalize()
+                        .unwrap_or_else(|_| restore_path.clone())
+                        == canonical
+                })
+            {
+                self.restore_cursor_for = None;
+            }
+            self.jump_to_line(line, column);
         } else if let Some((restore_path, line, column)) = self.restore_cursor_for.clone()
             && restore_path == path
         {
@@ -126,6 +182,87 @@ impl App {
         } else {
             self.focus_editor();
         }
+    }
+
+    pub(super) fn store_current_cursor(&self, line: usize, column: usize) {
+        if let Some(key) = self.current_file_key.as_deref() {
+            self.settings
+                .update(|settings| settings.set_cursor_position(key, line, column));
+        }
+    }
+
+    pub(super) fn set_pdf_stale(&mut self, stale: bool) {
+        if self.pdf_stale == stale {
+            return;
+        }
+        self.pdf_stale = stale;
+        self.pdf_preview.emit(PdfPreviewMsg::SetStale(stale));
+    }
+
+    pub(super) fn project_root_for(&self, current: &Path) -> PathBuf {
+        let canonical_current = current
+            .canonicalize()
+            .unwrap_or_else(|_| current.to_path_buf());
+        if let Some(root) = self.file_tree.current_root() {
+            let canonical_root = root.canonicalize().unwrap_or(root);
+            if canonical_current.starts_with(&canonical_root) {
+                return canonical_root;
+            }
+        }
+        canonical_current
+            .parent()
+            .map(Path::to_path_buf)
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+
+    pub(super) fn master_document_for(&self, current: &Path) -> PathBuf {
+        let root = self.project_root_for(current);
+        let override_path = self.settings.get().main_document;
+        if !override_path.is_empty() {
+            let override_path = PathBuf::from(override_path);
+            if override_path.is_file() {
+                let canonical = override_path
+                    .canonicalize()
+                    .unwrap_or_else(|_| override_path.clone());
+                if canonical.starts_with(&root) {
+                    return canonical;
+                }
+            }
+        }
+        let canonical_current = current
+            .canonicalize()
+            .unwrap_or_else(|_| current.to_path_buf());
+        crate::app::master::detect_master_in_dir(&root, Some(&canonical_current))
+            .unwrap_or_else(|| current.to_path_buf())
+    }
+
+    pub(super) fn compile_target_for(&self, source: &Path) -> PathBuf {
+        self.master_document_for(source)
+    }
+
+    pub(super) fn use_current_as_main_document(&mut self) {
+        let Some(path) = self.current_file.clone() else {
+            self.set_status_with_toast(tr("Save the file before choosing it as main document"));
+            return;
+        };
+        let canonical = path.canonicalize().unwrap_or(path);
+        let filename = canonical
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| canonical.display().to_string());
+        let path_string = canonical.to_string_lossy().into_owned();
+        self.settings.update(|settings| {
+            settings.main_document = path_string;
+        });
+        self.settings.save_now();
+        self.set_status_with_toast(format!("{} {filename}", tr("Main document:")));
+    }
+
+    pub(super) fn clear_main_document(&mut self) {
+        self.settings
+            .update(|settings| settings.main_document.clear());
+        self.settings.save_now();
+        self.set_status_with_toast(tr("Using automatic main document"));
     }
 
     pub(super) fn report_file_open_error(&mut self, _path: &Path, err: std::io::Error) {
@@ -200,6 +337,9 @@ impl App {
         sender: &ComponentSender<Self>,
         root: &adw::ApplicationWindow,
     ) {
+        if self.current_file.as_ref() != Some(&path) {
+            self.settings.save_now();
+        }
         if path.is_dir() {
             sender.send_or_ignore(AppMsg::FolderOpened(path));
         } else if self.current_file.as_ref() == Some(&path) {
@@ -353,14 +493,7 @@ impl App {
         existing.truncate(settings::MAX_RECENT_FILES);
         let entries: Vec<(String, String)> = existing
             .iter()
-            .map(|recent| {
-                let path = PathBuf::from(recent);
-                let label = path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| recent.clone());
-                (label, recent.clone())
-            })
+            .map(|recent| (recent_file_label(Path::new(recent)), recent.clone()))
             .collect();
         self.primary_menu.set_recent_files(&entries);
     }
@@ -563,13 +696,18 @@ impl App {
                                 self.file_tree.set_root_dir(parent.to_path_buf());
                             }
                             self.file_tree.set_active_file(Some(path.clone()));
+                            let canonical = path.canonicalize().unwrap_or_else(|_| path.clone());
+                            self.current_file_key = Some(canonical.to_string_lossy().into_owned());
+                            let (line, column) = cursor_line_col(&self.buffer);
+                            self.store_current_cursor(line, column);
                         }
                         if revision_matches {
                             if context.compile_after_save {
                                 if let Some(cancel) = self.compile_cancel.take() {
                                     cancel.cancel();
                                 }
-                                self.start_compile(path.clone(), sender);
+                                let target = self.compile_target_for(&path);
+                                self.start_compile(target, sender);
                             }
                             if let Some(action) = context.pending_action {
                                 self.run_pending_action(action, sender, root);
@@ -798,10 +936,16 @@ impl App {
             diagnostic.path.clone()
         } else {
             let base = self
-                .current_file
+                .compile_master
                 .as_ref()
                 .and_then(|path| path.parent())
                 .map(Path::to_path_buf)
+                .or_else(|| {
+                    self.current_file
+                        .as_ref()
+                        .map(|current| self.master_document_for(current))
+                        .and_then(|master| master.parent().map(Path::to_path_buf))
+                })
                 .or_else(|| self.file_tree.current_root())
                 .unwrap_or_else(|| PathBuf::from("."));
             base.join(&diagnostic.path)
@@ -858,5 +1002,19 @@ impl App {
             view.scroll_to_iter(&mut iter, 0.1, false, 0.0, 0.0);
         }
         self.focus_editor();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recent_file_labels_include_parent_folder() {
+        assert_eq!(
+            recent_file_label(Path::new("/home/user/tesi/main.tex")),
+            "main.tex — tesi"
+        );
+        assert_eq!(recent_file_label(Path::new("main.tex")), "main.tex");
     }
 }

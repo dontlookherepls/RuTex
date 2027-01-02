@@ -123,6 +123,36 @@ headerbar {
     opacity: 1;
 }
 
+.pdf-fit-active {
+    background-color: alpha(@accent_bg_color, 0.28);
+}
+
+.pdf-page-indicator {
+    padding: 0 4px;
+}
+
+.pdf-page-entry {
+    min-width: 42px;
+    min-height: 24px;
+    padding: 1px 4px;
+    border-radius: 8px;
+    background-color: transparent;
+}
+
+.pdf-page-count {
+    font-size: 0.85em;
+    opacity: 0.78;
+}
+
+.pdf-stale-badge {
+    padding: 4px 12px;
+    border-radius: 999px;
+    background-color: alpha(@warning_color, 0.18);
+    border: 1px solid alpha(@warning_color, 0.65);
+    font-size: 0.82em;
+    font-weight: 600;
+}
+
 .rutex-sidebar {
     background-color: @sidebar_bg_color;
     color: @sidebar_fg_color;
@@ -385,6 +415,26 @@ paned > separator:hover {
 
 .find-bar-button:disabled {
     opacity: 0.4;
+}
+
+.find-bar-toggle {
+    min-width: 28px;
+    min-height: 28px;
+    padding: 1px 6px;
+    border-radius: 8px;
+    font-size: 0.80em;
+    font-weight: 600;
+    color: alpha(@popover_fg_color, 0.82);
+    background-color: transparent;
+}
+
+.find-bar-toggle:hover {
+    background-color: alpha(@popover_fg_color, 0.08);
+}
+
+.find-bar-toggle:checked {
+    background-color: alpha(@accent_bg_color, 0.30);
+    color: @popover_fg_color;
 }
 
 .find-count {

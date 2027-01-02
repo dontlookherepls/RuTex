@@ -6,16 +6,25 @@ use crate::app::{App, AppMsg};
 use crate::i18n::tr;
 use crate::safe_send::SafeSender;
 
-pub const MENU_RECENT_LIMIT: usize = 3;
+pub const MENU_RECENT_LIMIT: usize = crate::settings::MAX_RECENT_FILES;
 
 pub struct PrimaryMenu {
     popover: gtk::PopoverMenu,
     recent_menu: gio::Menu,
+    compile_item: gio::MenuItem,
 }
 
 impl PrimaryMenu {
     pub fn popover(&self) -> &gtk::PopoverMenu {
         &self.popover
+    }
+
+    pub fn set_compiling(&self, compiling: bool) {
+        self.compile_item.set_label(Some(&if compiling {
+            tr("Cancel compilation")
+        } else {
+            tr("Compile")
+        }));
     }
 
     pub fn set_recent_files(&self, files: &[(String, String)]) {
@@ -45,11 +54,26 @@ pub fn build_primary_menu(sender: ComponentSender<App>) -> PrimaryMenu {
     file_section.append(Some(&tr("Save")), Some("win.save"));
     file_section.append(Some(&tr("Save As…")), Some("win.save-as"));
     file_section.append_submenu(Some(&tr("Recent Files")), &recent_menu);
+    file_section.append(
+        Some(&tr("Set Current File as Main Document")),
+        Some("win.set-main-document"),
+    );
+    file_section.append(
+        Some(&tr("Use Automatic Main Document")),
+        Some("win.clear-main-document"),
+    );
     model.append_section(None, &file_section);
 
     let pdf_section = gio::Menu::new();
-    pdf_section.append(Some(&tr("Compile")), Some("win.compile"));
+    let compile_item = gio::MenuItem::new(Some(&tr("Compile")), None);
+    compile_item.set_action_and_target_value(Some("win.compile"), None);
+    pdf_section.append_item(&compile_item);
     let pdf_menu = gio::Menu::new();
+    pdf_menu.append(Some(&tr("Zoom In")), Some("win.pdf-zoom-in"));
+    pdf_menu.append(Some(&tr("Zoom Out")), Some("win.pdf-zoom-out"));
+    pdf_menu.append(Some(&tr("Zoom to 100%")), Some("win.pdf-zoom-reset"));
+    pdf_menu.append(Some(&tr("Fit PDF to Width")), Some("win.pdf-fit-width"));
+    pdf_menu.append(Some(&tr("Fit PDF to Page")), Some("win.pdf-fit-page"));
     pdf_menu.append(Some(&tr("Reload PDF")), Some("win.reload-pdf"));
     pdf_menu.append(Some(&tr("Open PDF Externally")), Some("win.open-pdf"));
     pdf_menu.append(Some(&tr("Show PDF in Folder")), Some("win.show-folder"));
@@ -91,5 +115,6 @@ pub fn build_primary_menu(sender: ComponentSender<App>) -> PrimaryMenu {
     PrimaryMenu {
         popover,
         recent_menu,
+        compile_item,
     }
 }

@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -14,9 +14,9 @@ use crate::settings::{MAX_PDF_ZOOM, MIN_PDF_ZOOM, SettingsStore};
 use cairo::{Context as RenderContext, Format as RenderFormat, ImageSurface as RenderImageSurface};
 use relm4::adw::prelude::*;
 use relm4::gtk::cairo::{Format, ImageSurface};
-use relm4::gtk::gdk::RGBA;
+use relm4::gtk::gdk::{self, RGBA};
 use relm4::gtk::{gio, glib};
-use relm4::{ComponentParts, ComponentSender, SimpleComponent, adw, gtk};
+use relm4::{ComponentParts, ComponentSender, RelmWidgetExt, SimpleComponent, adw, gtk};
 
 const PAGE_GAP: f64 = 16.0;
 const CANVAS_PAD: f64 = 16.0;
@@ -45,8 +45,75 @@ fn fit_width_zoom(viewport_width: f64, max_page_width: f64) -> Option<f64> {
     Some((available / max_page_width).clamp(MIN_ZOOM, MAX_ZOOM))
 }
 
-fn viewport_resize_zoom(fit_width: bool, current_zoom: f64, target_zoom: f64) -> Option<f64> {
-    (fit_width && (current_zoom - target_zoom).abs() > 0.0005).then_some(target_zoom)
+fn viewport_resize_zoom(fit_active: bool, current_zoom: f64, target_zoom: f64) -> Option<f64> {
+    (fit_active && (current_zoom - target_zoom).abs() > 0.0005).then_some(target_zoom)
+}
+
+fn fit_page_zoom(
+    viewport_width: f64,
+    viewport_height: f64,
+    max_page_width: f64,
+    max_page_height: f64,
+) -> Option<f64> {
+    if !viewport_width.is_finite()
+        || viewport_width <= 0.0
+        || !viewport_height.is_finite()
+        || viewport_height <= 0.0
+        || !max_page_width.is_finite()
+        || max_page_width <= 0.0
+        || !max_page_height.is_finite()
+        || max_page_height <= 0.0
+    {
+        return None;
+    }
+    let available_width = (viewport_width - CANVAS_PAD * 2.0 - FIT_WIDTH_SCROLLBAR_GUARD).max(1.0);
+    let available_height =
+        (viewport_height - CANVAS_PAD * 2.0 - FIT_WIDTH_SCROLLBAR_GUARD).max(1.0);
+    Some(
+        (available_width / max_page_width)
+            .min(available_height / max_page_height)
+            .clamp(MIN_ZOOM, MAX_ZOOM),
+    )
+}
+
+fn current_page_for_scroll(page_sizes: &[(f64, f64)], zoom: f64, scroll_top: f64) -> usize {
+    compute_scroll_anchor(page_sizes, zoom, scroll_top)
+        .page_index
+        .saturating_add(1)
+}
+
+fn zoom_by_steps(current: f64, steps: f64) -> f64 {
+    if !steps.is_finite() {
+        return current;
+    }
+    (current * (1.0 + ZOOM_STEP * steps)).clamp(MIN_ZOOM, MAX_ZOOM)
+}
+
+fn anchored_zoom_scroll(
+    page_sizes: &[(f64, f64)],
+    old_zoom: f64,
+    new_zoom: f64,
+    scroll_top: f64,
+    pointer_y: f64,
+) -> Option<f64> {
+    if page_sizes.is_empty() || old_zoom <= 0.0 || new_zoom <= 0.0 {
+        return None;
+    }
+    let anchor = compute_scroll_anchor(page_sizes, old_zoom, pointer_y);
+    let new_pointer_y = scroll_offset_for_anchor(page_sizes, new_zoom, anchor);
+    Some((new_pointer_y - (pointer_y - scroll_top)).max(0.0))
+}
+
+fn page_scroll_offset(page_sizes: &[(f64, f64)], zoom: f64, page: usize) -> f64 {
+    if page_sizes.is_empty() || zoom <= 0.0 {
+        return 0.0;
+    }
+    let index = page.saturating_sub(1).min(page_sizes.len() - 1);
+    let mut y = CANVAS_PAD;
+    for (_, page_height) in &page_sizes[..index] {
+        y += page_height * zoom + PAGE_GAP;
+    }
+    y
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -836,7 +903,11 @@ pub struct PdfPreview {
     current_path: Option<PathBuf>,
     content_size: (i32, i32),
     page_count: usize,
+    current_page: usize,
     zoom: f64,
+    fit_width: bool,
+    fit_page: bool,
+    stale: bool,
     error_message: Option<String>,
     pending_load: Option<PendingLoad>,
     pending_synctex: Option<(PathBuf, usize, f64, f64)>,
@@ -844,6 +915,7 @@ pub struct PdfPreview {
     resize_pending: bool,
     viewport_resize_deferred: bool,
     pending_viewport_resize: bool,
+    page_entry: Option<gtk::Entry>,
     settings: SettingsStore,
 }
 
@@ -875,11 +947,21 @@ pub enum PdfPreviewMsg {
     },
     ZoomIn,
     ZoomOut,
+    ZoomReset,
     ZoomFitWidth,
+    ZoomFitPage,
+    ZoomAt {
+        steps: f64,
+        x: f64,
+        y: f64,
+    },
     ViewportResized,
     ViewportResizeSettled(u64),
+    ViewportScrolled,
+    GoToPage,
     SetViewportResizeDeferred(bool),
     SetThemeMatch(bool),
+    SetStale(bool),
     OpenExternal,
     ShowInFolder,
 }
@@ -934,6 +1016,19 @@ impl SimpleComponent for PdfPreview {
                 },
             },
 
+            add_overlay = &gtk::Label {
+                #[watch]
+                set_visible: model.stale && model.page_count > 0,
+                set_label: &tr("PDF not up to date"),
+                add_css_class: "pdf-stale-badge",
+                set_can_target: false,
+                set_halign: gtk::Align::Center,
+                set_valign: gtk::Align::Start,
+                set_margin_top: 12,
+                set_margin_start: 12,
+                set_margin_end: 12,
+            },
+
             add_overlay = &gtk::Box {
                 set_orientation: gtk::Orientation::Horizontal,
                 set_spacing: 2,
@@ -944,6 +1039,27 @@ impl SimpleComponent for PdfPreview {
                 add_css_class: "pdf-zoom-overlay",
                 #[watch]
                 set_visible: model.page_count > 0,
+
+                gtk::Box {
+                    add_css_class: "pdf-page-indicator",
+                    set_spacing: 2,
+                    set_valign: gtk::Align::Center,
+
+                    #[name = "page_entry"]
+                    gtk::Entry {
+                        set_width_chars: 4,
+                        set_max_width_chars: 4,
+                        add_css_class: "pdf-page-entry",
+                        set_tooltip_text: Some(&tr("Go to page")),
+                        connect_activate => PdfPreviewMsg::GoToPage,
+                    },
+
+                    gtk::Label {
+                        #[watch]
+                        set_label: &format!("/ {}", model.page_count),
+                        add_css_class: "pdf-page-count",
+                    },
+                },
 
                 #[name = "zoom_out_button"]
                 gtk::Button {
@@ -959,9 +1075,27 @@ impl SimpleComponent for PdfPreview {
                 gtk::Button {
                     #[watch]
                     set_label: &format!("{}%", (model.zoom * 100.0).round() as i32),
-                    set_tooltip_text: Some(&tr("Fit PDF to Width")),
+                    #[watch]
+                    set_tooltip_text: Some(&if model.fit_page {
+                        tr("Fit PDF to Page")
+                    } else {
+                        tr("Fit PDF to Width")
+                    }),
                     add_css_class: "flat",
+                    #[watch]
+                    set_class_active: ("pdf-fit-active", model.fit_width),
                     connect_clicked => PdfPreviewMsg::ZoomFitWidth,
+                },
+
+                #[name = "zoom_fit_page_button"]
+                gtk::Button {
+                    set_icon_name: "zoom-fit-best-symbolic",
+                    #[watch]
+                    set_tooltip_text: Some(&tr("Fit PDF to Page")),
+                    add_css_class: "flat",
+                    #[watch]
+                    set_class_active: ("pdf-fit-active", model.fit_page),
+                    connect_clicked => PdfPreviewMsg::ZoomFitPage,
                 },
 
                 #[name = "zoom_in_button"]
@@ -985,6 +1119,8 @@ impl SimpleComponent for PdfPreview {
         let initial_settings = settings.get();
         let initial_zoom = initial_settings.pdf_zoom.clamp(MIN_ZOOM, MAX_ZOOM);
         let initial_match_theme = initial_settings.match_theme;
+        let initial_fit_width = initial_settings.pdf_fit_width;
+        let initial_fit_page = initial_settings.pdf_fit_page;
         let stack = gtk::Stack::new();
         let drawing_area = gtk::DrawingArea::new();
         let (worker_tx, worker_rx) = mpsc::channel();
@@ -1054,6 +1190,35 @@ impl SimpleComponent for PdfPreview {
             });
         });
         drawing_area.add_controller(inverse_click);
+
+        let pointer_position = Rc::new(Cell::new((0.0_f64, 0.0_f64)));
+        let motion = gtk::EventControllerMotion::new();
+        let pointer_motion = Rc::clone(&pointer_position);
+        motion.connect_motion(move |_, x, y| {
+            pointer_motion.set((x, y));
+        });
+        drawing_area.add_controller(motion);
+
+        let scroll_controller =
+            gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+        scroll_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let scroll_sender = sender.clone();
+        let scroll_pointer = Rc::clone(&pointer_position);
+        scroll_controller.connect_scroll(move |controller, _dx, dy| {
+            if !controller
+                .current_event_state()
+                .contains(gdk::ModifierType::CONTROL_MASK)
+            {
+                return glib::Propagation::Proceed;
+            }
+            if dy.abs() < f64::EPSILON {
+                return glib::Propagation::Stop;
+            }
+            let (x, y) = scroll_pointer.get();
+            scroll_sender.send_or_ignore(PdfPreviewMsg::ZoomAt { steps: -dy, x, y });
+            glib::Propagation::Stop
+        });
+        drawing_area.add_controller(scroll_controller);
 
         let draw_state = Rc::clone(&state);
         drawing_area.set_draw_func(move |area, cr, width, height| {
@@ -1232,7 +1397,11 @@ impl SimpleComponent for PdfPreview {
             current_path: None,
             content_size: (0, 0),
             page_count: 0,
+            current_page: 1,
             zoom: initial_zoom,
+            fit_width: initial_fit_width,
+            fit_page: initial_fit_page,
+            stale: false,
             error_message: None,
             pending_load: None,
             pending_synctex: None,
@@ -1240,6 +1409,7 @@ impl SimpleComponent for PdfPreview {
             resize_pending: false,
             viewport_resize_deferred: false,
             pending_viewport_resize: false,
+            page_entry: None,
             settings,
         };
 
@@ -1256,7 +1426,17 @@ impl SimpleComponent for PdfPreview {
         widgets
             .zoom_in_button
             .update_property(&[gtk::accessible::Property::Label(&zoom_in_label)]);
+        let zoom_fit_page_label = tr("Fit PDF to Page");
+        widgets
+            .zoom_fit_page_button
+            .update_property(&[gtk::accessible::Property::Label(&zoom_fit_page_label)]);
+        let page_entry_label = tr("Go to page");
+        widgets
+            .page_entry
+            .update_property(&[gtk::accessible::Property::Label(&page_entry_label)]);
+        widgets.page_entry.set_text("1");
         let mut model = model;
+        model.page_entry = Some(widgets.page_entry.clone());
         model.scroll = stack
             .child_by_name("pdf")
             .and_then(|child| child.downcast::<gtk::ScrolledWindow>().ok());
@@ -1271,6 +1451,16 @@ impl SimpleComponent for PdfPreview {
             scrolled.connect_notify_local(Some("width"), move |_, _| {
                 resize_sender.send_or_ignore(PdfPreviewMsg::ViewportResized);
             });
+            let scroll_sender = sender.clone();
+            scrolled.vadjustment().connect_value_changed(move |_| {
+                scroll_sender.send_or_ignore(PdfPreviewMsg::ViewportScrolled);
+            });
+            let resize_sender = sender.clone();
+            scrolled
+                .vadjustment()
+                .connect_notify_local(Some("page-size"), move |_, _| {
+                    resize_sender.send_or_ignore(PdfPreviewMsg::ViewportResized);
+                });
         }
         stack.set_visible_child_name("empty");
 
@@ -1325,24 +1515,52 @@ impl SimpleComponent for PdfPreview {
                 }
             }
             PdfPreviewMsg::ZoomIn => {
-                self.settings
-                    .update(|settings| settings.pdf_fit_width = false);
+                self.set_manual_fit(false, false);
                 self.set_zoom((self.zoom + ZOOM_STEP).min(MAX_ZOOM));
             }
             PdfPreviewMsg::ZoomOut => {
-                self.settings
-                    .update(|settings| settings.pdf_fit_width = false);
+                self.set_manual_fit(false, false);
                 self.set_zoom((self.zoom - ZOOM_STEP).max(MIN_ZOOM));
+            }
+            PdfPreviewMsg::ZoomReset => {
+                self.set_manual_fit(false, false);
+                self.set_zoom(1.0_f64.clamp(MIN_ZOOM, MAX_ZOOM));
             }
             PdfPreviewMsg::ZoomFitWidth => {
                 if let Some(zoom) = self.fit_to_width_zoom() {
-                    self.settings
-                        .update(|settings| settings.pdf_fit_width = true);
+                    self.set_manual_fit(true, false);
                     self.set_zoom(zoom);
                 }
             }
+            PdfPreviewMsg::ZoomFitPage => {
+                if let Some(zoom) = self.fit_to_page_zoom() {
+                    self.set_manual_fit(false, true);
+                    self.set_zoom(zoom);
+                }
+            }
+            PdfPreviewMsg::ZoomAt { steps, x, y } => {
+                let target = zoom_by_steps(self.zoom, steps);
+                if (target - self.zoom).abs() < 0.0001 {
+                    return;
+                }
+                let scroll_top = self
+                    .scroll
+                    .as_ref()
+                    .map(|scrolled| scrolled.vadjustment().value())
+                    .unwrap_or(0.0);
+                let target_scroll = {
+                    let state = self.state.borrow();
+                    anchored_zoom_scroll(&state.page_sizes, self.zoom, target, scroll_top, y)
+                };
+                self.set_manual_fit(false, false);
+                self.set_zoom_internal(target, true, ZOOM_RENDER_DELAY_MS);
+                if let Some(value) = target_scroll {
+                    self.restore_scroll(value);
+                }
+                let _ = x;
+            }
             PdfPreviewMsg::ViewportResized => {
-                if !self.settings.get().pdf_fit_width {
+                if !self.fit_width && !self.fit_page {
                     return;
                 }
                 if self.viewport_resize_deferred {
@@ -1361,7 +1579,8 @@ impl SimpleComponent for PdfPreview {
                     }
                 } else if self.pending_viewport_resize {
                     self.pending_viewport_resize = false;
-                    if self.settings.get().pdf_fit_width {
+                    let fit_active = self.fit_width || self.fit_page;
+                    if fit_active {
                         self.schedule_viewport_resize(&sender);
                     }
                 }
@@ -1375,16 +1594,44 @@ impl SimpleComponent for PdfPreview {
                     self.pending_viewport_resize = true;
                     return;
                 }
-                if let Some(target) = self.fit_to_width_zoom()
+                let target = if self.fit_page {
+                    self.fit_to_page_zoom()
+                } else if self.fit_width {
+                    self.fit_to_width_zoom()
+                } else {
+                    None
+                };
+                if let Some(target) = target
                     && let Some(zoom) =
-                        viewport_resize_zoom(self.settings.get().pdf_fit_width, self.zoom, target)
+                        viewport_resize_zoom(self.fit_width || self.fit_page, self.zoom, target)
                 {
                     self.set_zoom_internal(zoom, false, VIEWPORT_RESIZE_RENDER_DELAY_MS);
+                }
+            }
+            PdfPreviewMsg::ViewportScrolled => {
+                self.sync_current_page();
+            }
+            PdfPreviewMsg::GoToPage => {
+                if let Some(entry) = &self.page_entry {
+                    let text = entry.text();
+                    if let Ok(page) = text.trim().parse::<usize>() {
+                        let page = page.clamp(1, self.page_count.max(1));
+                        let value = {
+                            let state = self.state.borrow();
+                            page_scroll_offset(&state.page_sizes, state.zoom, page)
+                        };
+                        self.current_page = page;
+                        self.restore_scroll(value);
+                    }
+                    self.sync_page_entry();
                 }
             }
             PdfPreviewMsg::SetThemeMatch(active) => {
                 self.state.borrow_mut().match_theme = active;
                 self.drawing_area.queue_draw();
+            }
+            PdfPreviewMsg::SetStale(stale) => {
+                self.stale = stale;
             }
             PdfPreviewMsg::OpenExternal => {
                 if let Some(ref path) = self.current_path {
@@ -1525,9 +1772,14 @@ impl PdfPreview {
                     state.zoom = self.zoom;
                     state.pdf_path = Some(pending.path.clone());
                 }
-                if self.settings.get().pdf_fit_width
-                    && let Some(zoom) = self.fit_to_width_zoom()
-                {
+                let target_zoom = if self.fit_page {
+                    self.fit_to_page_zoom()
+                } else if self.fit_width {
+                    self.fit_to_width_zoom()
+                } else {
+                    None
+                };
+                if let Some(zoom) = target_zoom {
                     self.zoom = zoom;
                     self.state.borrow_mut().zoom = zoom;
                 }
@@ -1542,6 +1794,8 @@ impl PdfPreview {
                 let loaded_path = pending.path.clone();
                 self.current_path = Some(pending.path);
                 self.page_count = n;
+                self.current_page = 1;
+                self.sync_page_entry();
                 self.error_message = None;
                 self.update_content_size(w, h);
                 self.stack
@@ -1568,6 +1822,8 @@ impl PdfPreview {
                 self.pending_synctex = None;
                 self.current_path = Some(pending.path);
                 self.page_count = 0;
+                self.current_page = 1;
+                self.sync_page_entry();
                 self.error_message = Some(format!("{}: {err}", tr("Failed to load PDF")));
                 self.stack.set_visible_child_name("empty");
                 self.drawing_area.queue_draw();
@@ -1670,6 +1926,69 @@ impl PdfPreview {
         fit_width_zoom(viewport_width, max_page_width)
     }
 
+    fn fit_to_page_zoom(&self) -> Option<f64> {
+        let enum_scroll = self.scroll.as_ref()?;
+        let width_adj = enum_scroll.hadjustment().page_size();
+        let height_adj = enum_scroll.vadjustment().page_size();
+        let viewport_width = if width_adj > 0.0 {
+            width_adj
+        } else {
+            f64::from(enum_scroll.width())
+        };
+        let viewport_height = if height_adj > 0.0 {
+            height_adj
+        } else {
+            f64::from(enum_scroll.height())
+        };
+        let state = self.state.borrow();
+        let max_page_width = state
+            .page_sizes
+            .iter()
+            .map(|(width, _)| *width)
+            .fold(0.0_f64, f64::max);
+        let max_page_height = state
+            .page_sizes
+            .iter()
+            .map(|(_, height)| *height)
+            .fold(0.0_f64, f64::max);
+        fit_page_zoom(
+            viewport_width,
+            viewport_height,
+            max_page_width,
+            max_page_height,
+        )
+    }
+
+    fn set_manual_fit(&mut self, fit_width: bool, fit_page: bool) {
+        self.fit_width = fit_width;
+        self.fit_page = fit_page;
+        self.settings.update(|settings| {
+            settings.pdf_fit_width = fit_width;
+            settings.pdf_fit_page = fit_page;
+        });
+    }
+
+    fn sync_current_page(&mut self) {
+        let Some(scrolled) = &self.scroll else {
+            return;
+        };
+        let scroll_top = scrolled.vadjustment().value();
+        let page = {
+            let state = self.state.borrow();
+            current_page_for_scroll(&state.page_sizes, state.zoom, scroll_top)
+        };
+        if page != self.current_page {
+            self.current_page = page;
+            self.sync_page_entry();
+        }
+    }
+
+    fn sync_page_entry(&self) {
+        if let Some(entry) = &self.page_entry {
+            entry.set_text(&self.current_page.max(1).to_string());
+        }
+    }
+
     fn set_zoom(&mut self, zoom: f64) {
         self.set_zoom_internal(zoom, true, ZOOM_RENDER_DELAY_MS);
     }
@@ -1736,6 +2055,58 @@ mod tests {
         assert_eq!(fit_width_zoom(0.0, 612.0), None);
         assert_eq!(fit_width_zoom(916.0, 0.0), None);
         assert_eq!(fit_width_zoom(f64::NAN, 612.0), None);
+    }
+
+    #[test]
+    fn fit_page_zoom_uses_the_most_restrictive_dimension() {
+        let width_limited = fit_page_zoom(816.0, 1200.0, 816.0, 1056.0).unwrap();
+        assert!(
+            (width_limited - (816.0 - CANVAS_PAD * 2.0 - FIT_WIDTH_SCROLLBAR_GUARD) / 816.0).abs()
+                < 1e-9
+        );
+        let height_limited = fit_page_zoom(1200.0, 840.0, 816.0, 1056.0).unwrap();
+        assert!(
+            (height_limited - (840.0 - CANVAS_PAD * 2.0 - FIT_WIDTH_SCROLLBAR_GUARD) / 1056.0)
+                .abs()
+                < 1e-9
+        );
+        assert_eq!(fit_page_zoom(0.0, 800.0, 612.0, 792.0), None);
+        assert_eq!(fit_page_zoom(800.0, 0.0, 612.0, 792.0), None);
+    }
+
+    #[test]
+    fn zoom_by_steps_clamps_and_handles_invalid_input() {
+        assert!((zoom_by_steps(1.0, 1.0) - (1.0 + ZOOM_STEP)).abs() < 1e-9);
+        assert_eq!(zoom_by_steps(1.0, 1000.0), MAX_ZOOM);
+        assert_eq!(zoom_by_steps(1.0, -1000.0), MIN_ZOOM);
+        assert_eq!(zoom_by_steps(1.2, f64::NAN), 1.2);
+    }
+
+    #[test]
+    fn anchored_zoom_keeps_pointer_on_the_same_page_point() {
+        let pages = [(612.0, 792.0), (612.0, 792.0)];
+        let old_zoom = 1.0;
+        let new_zoom = 2.0;
+        let scroll_top = 100.0;
+        let pointer_y = 500.0;
+        let new_scroll =
+            anchored_zoom_scroll(&pages, old_zoom, new_zoom, scroll_top, pointer_y).unwrap();
+        let old_anchor = compute_scroll_anchor(&pages, old_zoom, pointer_y);
+        let new_pointer_y = scroll_offset_for_anchor(&pages, new_zoom, old_anchor);
+        let new_visual_pointer = new_pointer_y - new_scroll;
+        assert!((new_visual_pointer - (pointer_y - scroll_top)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn page_scroll_offset_and_current_page_roundtrip() {
+        let pages = [(612.0, 792.0), (612.0, 792.0), (612.0, 792.0)];
+        let offset = page_scroll_offset(&pages, 1.0, 2);
+        assert!((offset - (CANVAS_PAD + 792.0 + PAGE_GAP)).abs() < 1e-9);
+        assert_eq!(current_page_for_scroll(&pages, 1.0, offset), 2);
+        assert_eq!(
+            page_scroll_offset(&pages, 1.0, 99),
+            page_scroll_offset(&pages, 1.0, 3)
+        );
     }
 
     #[test]

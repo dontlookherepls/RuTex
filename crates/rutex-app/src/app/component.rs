@@ -359,22 +359,28 @@ impl Component for App {
                         set_halign: gtk::Align::Center,
                         set_valign: gtk::Align::Center,
 
+                        gtk::Spinner {
+                            #[watch]
+                            set_spinning: model.is_compiling,
+                            #[watch]
+                            set_visible: model.is_compiling,
+                            set_size_request: (16, 16),
+                            set_valign: gtk::Align::Center,
+                        },
+
                         gtk::Image {
                             #[watch]
-                            set_icon_name: Some(if model.is_compiling {
-                                "media-playback-stop-symbolic"
-                            } else {
-                                "media-playback-start-symbolic"
-                            }),
+                            set_visible: !model.is_compiling,
+                            set_icon_name: Some("media-playback-start-symbolic"),
                             set_pixel_size: 16,
                         },
 
                         gtk::Label {
                             #[watch]
                             set_label: &if model.is_compiling {
-                                tr("cancel")
+                                tr("Cancel compilation")
                             } else {
-                                tr("compile")
+                                tr("Compile")
                             },
                         },
                     },
@@ -605,6 +611,76 @@ impl Component for App {
         });
         actions.add_action(&compile_action);
 
+        let pdf_zoom_in_action = gio::SimpleAction::new("pdf-zoom-in", None);
+        let pdf_zoom_in_sender = sender.clone();
+        pdf_zoom_in_action.connect_activate(move |_, _| {
+            pdf_zoom_in_sender.send_or_ignore(AppMsg::PdfZoomIn);
+        });
+        actions.add_action(&pdf_zoom_in_action);
+
+        let pdf_zoom_out_action = gio::SimpleAction::new("pdf-zoom-out", None);
+        let pdf_zoom_out_sender = sender.clone();
+        pdf_zoom_out_action.connect_activate(move |_, _| {
+            pdf_zoom_out_sender.send_or_ignore(AppMsg::PdfZoomOut);
+        });
+        actions.add_action(&pdf_zoom_out_action);
+
+        let pdf_zoom_reset_action = gio::SimpleAction::new("pdf-zoom-reset", None);
+        let pdf_zoom_reset_sender = sender.clone();
+        pdf_zoom_reset_action.connect_activate(move |_, _| {
+            pdf_zoom_reset_sender.send_or_ignore(AppMsg::PdfZoomReset);
+        });
+        actions.add_action(&pdf_zoom_reset_action);
+
+        let pdf_fit_width_action = gio::SimpleAction::new("pdf-fit-width", None);
+        let pdf_fit_width_sender = sender.clone();
+        pdf_fit_width_action.connect_activate(move |_, _| {
+            pdf_fit_width_sender.send_or_ignore(AppMsg::PdfFitWidth);
+        });
+        actions.add_action(&pdf_fit_width_action);
+
+        let pdf_fit_page_action = gio::SimpleAction::new("pdf-fit-page", None);
+        let pdf_fit_page_sender = sender.clone();
+        pdf_fit_page_action.connect_activate(move |_, _| {
+            pdf_fit_page_sender.send_or_ignore(AppMsg::PdfFitPage);
+        });
+        actions.add_action(&pdf_fit_page_action);
+
+        let set_main_document_action = gio::SimpleAction::new("set-main-document", None);
+        let set_main_document_sender = sender.clone();
+        set_main_document_action.connect_activate(move |_, _| {
+            set_main_document_sender.send_or_ignore(AppMsg::SetMainDocument);
+        });
+        actions.add_action(&set_main_document_action);
+
+        let clear_main_document_action = gio::SimpleAction::new("clear-main-document", None);
+        let clear_main_document_sender = sender.clone();
+        clear_main_document_action.connect_activate(move |_, _| {
+            clear_main_document_sender.send_or_ignore(AppMsg::ClearMainDocument);
+        });
+        actions.add_action(&clear_main_document_action);
+
+        let toggle_bold_action = gio::SimpleAction::new("toggle-bold", None);
+        let toggle_bold_sender = sender.clone();
+        toggle_bold_action.connect_activate(move |_, _| {
+            toggle_bold_sender.send_or_ignore(AppMsg::ToggleBold);
+        });
+        actions.add_action(&toggle_bold_action);
+
+        let toggle_italic_action = gio::SimpleAction::new("toggle-italic", None);
+        let toggle_italic_sender = sender.clone();
+        toggle_italic_action.connect_activate(move |_, _| {
+            toggle_italic_sender.send_or_ignore(AppMsg::ToggleItalic);
+        });
+        actions.add_action(&toggle_italic_action);
+
+        let toggle_underline_action = gio::SimpleAction::new("toggle-underline", None);
+        let toggle_underline_sender = sender.clone();
+        toggle_underline_action.connect_activate(move |_, _| {
+            toggle_underline_sender.send_or_ignore(AppMsg::ToggleUnderline);
+        });
+        actions.add_action(&toggle_underline_action);
+
         let open_pdf_action = gio::SimpleAction::new("open-pdf", None);
         let open_pdf_sender = sender.clone();
         open_pdf_action.connect_activate(move |_, _| {
@@ -718,6 +794,12 @@ impl Component for App {
         app.set_accels_for_action("win.find", &["<Primary>f"]);
         app.set_accels_for_action("win.save-as", &["<Primary><Shift>s"]);
         app.set_accels_for_action("win.compile", &["<Primary>b", "F5"]);
+        app.set_accels_for_action("win.pdf-zoom-in", &["<Primary>plus", "<Primary>equal"]);
+        app.set_accels_for_action("win.pdf-zoom-out", &["<Primary>minus"]);
+        app.set_accels_for_action("win.pdf-zoom-reset", &["<Primary>0"]);
+        app.set_accels_for_action("win.toggle-bold", &["<Primary><Alt>b"]);
+        app.set_accels_for_action("win.toggle-italic", &["<Primary><Alt>i"]);
+        app.set_accels_for_action("win.toggle-underline", &["<Primary><Alt>u"]);
         app.set_accels_for_action("win.toggle-sidebar", &["<Primary><Shift>e"]);
         app.set_accels_for_action("win.toggle-source-control", &["<Primary><Shift>g"]);
         app.set_accels_for_action("win.synctex-forward", &["<Primary><Shift>j"]);
@@ -810,8 +892,10 @@ impl Component for App {
             project_index_cancel: None,
             pdf_preview,
             current_file: None,
+            current_file_key: None,
             file_stamp: None,
             is_dirty: false,
+            pdf_stale: false,
             close_dirty,
             allow_close,
             is_compiling: false,
@@ -849,6 +933,7 @@ impl Component for App {
             log_revealer,
             compile_after_save: false,
             compile_cancel: None,
+            compile_master: None,
             write_worker: Rc::new(RefCell::new(WriteWorker::new())),
             pending_saves: Default::default(),
             content_revision,
@@ -1196,6 +1281,9 @@ impl Component for App {
             AppMsg::ModifiedChanged(dirty) => {
                 self.is_dirty = dirty;
                 self.close_dirty.set(dirty);
+                if dirty {
+                    self.set_pdf_stale(true);
+                }
                 if !dirty && self.source_control_visible {
                     self.schedule_git_refresh(&sender);
                 }
@@ -1409,9 +1497,8 @@ impl Component for App {
                 self.start_auto_save(&sender, root);
             }
             AppMsg::OpenLogLine(line) => {
-                if let Some(diagnostic) =
-                    parse_latex_diagnostic_with_fallback(&line, self.current_file.as_ref())
-                {
+                let fallback = self.compile_master.as_ref().or(self.current_file.as_ref());
+                if let Some(diagnostic) = parse_latex_diagnostic_with_fallback(&line, fallback) {
                     self.open_diagnostic(diagnostic, &sender, root);
                 }
             }
@@ -1472,6 +1559,9 @@ impl Component for App {
                     settings.last_cursor_line = line.max(1).min(i32::MAX as usize) as i32;
                     settings.last_cursor_col = col.max(1).min(i32::MAX as usize) as i32;
                 });
+                if self.pending_open.is_none() {
+                    self.store_current_cursor(line, col);
+                }
             }
             AppMsg::FileDialogFinished => {
                 self.file_dialog = None;
@@ -1858,7 +1948,7 @@ impl Component for App {
                 self.handle_write_finished(outcome, &sender, root);
             }
             AppMsg::Compile => {
-                let Some(tex_file) = self.current_file.clone() else {
+                let Some(source_file) = self.current_file.clone() else {
                     self.compile_after_save = true;
                     self.status_text = tr("Save file before compiling…");
                     sender.send_or_ignore(AppMsg::SaveAsDialog);
@@ -1875,7 +1965,7 @@ impl Component for App {
 
                 if self.is_dirty {
                     let request = ExplicitSaveRequest {
-                        path: tex_file,
+                        path: source_file,
                         remember_recent: false,
                         pending_action: None,
                         compile_after_save: true,
@@ -1884,7 +1974,7 @@ impl Component for App {
                     let _ = self.request_explicit_save(request, &sender, root);
                     return;
                 }
-                if let Some(changed) = self.external_changed_path_for(&tex_file) {
+                if let Some(changed) = self.external_changed_path_for(&source_file) {
                     self.show_external_conflict(
                         changed,
                         ExternalConflictIntent::Review,
@@ -1893,7 +1983,44 @@ impl Component for App {
                     );
                     return;
                 }
-                self.start_compile(tex_file, &sender);
+                let target = self.compile_target_for(&source_file);
+                self.start_compile(target, &sender);
+            }
+            AppMsg::PdfZoomIn => {
+                self.pdf_preview.emit(PdfPreviewMsg::ZoomIn);
+            }
+            AppMsg::PdfZoomOut => {
+                self.pdf_preview.emit(PdfPreviewMsg::ZoomOut);
+            }
+            AppMsg::PdfZoomReset => {
+                self.pdf_preview.emit(PdfPreviewMsg::ZoomReset);
+            }
+            AppMsg::PdfFitWidth => {
+                self.pdf_preview.emit(PdfPreviewMsg::ZoomFitWidth);
+            }
+            AppMsg::PdfFitPage => {
+                self.pdf_preview.emit(PdfPreviewMsg::ZoomFitPage);
+            }
+            AppMsg::SetMainDocument => {
+                self.use_current_as_main_document();
+            }
+            AppMsg::ClearMainDocument => {
+                self.clear_main_document();
+            }
+            AppMsg::ToggleBold => {
+                if let Some(toolbar) = &self.selection_toolbar {
+                    toolbar.toggle_bold();
+                }
+            }
+            AppMsg::ToggleItalic => {
+                if let Some(toolbar) = &self.selection_toolbar {
+                    toolbar.toggle_italic();
+                }
+            }
+            AppMsg::ToggleUnderline => {
+                if let Some(toolbar) = &self.selection_toolbar {
+                    toolbar.toggle_underline();
+                }
             }
             AppMsg::ToggleSourceControl => {
                 if self.source_control_visible {
@@ -2003,6 +2130,7 @@ impl Component for App {
                 }
                 self.is_compiling = false;
                 self.compile_cancel = None;
+                self.primary_menu.set_compiling(false);
                 self.status_text = if cancelled {
                     tr("Compilation cancelled")
                 } else if success {
@@ -2023,6 +2151,9 @@ impl Component for App {
 
                 if let Some(pdf_path) = pdf_path {
                     self.pdf_preview.emit(PdfPreviewMsg::Load(pdf_path));
+                }
+                if !cancelled {
+                    self.set_pdf_stale(!success || self.is_dirty);
                 }
 
                 // Notify via GNOME / Notification portal when the window is unfocused.
@@ -2063,7 +2194,7 @@ impl Component for App {
                 let current_pdf = self
                     .current_file
                     .as_ref()
-                    .map(|path| path.with_extension("pdf"));
+                    .map(|path| self.master_document_for(path).with_extension("pdf"));
                 if current_pdf.as_deref() != Some(pdf_path.as_path()) {
                     return;
                 }

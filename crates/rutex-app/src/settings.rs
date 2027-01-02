@@ -19,6 +19,7 @@ pub const MAX_PDF_ZOOM: f64 = 4.0;
 pub const DEFAULT_PDF_ZOOM: f64 = 1.25;
 
 pub const MAX_RECENT_FILES: usize = 8;
+pub const MAX_CURSOR_POSITIONS: usize = 50;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AppSettings {
@@ -31,6 +32,7 @@ pub struct AppSettings {
     pub spell_check_english: bool,
     pub pdf_zoom: f64,
     pub pdf_fit_width: bool,
+    pub pdf_fit_page: bool,
     pub paned_position: i32,
     pub window_width: i32,
     pub window_height: i32,
@@ -40,6 +42,8 @@ pub struct AppSettings {
     pub last_file: String,
     pub last_folder: String,
     pub recent_files: Vec<String>,
+    pub main_document: String,
+    pub cursor_positions: Vec<(String, i32, i32)>,
 }
 
 impl AppSettings {
@@ -54,6 +58,7 @@ impl AppSettings {
             spell_check_english: true,
             pdf_zoom: DEFAULT_PDF_ZOOM,
             pdf_fit_width: true,
+            pdf_fit_page: false,
             paned_position: 0,
             window_width: 1100,
             window_height: 720,
@@ -63,7 +68,36 @@ impl AppSettings {
             last_file: String::new(),
             last_folder: String::new(),
             recent_files: Vec::new(),
+            main_document: String::new(),
+            cursor_positions: Vec::new(),
         }
+    }
+
+    pub fn cursor_position(&self, path: &str) -> Option<(usize, usize)> {
+        self.cursor_positions
+            .iter()
+            .find(|(stored, _, _)| stored == path)
+            .map(|(_, line, column)| ((*line).max(1) as usize, (*column).max(1) as usize))
+    }
+
+    pub fn set_cursor_position(&mut self, path: &str, line: usize, column: usize) {
+        if path.is_empty() {
+            return;
+        }
+        let line = line.clamp(1, i32::MAX as usize) as i32;
+        let column = column.clamp(1, i32::MAX as usize) as i32;
+        if let Some(first) = self.cursor_positions.first_mut()
+            && first.0 == path
+        {
+            first.1 = line;
+            first.2 = column;
+            return;
+        }
+        self.cursor_positions
+            .retain(|(stored, _, _)| stored != path);
+        self.cursor_positions
+            .insert(0, (path.to_string(), line, column));
+        self.cursor_positions.truncate(MAX_CURSOR_POSITIONS);
     }
 
     pub fn parse(text: &str, default_dark_editor: bool) -> Self {
@@ -125,6 +159,11 @@ impl AppSettings {
                         settings.pdf_fit_width = parsed;
                     }
                 }
+                "pdf_fit_page" => {
+                    if let Ok(parsed) = value.parse::<bool>() {
+                        settings.pdf_fit_page = parsed;
+                    }
+                }
                 "paned_position" => {
                     if let Ok(parsed) = value.parse::<i32>()
                         && parsed >= 0
@@ -178,6 +217,27 @@ impl AppSettings {
                 {
                     settings.recent_files.push(value.to_string());
                 }
+                "main_document" => {
+                    settings.main_document = value.to_string();
+                }
+                "cursor_position" if settings.cursor_positions.len() < MAX_CURSOR_POSITIONS => {
+                    let mut parts = value.splitn(3, ':');
+                    let line = parts.next().and_then(|part| part.parse::<i32>().ok());
+                    let column = parts.next().and_then(|part| part.parse::<i32>().ok());
+                    let path = parts.next().filter(|path| !path.is_empty());
+                    if let (Some(line), Some(column), Some(path)) = (line, column, path)
+                        && line > 0
+                        && column > 0
+                        && !settings
+                            .cursor_positions
+                            .iter()
+                            .any(|(stored, _, _)| stored == path)
+                    {
+                        settings
+                            .cursor_positions
+                            .push((path.to_string(), line, column));
+                    }
+                }
                 _ => {}
             }
         }
@@ -186,7 +246,7 @@ impl AppSettings {
 
     pub fn serialize(&self) -> String {
         let mut text = format!(
-            "dark_editor={}\nword_wrap={}\nmatch_theme={}\ncompile_on_save={}\nspell_check_enabled={}\nspell_check_italian={}\nspell_check_english={}\npdf_zoom={:.4}\npdf_fit_width={}\npaned_position={}\nwindow_width={}\nwindow_height={}\nwindow_maximized={}\nlast_cursor_line={}\nlast_cursor_col={}\nlast_file={}\nlast_folder={}\n",
+            "dark_editor={}\nword_wrap={}\nmatch_theme={}\ncompile_on_save={}\nspell_check_enabled={}\nspell_check_italian={}\nspell_check_english={}\npdf_zoom={:.4}\npdf_fit_width={}\npdf_fit_page={}\npaned_position={}\nwindow_width={}\nwindow_height={}\nwindow_maximized={}\nlast_cursor_line={}\nlast_cursor_col={}\nlast_file={}\nlast_folder={}\nmain_document={}\n",
             self.dark_editor,
             self.word_wrap,
             self.match_theme,
@@ -196,6 +256,7 @@ impl AppSettings {
             self.spell_check_english,
             self.pdf_zoom.clamp(MIN_PDF_ZOOM, MAX_PDF_ZOOM),
             self.pdf_fit_width,
+            self.pdf_fit_page,
             self.paned_position.max(0),
             self.window_width.max(320),
             self.window_height.max(240),
@@ -204,10 +265,21 @@ impl AppSettings {
             self.last_cursor_col.max(1),
             self.last_file.replace('\n', " "),
             self.last_folder.replace('\n', " "),
+            self.main_document.replace(['\n', '\r'], " "),
         );
         for recent in self.recent_files.iter().take(MAX_RECENT_FILES) {
             text.push_str("recent_file=");
-            text.push_str(&recent.replace('\n', " "));
+            text.push_str(&recent.replace(['\n', '\r'], " "));
+            text.push('\n');
+        }
+        for (path, line, column) in self.cursor_positions.iter().take(MAX_CURSOR_POSITIONS) {
+            text.push_str("cursor_position=");
+            text.push_str(&format!(
+                "{}:{}:{}",
+                (*line).max(1),
+                (*column).max(1),
+                path.replace(['\n', '\r'], " ")
+            ));
             text.push('\n');
         }
         text
@@ -391,6 +463,7 @@ mod tests {
             spell_check_english: false,
             pdf_zoom: 1.75,
             pdf_fit_width: false,
+            pdf_fit_page: true,
             paned_position: 420,
             window_width: 1400,
             window_height: 900,
@@ -400,6 +473,11 @@ mod tests {
             last_file: "/tmp/test.tex".to_string(),
             last_folder: "/tmp".to_string(),
             recent_files: vec!["/tmp/a.tex".to_string(), "/tmp/b.tex".to_string()],
+            main_document: "/tmp/main.tex".to_string(),
+            cursor_positions: vec![
+                ("/tmp/a.tex".to_string(), 12, 3),
+                ("/tmp/b.tex".to_string(), 4, 1),
+            ],
         };
         let parsed = AppSettings::parse(&settings.serialize(), false);
         assert_eq!(parsed.dark_editor, settings.dark_editor);
@@ -411,6 +489,7 @@ mod tests {
         assert_eq!(parsed.spell_check_english, settings.spell_check_english);
         assert!((parsed.pdf_zoom - settings.pdf_zoom).abs() < 0.001);
         assert_eq!(parsed.pdf_fit_width, settings.pdf_fit_width);
+        assert_eq!(parsed.pdf_fit_page, settings.pdf_fit_page);
         assert_eq!(parsed.paned_position, settings.paned_position);
         assert_eq!(parsed.window_width, settings.window_width);
         assert_eq!(parsed.window_height, settings.window_height);
@@ -420,6 +499,26 @@ mod tests {
         assert_eq!(parsed.last_file, settings.last_file);
         assert_eq!(parsed.last_folder, settings.last_folder);
         assert_eq!(parsed.recent_files, settings.recent_files);
+        assert_eq!(parsed.main_document, settings.main_document);
+        assert_eq!(parsed.cursor_positions, settings.cursor_positions);
+    }
+
+    #[test]
+    fn cursor_positions_are_limited_and_deduplicated() {
+        let mut settings = AppSettings::default_with_dark(false);
+        for index in 0..(MAX_CURSOR_POSITIONS + 5) {
+            settings.set_cursor_position(&format!("/tmp/file-{index}.tex"), index + 1, 2);
+        }
+        assert_eq!(settings.cursor_positions.len(), MAX_CURSOR_POSITIONS);
+        assert_eq!(settings.cursor_position("/tmp/file-54.tex"), Some((55, 2)));
+        settings.set_cursor_position("/tmp/file-54.tex", 9, 7);
+        assert_eq!(settings.cursor_positions.len(), MAX_CURSOR_POSITIONS);
+        assert_eq!(
+            settings.cursor_positions[0],
+            ("/tmp/file-54.tex".to_string(), 9, 7)
+        );
+        let parsed = AppSettings::parse(&settings.serialize(), false);
+        assert_eq!(parsed.cursor_positions, settings.cursor_positions);
     }
 
     #[test]

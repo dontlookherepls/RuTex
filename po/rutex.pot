@@ -93,6 +93,9 @@ msgstr ""
 msgid "Cannot open binary file as text"
 msgstr ""
 
+msgid "Case sensitive"
+msgstr ""
+
 msgid "Check Italian and English prose while ignoring LaTeX syntax."
 msgstr ""
 
@@ -317,7 +320,7 @@ msgstr ""
 msgid "Find in document"
 msgstr ""
 
-msgid "Find in document (3+ characters)"
+msgid "Fit PDF to Page"
 msgstr ""
 
 msgid "Fit PDF to Width"
@@ -350,6 +353,9 @@ msgid "Git operation timed out"
 msgstr ""
 
 msgid "Go to PDF (SyncTeX)"
+msgstr ""
+
+msgid "Go to page"
 msgstr ""
 
 msgid "Hide PDF Files"
@@ -395,6 +401,9 @@ msgid "Ln"
 msgstr ""
 
 msgid "Main Menu"
+msgstr ""
+
+msgid "Main document:"
 msgstr ""
 
 msgid "Manage…"
@@ -509,6 +518,9 @@ msgid "Overwrite Anyway"
 msgstr ""
 
 msgid "PDF Preview"
+msgstr ""
+
+msgid "PDF not up to date"
 msgstr ""
 
 msgid "Paste"
@@ -654,6 +666,9 @@ msgstr ""
 msgid "Save the document before using SyncTeX"
 msgstr ""
 
+msgid "Save the file before choosing it as main document"
+msgstr ""
+
 msgid "Saved"
 msgstr ""
 
@@ -673,6 +688,9 @@ msgid "Select the files to include in the commit and push:"
 msgstr ""
 
 msgid "Selection"
+msgstr ""
+
+msgid "Set Current File as Main Document"
 msgstr ""
 
 msgid "Settings"
@@ -749,13 +767,22 @@ msgstr ""
 msgid "Toggle Terminal"
 msgstr ""
 
+msgid "Toggle bold (\\textbf{…})"
+msgstr ""
+
 msgid "Toggle document outline"
+msgstr ""
+
+msgid "Toggle italic (\\textit{…})"
 msgstr ""
 
 msgid "Toggle project files"
 msgstr ""
 
 msgid "Toggle source control"
+msgstr ""
+
+msgid "Toggle underline (\\underline{…})"
 msgstr ""
 
 msgid "Toggle word wrap"
@@ -787,6 +814,9 @@ msgstr ""
 msgid "Up to date with"
 msgstr ""
 
+msgid "Use Automatic Main Document"
+msgstr ""
+
 msgid "Use the English (en_US) dictionary."
 msgstr ""
 
@@ -799,10 +829,16 @@ msgstr ""
 msgid "Username (optional)"
 msgstr ""
 
+msgid "Using automatic main document"
+msgstr ""
+
 msgid "View"
 msgstr ""
 
 msgid "View or remove words you added."
+msgstr ""
+
+msgid "Whole word"
 msgstr ""
 
 msgid "Word wrap"
@@ -817,15 +853,6 @@ msgstr ""
 msgid "Wrap selection in \\href{URL}{…}"
 msgstr ""
 
-msgid "Wrap selection in \\textbf{…}"
-msgstr ""
-
-msgid "Wrap selection in \\textit{…}"
-msgstr ""
-
-msgid "Wrap selection in \\underline{…}"
-msgstr ""
-
 msgid "Your personal dictionary is empty."
 msgstr ""
 
@@ -833,6 +860,9 @@ msgid "Zoom In"
 msgstr ""
 
 msgid "Zoom Out"
+msgstr ""
+
+msgid "Zoom to 100%"
 msgstr ""
 
 msgid "ahead,"
@@ -844,13 +874,7 @@ msgstr ""
 msgid "behind"
 msgstr ""
 
-msgid "cancel"
-msgstr ""
-
 msgid "citation"
-msgstr ""
-
-msgid "compile"
 msgstr ""
 
 msgid "detached HEAD"
