@@ -855,7 +855,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "rutex-app"
-version = "0.2.6-alpha"
+version = "0.2.7-alpha"
 dependencies = [
  "cairo-rs 0.22.11",
  "gtk4",
@@ -870,7 +870,7 @@ dependencies = [
 
 [[package]]
 name = "rutex-compiler"
-version = "0.2.6-alpha"
+version = "0.2.7-alpha"
 dependencies = [
  "thiserror",
  "tokio",
@@ -878,7 +878,7 @@ dependencies = [
 
 [[package]]
 name = "rutex-git"
-version = "0.2.6-alpha"
+version = "0.2.7-alpha"
 dependencies = [
  "thiserror",
 ]

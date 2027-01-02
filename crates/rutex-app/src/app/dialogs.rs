@@ -102,7 +102,7 @@ pub(super) fn build_about_dialog() -> adw::AboutDialog {
     dialog.set_license_type(gtk::License::Gpl30);
     dialog.set_release_notes_version(APP_VERSION);
     let release_notes = gtk::glib::markup_escape_text(&tr(
-        "Added document outline with LaTeX formatting, project label and citation completion, word and character count, keyboard shortcuts dialog, compile on save, drag and drop file/folder opening, and Adwaita refinements.",
+        "Added New Document (Ctrl+N), improved find bar and LaTeX completion, master document detection with cache, per-file cursor restore and recent files, PDF zoom/fit/page navigation with stale badge, outline hierarchy with active tracking, wider accessible editor split with resize actions, Adwaita UI refinements, expanded bundled TeX packages, and keyboard, recovery and performance fixes.",
     ));
     dialog.set_release_notes(&format!("<p>{release_notes}</p>"));
     dialog

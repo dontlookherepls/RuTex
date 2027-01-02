@@ -80,7 +80,7 @@
 
         commonArgs = {
           pname = "rutex";
-          version = "0.2.6-alpha";
+          version = "0.2.7-alpha";
           src = self;
           strictDeps = true;
 

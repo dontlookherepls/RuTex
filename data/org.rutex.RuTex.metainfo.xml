@@ -21,6 +21,11 @@
     <display_length compare="ge">360</display_length>
   </requires>
   <releases>
+    <release version="0.2.7-alpha" date="2027-01-02" type="development">
+      <description>
+        <p>Added New Document (Ctrl+N), improved find bar and LaTeX completion, master document detection with cache, per-file cursor restore and recent files, PDF zoom/fit/page navigation with stale badge, outline hierarchy with active tracking, wider accessible editor split with resize actions, Adwaita UI refinements, expanded bundled TeX packages, and keyboard, recovery and performance fixes.</p>
+      </description>
+    </release>
     <release version="0.2.6-alpha" date="2027-01-01" type="development">
       <description>
         <p>Added document outline with LaTeX formatting, project label and citation completion, word and character count, keyboard shortcuts dialog, compile on save, drag and drop file/folder opening, and Adwaita refinements.</p>
