@@ -24,7 +24,8 @@ struct CaretState {
     has_position: bool,
     enabled: bool,
     blink_on: bool,
-    blink_source: Option<glib::SourceId>,
+    blink_generation: u64,
+    blink_running: bool,
     tick: Option<gtk::TickCallbackId>,
     last_frame: i64,
 }
@@ -43,7 +44,8 @@ impl CaretState {
             has_position: false,
             enabled: false,
             blink_on: true,
-            blink_source: None,
+            blink_generation: 0,
+            blink_running: false,
             tick: None,
             last_frame: 0,
         }
@@ -124,6 +126,12 @@ fn place_caret_canvas(
     was_hidden || height_changed
 }
 
+fn stop_caret_blink(caret: &mut CaretState) {
+    caret.blink_generation = caret.blink_generation.wrapping_add(1);
+    caret.blink_running = false;
+    caret.blink_on = true;
+}
+
 fn reset_caret_blink(
     state: &Rc<RefCell<CaretState>>,
     canvas: &gtk::DrawingArea,
@@ -132,25 +140,25 @@ fn reset_caret_blink(
 ) {
     caret.blink_on = true;
     if !caret.enabled {
-        if let Some(source) = caret.blink_source.take() {
-            source.remove();
-        }
+        stop_caret_blink(caret);
         return;
     }
-    if caret.blink_source.is_some() && !restart {
+    if caret.blink_running && !restart {
         return;
     }
-    if let Some(source) = caret.blink_source.take() {
-        source.remove();
-    }
+    caret.blink_generation = caret.blink_generation.wrapping_add(1);
+    let generation = caret.blink_generation;
+    caret.blink_running = true;
 
     let timer_state = Rc::clone(state);
     let timer_canvas = canvas.clone();
-    let source = glib::timeout_add_local(Duration::from_millis(CARET_BLINK_MS), move || {
+    glib::timeout_add_local(Duration::from_millis(CARET_BLINK_MS), move || {
         let keep_running = {
             let mut caret = timer_state.borrow_mut();
-            if !caret.enabled {
-                caret.blink_source = None;
+            if !caret.enabled || caret.blink_generation != generation {
+                if caret.blink_generation == generation {
+                    caret.blink_running = false;
+                }
                 false
             } else {
                 if caret.tick.is_none() {
@@ -167,7 +175,6 @@ fn reset_caret_blink(
             glib::ControlFlow::Break
         }
     });
-    caret.blink_source = Some(source);
 }
 
 fn start_caret_animation(
@@ -257,11 +264,8 @@ fn refresh_caret(
         if let Some(tick) = caret.tick.take() {
             tick.remove();
         }
-        if let Some(source) = caret.blink_source.take() {
-            source.remove();
-        }
+        stop_caret_blink(&mut caret);
         caret.has_position = false;
-        caret.blink_on = true;
         drop(caret);
         caret_canvas.set_visible(false);
         return;

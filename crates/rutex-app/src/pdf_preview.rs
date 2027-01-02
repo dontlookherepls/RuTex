@@ -8,6 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use crate::i18n::tr;
+use crate::safe_send::SafeSender;
 use crate::settings::{MAX_PDF_ZOOM, MIN_PDF_ZOOM, SettingsStore};
 
 use cairo::{Context as RenderContext, Format as RenderFormat, ImageSurface as RenderImageSurface};
@@ -668,7 +669,7 @@ fn ensure_worker_poll(state_rc: &Rc<RefCell<RenderState>>) {
         if !forwarded.is_empty() {
             let sender = poll_state.borrow().sender.clone();
             for message in forwarded {
-                sender.input(message);
+                sender.send_or_ignore(message);
             }
         }
 
@@ -839,7 +840,8 @@ pub struct PdfPreview {
     error_message: Option<String>,
     pending_load: Option<PendingLoad>,
     pending_synctex: Option<(PathBuf, usize, f64, f64)>,
-    resize_debounce: Option<glib::SourceId>,
+    resize_generation: u64,
+    resize_pending: bool,
     viewport_resize_deferred: bool,
     pending_viewport_resize: bool,
     settings: SettingsStore,
@@ -875,7 +877,7 @@ pub enum PdfPreviewMsg {
     ZoomOut,
     ZoomFitWidth,
     ViewportResized,
-    ViewportResizeSettled,
+    ViewportResizeSettled(u64),
     SetViewportResizeDeferred(bool),
     SetThemeMatch(bool),
     OpenExternal,
@@ -1234,7 +1236,8 @@ impl SimpleComponent for PdfPreview {
             error_message: None,
             pending_load: None,
             pending_synctex: None,
-            resize_debounce: None,
+            resize_generation: 0,
+            resize_pending: false,
             viewport_resize_deferred: false,
             pending_viewport_resize: false,
             settings,
@@ -1262,11 +1265,11 @@ impl SimpleComponent for PdfPreview {
             scrolled
                 .hadjustment()
                 .connect_notify_local(Some("page-size"), move |_, _| {
-                    resize_sender.input(PdfPreviewMsg::ViewportResized);
+                    resize_sender.send_or_ignore(PdfPreviewMsg::ViewportResized);
                 });
             let resize_sender = sender.clone();
             scrolled.connect_notify_local(Some("width"), move |_, _| {
-                resize_sender.input(PdfPreviewMsg::ViewportResized);
+                resize_sender.send_or_ignore(PdfPreviewMsg::ViewportResized);
             });
         }
         stack.set_visible_child_name("empty");
@@ -1344,9 +1347,7 @@ impl SimpleComponent for PdfPreview {
                 }
                 if self.viewport_resize_deferred {
                     self.pending_viewport_resize = true;
-                    if let Some(previous) = self.resize_debounce.take() {
-                        previous.remove();
-                    }
+                    self.cancel_viewport_resize();
                     return;
                 }
                 self.schedule_viewport_resize(&sender);
@@ -1354,7 +1355,8 @@ impl SimpleComponent for PdfPreview {
             PdfPreviewMsg::SetViewportResizeDeferred(deferred) => {
                 self.viewport_resize_deferred = deferred;
                 if deferred {
-                    if self.resize_debounce.take().is_some() {
+                    if self.resize_pending {
+                        self.cancel_viewport_resize();
                         self.pending_viewport_resize = true;
                     }
                 } else if self.pending_viewport_resize {
@@ -1364,8 +1366,11 @@ impl SimpleComponent for PdfPreview {
                     }
                 }
             }
-            PdfPreviewMsg::ViewportResizeSettled => {
-                self.resize_debounce = None;
+            PdfPreviewMsg::ViewportResizeSettled(generation) => {
+                if generation != self.resize_generation {
+                    return;
+                }
+                self.resize_pending = false;
                 if self.viewport_resize_deferred {
                     self.pending_viewport_resize = true;
                     return;
@@ -1412,18 +1417,22 @@ impl SimpleComponent for PdfPreview {
 }
 
 impl PdfPreview {
+    fn cancel_viewport_resize(&mut self) {
+        self.resize_pending = false;
+        self.resize_generation = self.resize_generation.wrapping_add(1);
+    }
+
     fn schedule_viewport_resize(&mut self, sender: &ComponentSender<Self>) {
-        if let Some(previous) = self.resize_debounce.take() {
-            previous.remove();
-        }
+        self.resize_generation = self.resize_generation.wrapping_add(1);
+        let generation = self.resize_generation;
+        self.resize_pending = true;
         let resize_sender = sender.clone();
-        let source = glib::timeout_add_local_once(
+        glib::timeout_add_local_once(
             Duration::from_millis(VIEWPORT_RESIZE_DEBOUNCE_MS),
             move || {
-                resize_sender.input(PdfPreviewMsg::ViewportResizeSettled);
+                resize_sender.send_or_ignore(PdfPreviewMsg::ViewportResizeSettled(generation));
             },
         );
-        self.resize_debounce = Some(source);
     }
 
     fn start_load(&mut self, path: PathBuf) {

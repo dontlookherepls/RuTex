@@ -8,6 +8,7 @@ use relm4::gtk;
 
 use crate::app::{App, AppMsg};
 use crate::i18n::tr;
+use crate::safe_send::SafeSender;
 use crate::spellcheck::SpellOptions;
 
 struct SettingsControls {
@@ -128,7 +129,7 @@ impl ModalHost {
             remove.update_property(&[gtk::accessible::Property::Label(&label)]);
             let sender = self.sender.clone();
             remove.connect_clicked(move |_| {
-                sender.input(AppMsg::RemovePersonalWord(word.clone()));
+                sender.send_or_ignore(AppMsg::RemovePersonalWord(word.clone()));
             });
             row.add_suffix(&remove);
             self.dictionary_group.add(&row);
@@ -175,7 +176,7 @@ fn build_settings_page(
         &tr("Enable dark editor"),
         &tr("Use the dark editor color scheme."),
         updating,
-        move |active| dark_sender.input(AppMsg::SetDarkEditor(active)),
+        move |active| dark_sender.send_or_ignore(AppMsg::SetDarkEditor(active)),
     );
     let wrap_sender = sender.clone();
     let word_wrap = add_switch(
@@ -183,7 +184,7 @@ fn build_settings_page(
         &tr("Word wrap"),
         &tr("Wrap long lines to fit the editor pane."),
         updating,
-        move |active| wrap_sender.input(AppMsg::SetWordWrap(active)),
+        move |active| wrap_sender.send_or_ignore(AppMsg::SetWordWrap(active)),
     );
 
     let appearance = adw::PreferencesGroup::builder()
@@ -196,7 +197,7 @@ fn build_settings_page(
         &tr("Match GTK colors"),
         &tr("Tint the PDF preview using the current GTK theme colors."),
         updating,
-        move |active| theme_sender.input(AppMsg::SetThemeMatch(active)),
+        move |active| theme_sender.send_or_ignore(AppMsg::SetThemeMatch(active)),
     );
 
     let compilation = adw::PreferencesGroup::builder()
@@ -209,7 +210,7 @@ fn build_settings_page(
         &tr("Compile on save"),
         &tr("Run latexmk after saving the document explicitly."),
         updating,
-        move |active| compile_save_sender.input(AppMsg::SetCompileOnSave(active)),
+        move |active| compile_save_sender.send_or_ignore(AppMsg::SetCompileOnSave(active)),
     );
 
     let spell = adw::PreferencesGroup::builder()
@@ -224,7 +225,7 @@ fn build_settings_page(
         &tr("Enable spell checking"),
         &tr("Underline words not found in the selected dictionaries."),
         updating,
-        move |active| spell_sender.input(AppMsg::SetSpellCheck(active)),
+        move |active| spell_sender.send_or_ignore(AppMsg::SetSpellCheck(active)),
     );
     let italian_sender = sender.clone();
     let italian = add_switch(
@@ -232,7 +233,7 @@ fn build_settings_page(
         &tr("Italiano"),
         &tr("Use the Italian (it_IT) dictionary."),
         updating,
-        move |active| italian_sender.input(AppMsg::SetSpellItalian(active)),
+        move |active| italian_sender.send_or_ignore(AppMsg::SetSpellItalian(active)),
     );
     let english_sender = sender.clone();
     let english = add_switch(
@@ -240,7 +241,7 @@ fn build_settings_page(
         &tr("English"),
         &tr("Use the English (en_US) dictionary."),
         updating,
-        move |active| english_sender.input(AppMsg::SetSpellEnglish(active)),
+        move |active| english_sender.send_or_ignore(AppMsg::SetSpellEnglish(active)),
     );
     let dictionary = adw::ActionRow::builder()
         .title(tr("Manage…"))
@@ -252,7 +253,7 @@ fn build_settings_page(
     dictionary.set_activatable(true);
     let dictionary_sender = sender.clone();
     dictionary.connect_activated(move |_| {
-        dictionary_sender.input(AppMsg::ShowPersonalDictionary);
+        dictionary_sender.send_or_ignore(AppMsg::ShowPersonalDictionary);
     });
     spell.add(&dictionary);
 

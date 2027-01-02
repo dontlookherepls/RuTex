@@ -1,4 +1,4 @@
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -55,7 +55,6 @@ pub fn install_selection_toolbar(
     buffer: &sourceview5::Buffer,
 ) -> SelectionToolbarHandle {
     let toolbar = SelectionToolbar::new(overlay);
-    let timeout_slot: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
     let pressed = Rc::new(Cell::new(false));
     let applying_action = Rc::new(Cell::new(false));
     let suspended = Rc::new(Cell::new(false));
@@ -65,27 +64,20 @@ pub fn install_selection_toolbar(
         let toolbar = toolbar.clone();
         let view = view.downgrade();
         let buffer = buffer.downgrade();
-        let timeout_slot = Rc::clone(&timeout_slot);
         let suspended = Rc::clone(&suspended);
         let sync_generation = Rc::clone(&sync_generation);
         Rc::new(move |delay_ms: u64| {
             if suspended.get() {
                 return;
             }
-            if let Some(previous) = timeout_slot.borrow_mut().take() {
-                previous.remove();
-            }
             let generation = sync_generation.get().wrapping_add(1);
             sync_generation.set(generation);
             let toolbar = toolbar.clone();
             let view = view.clone();
             let buffer = buffer.clone();
-            let timeout_slot = Rc::clone(&timeout_slot);
-            let callback_slot = Rc::clone(&timeout_slot);
             let idle_suspended = Rc::clone(&suspended);
             let idle_generation = Rc::clone(&sync_generation);
-            let source = glib::timeout_add_local_once(Duration::from_millis(delay_ms), move || {
-                callback_slot.borrow_mut().take();
+            glib::timeout_add_local_once(Duration::from_millis(delay_ms), move || {
                 if idle_suspended.get() || idle_generation.get() != generation {
                     return;
                 }
@@ -99,7 +91,6 @@ pub fn install_selection_toolbar(
                     toolbar.sync_selection(&view, &buffer);
                 });
             });
-            *timeout_slot.borrow_mut() = Some(source);
         })
     };
 

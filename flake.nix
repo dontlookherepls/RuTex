@@ -118,6 +118,7 @@
               gappsWrapperArgs+=(
                 --prefix PATH : ${pkgs.lib.makeBinPath [ texlive pkgs.git ]}
                 --set DICPATH ${spellDictPath}
+                --set RUST_BACKTRACE 1
               )
             '';
 

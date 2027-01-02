@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -262,7 +262,7 @@ fn settings_writer_loop(rx: Receiver<String>, path: Option<PathBuf>) {
 #[derive(Clone)]
 pub struct SettingsStore {
     inner: Rc<RefCell<AppSettings>>,
-    save_source: Rc<RefCell<Option<glib::SourceId>>>,
+    save_generation: Rc<Cell<u64>>,
     writer: Rc<SettingsWriter>,
 }
 
@@ -279,7 +279,7 @@ impl SettingsStore {
             .unwrap_or_else(|| AppSettings::default_with_dark(default_dark_editor));
         Self {
             inner: Rc::new(RefCell::new(settings)),
-            save_source: Rc::new(RefCell::new(None)),
+            save_generation: Rc::new(Cell::new(0)),
             writer: SettingsWriter::spawn(path),
         }
     }
@@ -293,25 +293,24 @@ impl SettingsStore {
     }
 
     pub fn save_now(&self) {
-        if let Some(source) = self.save_source.borrow_mut().take() {
-            source.remove();
-        }
+        self.save_generation
+            .set(self.save_generation.get().wrapping_add(1));
         self.writer.submit(self.inner.borrow().serialize());
     }
 
     pub fn schedule_save(&self) {
-        if let Some(source) = self.save_source.borrow_mut().take() {
-            source.remove();
-        }
+        self.save_generation
+            .set(self.save_generation.get().wrapping_add(1));
+        let generation = self.save_generation.get();
         let inner = Rc::clone(&self.inner);
         let writer = Rc::clone(&self.writer);
-        let source_slot = Rc::clone(&self.save_source);
-        let source =
-            glib::timeout_add_local_once(Duration::from_millis(SAVE_DEBOUNCE_MS), move || {
-                source_slot.borrow_mut().take();
-                writer.submit(inner.borrow().serialize());
-            });
-        *self.save_source.borrow_mut() = Some(source);
+        let save_generation = Rc::clone(&self.save_generation);
+        glib::timeout_add_local_once(Duration::from_millis(SAVE_DEBOUNCE_MS), move || {
+            if save_generation.get() != generation {
+                return;
+            }
+            writer.submit(inner.borrow().serialize());
+        });
     }
 }
 

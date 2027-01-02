@@ -11,6 +11,7 @@ use crate::file_load::FileLoadStep;
 use crate::i18n::tr;
 use crate::open_queue::drain_open_files;
 use crate::pdf_preview::PdfPreviewMsg;
+use crate::safe_send::SafeSender;
 use crate::settings;
 use relm4::adw::prelude::*;
 use relm4::{ComponentController, ComponentSender, adw};
@@ -164,7 +165,7 @@ impl App {
     ) {
         match action {
             PendingAction::OpenDialog => self.show_open_dialog(sender, root),
-            PendingAction::OpenFile(path) => sender.input(AppMsg::FileOpened(path)),
+            PendingAction::OpenFile(path) => sender.send_or_ignore(AppMsg::FileOpened(path)),
             PendingAction::CloseWindow => {
                 self.allow_close.set(true);
                 root.close();
@@ -382,7 +383,7 @@ impl App {
                                 );
                             }
                         } else if self.is_dirty {
-                            sender.input(AppMsg::ScheduleAutoSave);
+                            sender.send_or_ignore(AppMsg::ScheduleAutoSave);
                         }
                     }
                     Err(err) => {
@@ -414,13 +415,13 @@ impl App {
                             self.file_mtime = modified;
                             self.status_text = tr("Auto-saved");
                         } else if self.is_dirty {
-                            sender.input(AppMsg::ScheduleAutoSave);
+                            sender.send_or_ignore(AppMsg::ScheduleAutoSave);
                         }
                     }
                     Err(_) => {
                         self.set_status_with_toast(tr("Auto-save failed; recovery snapshot saved"));
                         if self.content_revision.get() != revision {
-                            sender.input(AppMsg::ScheduleAutoSave);
+                            sender.send_or_ignore(AppMsg::ScheduleAutoSave);
                         }
                     }
                 }
@@ -438,7 +439,7 @@ impl App {
                     self.status_text = tr("Recovery snapshot saved");
                 }
                 if self.content_revision.get() != revision && self.is_dirty {
-                    sender.input(AppMsg::ScheduleAutoSave);
+                    sender.send_or_ignore(AppMsg::ScheduleAutoSave);
                 }
             }
         }
@@ -494,9 +495,9 @@ impl App {
             .find(|path| path.is_file() || path.is_dir())
         {
             if path.is_dir() {
-                sender.input(AppMsg::FolderOpened(path));
+                sender.send_or_ignore(AppMsg::FolderOpened(path));
             } else {
-                sender.input(AppMsg::FileOpened(path));
+                sender.send_or_ignore(AppMsg::FileOpened(path));
             }
             return;
         }
@@ -512,7 +513,7 @@ impl App {
             }
         }
         if let Some(path) = candidates.into_iter().find(|path| path.is_file()) {
-            sender.input(AppMsg::FileOpened(path));
+            sender.send_or_ignore(AppMsg::FileOpened(path));
         }
     }
 
@@ -562,7 +563,7 @@ impl App {
         if self.is_dirty {
             self.confirm_unsaved_changes(PendingAction::OpenFile(path), sender, root);
         } else {
-            sender.input(AppMsg::FileOpened(path));
+            sender.send_or_ignore(AppMsg::FileOpened(path));
         }
     }
 

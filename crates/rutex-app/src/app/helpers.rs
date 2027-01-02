@@ -5,11 +5,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{self, TryRecvError};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::i18n::{tr, tr_plural_count};
 use crate::pdf_preview::PdfPreviewMsg;
 use crate::project_index::{ProjectIndex, scan_project};
+use crate::safe_send::SafeSender;
 use relm4::adw::prelude::*;
 use relm4::gtk::{gdk, gio, glib};
 use relm4::{ComponentController, ComponentSender, gtk};
@@ -67,18 +68,34 @@ pub(super) fn entry_field(title: &str, entry: &gtk::Entry) -> gtk::Box {
 
 pub(super) fn schedule_file_load_tick(sender: ComponentSender<App>, generation: u64) {
     glib::idle_add_local_once(move || {
-        sender.input(AppMsg::FileLoadTick(generation));
+        sender.send_or_ignore(AppMsg::FileLoadTick(generation));
     });
 }
+
+pub(super) const MAX_LIVE_STATS_CHARS: i32 = 1_000_000;
+const PROJECT_INDEX_TIMEOUT: Duration = Duration::from_secs(8);
 
 pub(super) fn word_char_counts(text: &str) -> (usize, usize) {
     (text.split_whitespace().count(), text.chars().count())
 }
 
+pub(super) fn buffer_text_prefix(buffer: &sourceview5::Buffer, max_chars: i32) -> String {
+    let start = buffer.start_iter();
+    let mut end = start;
+    end.forward_chars(buffer.char_count().clamp(0, max_chars.max(0)));
+    buffer.text(&start, &end, true).to_string()
+}
+
 pub(super) fn word_count_text(buffer: &sourceview5::Buffer) -> String {
     let (text, is_selection) = if let Some((start, end)) = buffer.selection_bounds() {
+        if end.offset() - start.offset() > MAX_LIVE_STATS_CHARS {
+            return tr("Document too large");
+        }
         (buffer.text(&start, &end, true).to_string(), true)
     } else {
+        if buffer.char_count() > MAX_LIVE_STATS_CHARS {
+            return tr("Document too large");
+        }
         let start = buffer.start_iter();
         let end = buffer.end_iter();
         (buffer.text(&start, &end, true).to_string(), false)
@@ -110,7 +127,7 @@ pub(super) fn install_file_drop_target(
         if paths.is_empty() {
             return false;
         }
-        sender.input(AppMsg::DroppedPaths(paths));
+        sender.send_or_ignore(AppMsg::DroppedPaths(paths));
         true
     });
     root.add_controller(drop_target);
@@ -382,9 +399,6 @@ impl App {
         }
         self.sidebar_transition_gen = self.sidebar_transition_gen.wrapping_add(1);
         let generation = self.sidebar_transition_gen;
-        if let Some(source) = self.sidebar_transition_source.take() {
-            source.remove();
-        }
         if !animations_enabled() {
             self.finish_sidebar_transition(generation);
             return;
@@ -395,18 +409,15 @@ impl App {
         self.pdf_preview
             .emit(PdfPreviewMsg::SetViewportResizeDeferred(true));
         let transition_sender = sender.clone();
-        let source =
-            glib::timeout_add_local_once(Duration::from_millis(SIDEBAR_TRANSITION_MS), move || {
-                transition_sender.input(AppMsg::SidebarTransitionSettled(generation));
-            });
-        self.sidebar_transition_source = Some(source);
+        glib::timeout_add_local_once(Duration::from_millis(SIDEBAR_TRANSITION_MS), move || {
+            transition_sender.send_or_ignore(AppMsg::SidebarTransitionSettled(generation));
+        });
     }
 
     pub(super) fn finish_sidebar_transition(&mut self, generation: u64) {
         if generation != self.sidebar_transition_gen {
             return;
         }
-        self.sidebar_transition_source = None;
         if let Some(wrap) = &self.wrap_width {
             wrap.set_suspended(false);
         }
@@ -439,9 +450,7 @@ impl App {
         let was_visible = self.sidebar_any_visible();
         if self.source_control_visible {
             self.source_control_visible = false;
-            if let Some(source) = self.git_refresh_source.take() {
-                source.remove();
-            }
+            self.cancel_git_debounce();
         }
         self.sidebar_visible = true;
         self.outline_visible = false;
@@ -469,9 +478,7 @@ impl App {
         let was_visible = self.sidebar_any_visible();
         if self.source_control_visible {
             self.source_control_visible = false;
-            if let Some(source) = self.git_refresh_source.take() {
-                source.remove();
-            }
+            self.cancel_git_debounce();
         }
         self.sidebar_visible = false;
         self.outline_visible = true;
@@ -496,25 +503,22 @@ impl App {
     }
 
     pub(super) fn schedule_outline_update(&mut self, sender: &ComponentSender<Self>) {
-        if let Some(source) = self.outline_source.take() {
-            source.remove();
-        }
+        self.outline_generation = self.outline_generation.wrapping_add(1);
+        let generation = self.outline_generation;
         let outline_sender = sender.clone();
-        let source = glib::timeout_add_local_once(Duration::from_millis(260), move || {
-            outline_sender.input(AppMsg::UpdateOutline);
+        glib::timeout_add_local_once(Duration::from_millis(260), move || {
+            outline_sender.send_or_ignore(AppMsg::UpdateOutline(generation));
         });
-        self.outline_source = Some(source);
     }
 
     pub(super) fn schedule_project_index_refresh(&mut self, sender: &ComponentSender<Self>) {
-        if let Some(source) = self.project_index_source.take() {
-            source.remove();
-        }
+        self.project_index_schedule_generation =
+            self.project_index_schedule_generation.wrapping_add(1);
+        let generation = self.project_index_schedule_generation;
         let index_sender = sender.clone();
-        let source = glib::timeout_add_local_once(Duration::from_millis(350), move || {
-            index_sender.input(AppMsg::StartProjectIndex);
+        glib::timeout_add_local_once(Duration::from_millis(350), move || {
+            index_sender.send_or_ignore(AppMsg::StartProjectIndex(generation));
         });
-        self.project_index_source = Some(source);
     }
 
     pub(super) fn start_project_index_refresh(&mut self, sender: &ComponentSender<Self>) {
@@ -534,19 +538,30 @@ impl App {
         };
         let cancel = Arc::new(AtomicBool::new(false));
         self.project_index_cancel = Some(Arc::clone(&cancel));
+        let poll_cancel = Arc::clone(&cancel);
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
             let index = scan_project(&root, &cancel);
             let _ = tx.send(index);
         });
         let index_sender = sender.clone();
-        glib::timeout_add_local(Duration::from_millis(30), move || match rx.try_recv() {
-            Ok(index) => {
-                index_sender.input(AppMsg::ProjectIndexFinished { generation, index });
-                glib::ControlFlow::Break
+        let started = Instant::now();
+        glib::timeout_add_local(Duration::from_millis(30), move || {
+            if poll_cancel.load(Ordering::Relaxed) {
+                return glib::ControlFlow::Break;
             }
-            Err(TryRecvError::Empty) => glib::ControlFlow::Continue,
-            Err(TryRecvError::Disconnected) => glib::ControlFlow::Break,
+            if started.elapsed() >= PROJECT_INDEX_TIMEOUT {
+                poll_cancel.store(true, Ordering::Relaxed);
+                return glib::ControlFlow::Break;
+            }
+            match rx.try_recv() {
+                Ok(index) => {
+                    index_sender.send_or_ignore(AppMsg::ProjectIndexFinished { generation, index });
+                    glib::ControlFlow::Break
+                }
+                Err(TryRecvError::Empty) => glib::ControlFlow::Continue,
+                Err(TryRecvError::Disconnected) => glib::ControlFlow::Break,
+            }
         });
     }
 

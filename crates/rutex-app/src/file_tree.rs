@@ -50,7 +50,7 @@ pub struct FileTree {
     pdf_toggle_btn: gtk::ToggleButton,
     open_folder_btn: gtk::Button,
     refresh_btn: gtk::Button,
-    search_source: Rc<RefCell<Option<glib::SourceId>>>,
+    search_generation: Rc<Cell<u64>>,
     scan_generation: Rc<Cell<u64>>,
     scan_cancel: Rc<RefCell<Option<Arc<AtomicBool>>>>,
     root_dir: Rc<RefCell<Option<PathBuf>>>,
@@ -175,7 +175,7 @@ impl FileTree {
         root_widget.append(&footer);
 
         let show_pdf_files = Rc::new(Cell::new(true));
-        let search_source = Rc::new(RefCell::new(None));
+        let search_generation = Rc::new(Cell::new(0u64));
         let tree = Self {
             root_widget,
             list_box,
@@ -185,7 +185,7 @@ impl FileTree {
             pdf_toggle_btn: pdf_toggle_btn.clone(),
             open_folder_btn,
             refresh_btn: refresh_btn.clone(),
-            search_source: Rc::clone(&search_source),
+            search_generation: Rc::clone(&search_generation),
             scan_generation: Rc::new(Cell::new(0)),
             scan_cancel: Rc::new(RefCell::new(None)),
             root_dir,
@@ -217,20 +217,18 @@ impl FileTree {
         });
 
         let filter_tree = tree.clone();
+        let filter_generation = Rc::clone(&search_generation);
         search_entry.connect_search_changed(move |_| {
-            if let Some(previous) = search_source.borrow_mut().take() {
-                previous.remove();
-            }
+            let generation = filter_generation.get().wrapping_add(1);
+            filter_generation.set(generation);
             let refresh_tree = filter_tree.clone();
-            let callback_slot = Rc::clone(&search_source);
-            let source = glib::timeout_add_local_once(
-                Duration::from_millis(SEARCH_DEBOUNCE_MS),
-                move || {
-                    callback_slot.borrow_mut().take();
-                    refresh_tree.refresh();
-                },
-            );
-            *search_source.borrow_mut() = Some(source);
+            let callback_generation = Rc::clone(&filter_generation);
+            glib::timeout_add_local_once(Duration::from_millis(SEARCH_DEBOUNCE_MS), move || {
+                if callback_generation.get() != generation {
+                    return;
+                }
+                refresh_tree.refresh();
+            });
         });
 
         let clear_tree = tree.clone();
@@ -246,14 +244,18 @@ impl FileTree {
         &self.root_widget
     }
 
+    fn cancel_search_debounce(&self) {
+        self.search_generation
+            .set(self.search_generation.get().wrapping_add(1));
+    }
+
     pub fn clear_search(&self) -> bool {
         if self.search_entry.text().is_empty() {
             return false;
         }
-        if let Some(previous) = self.search_source.borrow_mut().take() {
-            previous.remove();
-        }
+        self.cancel_search_debounce();
         self.search_entry.set_text("");
+        self.cancel_search_debounce();
         self.refresh();
         true
     }
@@ -268,14 +270,10 @@ impl FileTree {
         }
         *self.root_dir.borrow_mut() = Some(dir);
         self.expanded_dirs.borrow_mut().clear();
-        if let Some(previous) = self.search_source.borrow_mut().take() {
-            previous.remove();
-        }
+        self.cancel_search_debounce();
         if !self.search_entry.text().is_empty() {
             self.search_entry.set_text("");
-            if let Some(previous) = self.search_source.borrow_mut().take() {
-                previous.remove();
-            }
+            self.cancel_search_debounce();
         }
         self.refresh();
     }

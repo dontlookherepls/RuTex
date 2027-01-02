@@ -10,6 +10,7 @@ use relm4::ComponentSender;
 use relm4::gtk::glib;
 
 use super::{App, AppMsg};
+use crate::safe_send::SafeSender;
 use crate::{file_ops, recovery};
 
 pub(crate) enum WriteRequest {
@@ -125,7 +126,7 @@ impl WriteWorker {
                 outcomes
             };
             for outcome in outcomes {
-                sender.input(AppMsg::WriteFinished(outcome));
+                sender.send_or_ignore(AppMsg::WriteFinished(outcome));
             }
             let more = {
                 let inner = inner.borrow();

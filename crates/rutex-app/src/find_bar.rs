@@ -14,6 +14,7 @@ const SEARCH_CHUNK_CHARS: i32 = 16_384;
 const TAG_APPLY_BATCH: usize = 64;
 const TICK_BUDGET_MS: u64 = 5;
 const SHOW_DURATION_MS: u32 = 150;
+const MAX_MATCHES: usize = 5000;
 
 struct SearchPattern {
     chars: Vec<char>,
@@ -51,8 +52,6 @@ struct SearchJob {
 struct SearchState {
     open: bool,
     generation: u64,
-    debounce_source: Option<glib::SourceId>,
-    scan_source: Option<glib::SourceId>,
     job: Option<SearchJob>,
     matches: Vec<(i32, i32)>,
     current_index: Option<usize>,
@@ -311,7 +310,6 @@ impl FindBarInner {
         {
             let mut state = self.state.borrow_mut();
             state.open = false;
-            cancel_sources(&mut state);
             state.generation = state.generation.wrapping_add(1);
             state.job = None;
             state.matches.clear();
@@ -377,7 +375,6 @@ impl FindBarInner {
     fn invalidate_search(&self) -> u64 {
         let generation = {
             let mut state = self.state.borrow_mut();
-            cancel_sources(&mut state);
             state.generation = state.generation.wrapping_add(1);
             state.job = None;
             state.matches.clear();
@@ -391,23 +388,18 @@ impl FindBarInner {
     fn schedule_debounce(self: &Rc<Self>) {
         let generation = self.state.borrow().generation;
         let weak = Rc::downgrade(self);
-        let source = glib::timeout_add_local_once(Duration::from_millis(DEBOUNCE_MS), move || {
+        glib::timeout_add_local_once(Duration::from_millis(DEBOUNCE_MS), move || {
             let Some(inner) = weak.upgrade() else {
                 return;
             };
             let should_search = {
-                let mut state = inner.state.borrow_mut();
-                state.debounce_source = None;
+                let state = inner.state.borrow();
                 is_current_result(state.open, generation, state.generation)
             };
             if should_search {
                 inner.start_search(generation);
             }
         });
-        let mut state = self.state.borrow_mut();
-        if let Some(previous) = state.debounce_source.replace(source) {
-            previous.remove();
-        }
     }
 
     fn start_search(self: &Rc<Self>, generation: u64) {
@@ -447,21 +439,16 @@ impl FindBarInner {
 
     fn schedule_scan(self: &Rc<Self>, generation: u64) {
         let weak = Rc::downgrade(self);
-        let source = glib::idle_add_local_once(move || {
+        glib::idle_add_local_once(move || {
             if let Some(inner) = weak.upgrade() {
                 inner.scan_tick(generation);
             }
         });
-        let mut state = self.state.borrow_mut();
-        if let Some(previous) = state.scan_source.replace(source) {
-            previous.remove();
-        }
     }
 
     fn scan_tick(self: &Rc<Self>, generation: u64) {
         {
-            let mut state = self.state.borrow_mut();
-            state.scan_source = None;
+            let state = self.state.borrow();
             if !is_current_result(state.open, generation, state.generation) || state.job.is_none() {
                 return;
             }
@@ -510,7 +497,7 @@ impl FindBarInner {
                 let Some(job) = state.job.as_ref() else {
                     return;
                 };
-                if job.scanning_done {
+                if job.scanning_done || state.matches.len() >= MAX_MATCHES {
                     None
                 } else {
                     let chunk_start = job.next_chunk_start;
@@ -540,10 +527,14 @@ impl FindBarInner {
                         .collect();
                 {
                     let mut state = self.state.borrow_mut();
-                    state.matches.extend(new_matches);
+                    let remaining = MAX_MATCHES.saturating_sub(state.matches.len());
+                    let truncated = new_matches.len() > remaining;
+                    state
+                        .matches
+                        .extend(new_matches.into_iter().take(remaining));
                     if let Some(job) = state.job.as_mut() {
                         job.next_chunk_start = chunk_end;
-                        if chunk_end >= total_chars {
+                        if truncated || chunk_end >= total_chars {
                             job.scanning_done = true;
                         }
                     }
@@ -676,15 +667,6 @@ impl FindBarInner {
     fn set_navigation_enabled(&self, enabled: bool) {
         self.prev_button.set_sensitive(enabled);
         self.next_button.set_sensitive(enabled);
-    }
-}
-
-fn cancel_sources(state: &mut SearchState) {
-    if let Some(source) = state.debounce_source.take() {
-        source.remove();
-    }
-    if let Some(source) = state.scan_source.take() {
-        source.remove();
     }
 }
 

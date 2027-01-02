@@ -18,6 +18,7 @@ const COMPLETION_POPOVER_VERTICAL_PADDING: i32 = 12;
 const COMPLETION_MIN_WIDTH: i32 = 380;
 const COMPLETION_MAX_WIDTH: i32 = 520;
 const COMPLETION_MAX_ENTRIES: usize = 12;
+const COMPLETION_CONTEXT_CHARS: usize = 8192;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct CompletionEntry {
@@ -48,6 +49,8 @@ struct CompletionState {
     entries: Vec<CompletionEntry>,
     rows: usize,
     navigation: CompletionNavigation,
+    pending_update: bool,
+    update_generation: u64,
 }
 
 #[derive(Default)]
@@ -100,7 +103,6 @@ struct CompletionPlacement {
 pub(crate) struct LatexCompletionController {
     popover: gtk::Popover,
     state: Rc<RefCell<CompletionState>>,
-    update_source: Rc<RefCell<Option<glib::SourceId>>>,
 }
 
 #[derive(Default)]
@@ -156,7 +158,6 @@ impl LatexCompletionController {
         popover.set_parent(overlay);
 
         let state = Rc::new(RefCell::new(CompletionState::default()));
-        let update_source = Rc::new(RefCell::new(None));
         let scroll_animation: SharedScrollAnimation =
             Rc::new(RefCell::new(CompletionScrollAnimation::default()));
 
@@ -166,7 +167,6 @@ impl LatexCompletionController {
         {
             let click_popover = popover.downgrade();
             let click_state = Rc::clone(&state);
-            let click_source = Rc::clone(&update_source);
             let click_controller = gtk::GestureClick::new();
             click_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
             click_controller.set_button(1);
@@ -175,9 +175,9 @@ impl LatexCompletionController {
                     return;
                 };
                 if click_state.borrow().range.is_some() {
-                    dismiss_completion(&popover, &click_state, &click_source);
+                    dismiss_completion(&popover, &click_state);
                 } else {
-                    cancel_pending_if_closed(&popover, &click_state, &click_source);
+                    cancel_pending_if_closed(&popover, &click_state);
                 }
             });
             root.add_controller(click_controller);
@@ -189,10 +189,9 @@ impl LatexCompletionController {
         {
             let scroll_popover = popover.downgrade();
             let scroll_state = Rc::clone(&state);
-            let scroll_source = Rc::clone(&update_source);
             scrolled.vadjustment().connect_value_changed(move |_| {
                 if let Some(popover) = scroll_popover.upgrade() {
-                    dismiss_completion(&popover, &scroll_state, &scroll_source);
+                    dismiss_completion(&popover, &scroll_state);
                 }
             });
         }
@@ -204,7 +203,6 @@ impl LatexCompletionController {
         let changed_view = view.downgrade();
         let changed_overlay = overlay.downgrade();
         let changed_buffer = buffer.downgrade();
-        let changed_source = Rc::clone(&update_source);
         let changed_project_index = Rc::clone(&project_index);
         let changed_scroll_animation = Rc::clone(&scroll_animation);
         buffer.connect_changed(move |_| {
@@ -238,7 +236,6 @@ impl LatexCompletionController {
                     project_index: Rc::clone(&changed_project_index),
                     scroll_animation: Rc::clone(&changed_scroll_animation),
                 },
-                Rc::clone(&changed_source),
             );
         });
 
@@ -247,7 +244,6 @@ impl LatexCompletionController {
         let keyboard_scroller = scroller.downgrade();
         let keyboard_popover = popover.downgrade();
         let keyboard_buffer = buffer.downgrade();
-        let keyboard_source = Rc::clone(&update_source);
         let keyboard_scroll_animation = Rc::clone(&scroll_animation);
         let keyboard = gtk::EventControllerKey::new();
         keyboard.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -298,11 +294,11 @@ impl LatexCompletionController {
                     if let Some(buffer) = keyboard_buffer.upgrade() {
                         apply_completion(&keyboard_state, &buffer, selected);
                     }
-                    dismiss_completion(&popover, &keyboard_state, &keyboard_source);
+                    dismiss_completion(&popover, &keyboard_state);
                     glib::Propagation::Stop
                 }
                 gdk::Key::Escape => {
-                    dismiss_completion(&popover, &keyboard_state, &keyboard_source);
+                    dismiss_completion(&popover, &keyboard_state);
                     glib::Propagation::Stop
                 }
                 _ => glib::Propagation::Proceed,
@@ -313,39 +309,36 @@ impl LatexCompletionController {
         let activated_state = Rc::clone(&state);
         let activated_buffer = buffer.downgrade();
         let activated_popover = popover.downgrade();
-        let activated_source = Rc::clone(&update_source);
         list.connect_row_activated(move |_, row| {
             let index = row.index().max(0) as usize;
             if let Some(buffer) = activated_buffer.upgrade() {
                 apply_completion(&activated_state, &buffer, index);
             }
             if let Some(popover) = activated_popover.upgrade() {
-                dismiss_completion(&popover, &activated_state, &activated_source);
+                dismiss_completion(&popover, &activated_state);
             }
         });
 
-        Self {
-            popover,
-            state,
-            update_source,
-        }
+        Self { popover, state }
     }
 
     pub(crate) fn close(&self) -> bool {
         let visible = self.popover.is_visible();
-        dismiss_completion(&self.popover, &self.state, &self.update_source);
+        dismiss_completion(&self.popover, &self.state);
         visible
     }
 }
 
-fn clear_completion_state(
-    state: &Rc<RefCell<CompletionState>>,
-    update_source: &Rc<RefCell<Option<glib::SourceId>>>,
-) {
-    if let Some(source) = update_source.borrow_mut().take() {
-        source.remove();
+fn clear_completion_state(state: &Rc<RefCell<CompletionState>>) {
+    {
+        let mut state = state.borrow_mut();
+        state.update_generation = state.update_generation.wrapping_add(1);
+        state.pending_update = false;
+        state.range = None;
+        state.entries.clear();
+        state.rows = 0;
+        state.navigation.reset();
     }
-    reset_completion_state(state);
 }
 
 fn reset_completion_state(state: &Rc<RefCell<CompletionState>>) {
@@ -368,42 +361,42 @@ fn hide_completion(popover: &gtk::Popover) {
     }
 }
 
-fn dismiss_completion(
-    popover: &gtk::Popover,
-    state: &Rc<RefCell<CompletionState>>,
-    update_source: &Rc<RefCell<Option<glib::SourceId>>>,
-) {
-    if update_source.borrow().is_none() && state.borrow().range.is_none() && !popover.is_visible() {
+fn dismiss_completion(popover: &gtk::Popover, state: &Rc<RefCell<CompletionState>>) {
+    let should_dismiss = {
+        let state = state.borrow();
+        state.pending_update || state.range.is_some() || popover.is_visible()
+    };
+    if !should_dismiss {
         return;
     }
-    clear_completion_state(state, update_source);
+    clear_completion_state(state);
     hide_completion(popover);
 }
 
-fn cancel_pending_if_closed(
-    popover: &gtk::Popover,
-    state: &Rc<RefCell<CompletionState>>,
-    update_source: &Rc<RefCell<Option<glib::SourceId>>>,
-) {
+fn cancel_pending_if_closed(popover: &gtk::Popover, state: &Rc<RefCell<CompletionState>>) {
     if !popover.is_visible() {
-        clear_completion_state(state, update_source);
+        clear_completion_state(state);
     }
 }
 
-fn schedule_update(
-    state: Rc<RefCell<CompletionState>>,
-    widgets: CompletionWidgets,
-    update_source: Rc<RefCell<Option<glib::SourceId>>>,
-) {
-    if let Some(source) = update_source.borrow_mut().take() {
-        source.remove();
-    }
-    let callback_source = Rc::clone(&update_source);
-    let source = glib::timeout_add_local_once(Duration::from_millis(45), move || {
-        callback_source.borrow_mut().take();
-        update_completion(&state, &widgets);
+fn schedule_update(state: Rc<RefCell<CompletionState>>, widgets: CompletionWidgets) {
+    let generation = {
+        let mut state = state.borrow_mut();
+        state.update_generation = state.update_generation.wrapping_add(1);
+        state.pending_update = true;
+        state.update_generation
+    };
+    let callback_state = Rc::clone(&state);
+    glib::timeout_add_local_once(Duration::from_millis(45), move || {
+        {
+            let mut state = callback_state.borrow_mut();
+            if state.update_generation != generation || !state.pending_update {
+                return;
+            }
+            state.pending_update = false;
+        }
+        update_completion(&callback_state, &widgets);
     });
-    *update_source.borrow_mut() = Some(source);
 }
 
 fn update_completion(state: &Rc<RefCell<CompletionState>>, widgets: &CompletionWidgets) {
@@ -419,7 +412,8 @@ fn update_completion(state: &Rc<RefCell<CompletionState>>, widgets: &CompletionW
     } = widgets;
     let insert = buffer.iter_at_mark(&buffer.get_insert());
     let cursor = insert.offset().max(0) as usize;
-    let begin = buffer.start_iter();
+    let context_start = cursor.saturating_sub(COMPLETION_CONTEXT_CHARS);
+    let begin = buffer.iter_at_offset(context_start as i32);
     let end = buffer.iter_at_offset(cursor as i32);
     let source = buffer.text(&begin, &end, true).to_string();
     let Some(context) = completion_context(&source) else {
@@ -428,26 +422,28 @@ fn update_completion(state: &Rc<RefCell<CompletionState>>, widgets: &CompletionW
         return;
     };
 
-    let project_index = project_index.borrow();
-    let entries = match context.kind {
-        CompletionKind::Command => completion_entries(false),
-        CompletionKind::Environment => completion_entries(true),
-        CompletionKind::Reference => {
-            indexed_completion_entries(&project_index.labels, &tr("label"))
+    let entries = {
+        let project_index = project_index.borrow();
+        match context.kind {
+            CompletionKind::Command => completion_entries(false),
+            CompletionKind::Environment => completion_entries(true),
+            CompletionKind::Reference => {
+                indexed_completion_entries(&project_index.labels, &tr("label"))
+            }
+            CompletionKind::Citation => {
+                indexed_completion_entries(&project_index.citations, &tr("citation"))
+            }
         }
-        CompletionKind::Citation => {
-            indexed_completion_entries(&project_index.citations, &tr("citation"))
-        }
-    }
-    .into_iter()
-    .filter(|entry| {
-        entry
-            .label
-            .to_lowercase()
-            .starts_with(&context.prefix.to_lowercase())
-    })
-    .take(COMPLETION_MAX_ENTRIES)
-    .collect::<Vec<_>>();
+        .into_iter()
+        .filter(|entry| {
+            entry
+                .label
+                .to_lowercase()
+                .starts_with(&context.prefix.to_lowercase())
+        })
+        .take(COMPLETION_MAX_ENTRIES)
+        .collect::<Vec<_>>()
+    };
     if entries.is_empty() {
         hide_completion(popover);
         reset_completion_state(state);
@@ -455,7 +451,8 @@ fn update_completion(state: &Rc<RefCell<CompletionState>>, widgets: &CompletionW
     }
 
     let mut completion_state = state.borrow_mut();
-    completion_state.range = Some(context.range);
+    completion_state.range =
+        Some(context.range.start + context_start..context.range.end + context_start);
     completion_state.entries.clone_from(&entries);
     completion_state.rows = entries.len();
     completion_state.navigation.reset();

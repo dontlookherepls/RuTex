@@ -5,6 +5,7 @@ use std::path::Path;
 
 use crate::i18n::tr;
 use crate::recovery;
+use crate::safe_send::SafeSender;
 use relm4::adw::prelude::*;
 use relm4::gtk::gio;
 use relm4::{ComponentSender, adw, gtk};
@@ -215,7 +216,7 @@ impl App {
                 } else {
                     Some(selected)
                 };
-                response_sender.input(AppMsg::GitPushConfirmed {
+                response_sender.send_or_ignore(AppMsg::GitPushConfirmed {
                     message: message_entry.text().to_string(),
                     paths,
                 });
@@ -279,7 +280,7 @@ impl App {
         let response_sender = sender.clone();
         dialog.connect_response(None, move |_dialog, response| {
             if response == "connect" {
-                response_sender.input(AppMsg::GitConnectConfirmed(GitConnectRequest {
+                response_sender.send_or_ignore(AppMsg::GitConnectConfirmed(GitConnectRequest {
                     url: url_entry.text().to_string(),
                     branch: branch_entry.text().to_string(),
                     username: user_entry.text().to_string(),
@@ -308,7 +309,7 @@ impl App {
         let response_sender = sender.clone();
         dialog.connect_response(None, move |_dialog, response| {
             if response == "disconnect" {
-                response_sender.input(AppMsg::GitDisconnectConfirmed);
+                response_sender.send_or_ignore(AppMsg::GitDisconnectConfirmed);
             }
         });
         dialog.present(Some(root));
@@ -394,11 +395,11 @@ impl App {
         self.file_dialog = Some(dialog.clone());
         let open_sender = sender.clone();
         dialog.open(Some(root), gio::Cancellable::NONE, move |res| {
-            open_sender.input(AppMsg::FileDialogFinished);
+            open_sender.send_or_ignore(AppMsg::FileDialogFinished);
             if let Ok(file) = res
                 && let Some(path) = file.path()
             {
-                open_sender.input(AppMsg::FileOpened(path));
+                open_sender.send_or_ignore(AppMsg::FileOpened(path));
             }
         });
     }
@@ -431,7 +432,7 @@ impl App {
 
         let response_sender = sender.clone();
         dialog.connect_response(None, move |_dialog, response| {
-            response_sender.input(AppMsg::UnsavedResponse {
+            response_sender.send_or_ignore(AppMsg::UnsavedResponse {
                 action: action.clone(),
                 choice: response.to_string(),
             });
@@ -480,7 +481,7 @@ impl App {
         let content_path = pending.content_path;
         let original_path = pending.original_path;
         dialog.connect_response(None, move |_dialog, response| {
-            response_sender.input(AppMsg::RecoveryResponse {
+            response_sender.send_or_ignore(AppMsg::RecoveryResponse {
                 recover: response == "recover",
                 content_path: content_path.clone(),
                 original_path: original_path.clone(),

@@ -11,6 +11,7 @@ use crate::persist;
 use crate::settings;
 
 const PERSONAL_DICTIONARY_FILE: &str = "custom_dictionary.txt";
+const MAX_LIVE_SPELLCHECK_CHARS: i32 = 1_000_000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct WordSpan {
@@ -779,11 +780,11 @@ struct SpellState {
     dictionary: std::rc::Rc<std::cell::RefCell<PersonalDictionary>>,
     line_cache: Vec<CachedLine>,
     generation: u64,
+    schedule_generation: u64,
 }
 
 pub(crate) struct SpellcheckController {
     state: std::rc::Rc<std::cell::RefCell<SpellState>>,
-    timeout: std::rc::Rc<std::cell::RefCell<Option<glib::SourceId>>>,
     buffer: sourceview5::Buffer,
     _context_menu: ContextMenu,
 }
@@ -809,18 +810,16 @@ impl SpellcheckController {
             dictionary: std::rc::Rc::clone(&dictionary),
             line_cache: Vec::new(),
             generation: 0,
+            schedule_generation: 0,
         }));
-        let timeout = std::rc::Rc::new(std::cell::RefCell::new(None));
         let context_menu =
             ContextMenu::install(view, buffer, dictionary, checkers, on_added, on_error);
 
         let changed_state = std::rc::Rc::clone(&state);
-        let changed_timeout = std::rc::Rc::clone(&timeout);
         let changed_buffer = buffer.clone();
         buffer.connect_changed(move |_| {
             schedule_check(
                 std::rc::Rc::clone(&changed_state),
-                std::rc::Rc::clone(&changed_timeout),
                 changed_buffer.clone(),
                 false,
             );
@@ -828,7 +827,6 @@ impl SpellcheckController {
 
         let controller = Self {
             state,
-            timeout,
             buffer: buffer.clone(),
             _context_menu: context_menu,
         };
@@ -849,12 +847,7 @@ impl SpellcheckController {
     }
 
     pub(crate) fn recheck_all(&self) {
-        schedule_check(
-            std::rc::Rc::clone(&self.state),
-            std::rc::Rc::clone(&self.timeout),
-            self.buffer.clone(),
-            true,
-        );
+        schedule_check(std::rc::Rc::clone(&self.state), self.buffer.clone(), true);
     }
 }
 
@@ -874,24 +867,22 @@ fn configure_checkers(
 
 fn schedule_check(
     state: std::rc::Rc<std::cell::RefCell<SpellState>>,
-    timeout: std::rc::Rc<std::cell::RefCell<Option<glib::SourceId>>>,
     buffer: sourceview5::Buffer,
     force_full: bool,
 ) {
-    {
+    let schedule_generation = {
         let mut state = state.borrow_mut();
         state.generation = state.generation.wrapping_add(1);
-    }
-    if let Some(previous) = timeout.borrow_mut().take() {
-        previous.remove();
-    }
+        state.schedule_generation = state.schedule_generation.wrapping_add(1);
+        state.schedule_generation
+    };
     let callback_state = std::rc::Rc::clone(&state);
-    let callback_timeout = std::rc::Rc::clone(&timeout);
-    let source = glib::timeout_add_local_once(std::time::Duration::from_millis(220), move || {
-        callback_timeout.borrow_mut().take();
+    glib::timeout_add_local_once(std::time::Duration::from_millis(220), move || {
+        if callback_state.borrow().schedule_generation != schedule_generation {
+            return;
+        }
         run_check(callback_state, buffer, force_full);
     });
-    *timeout.borrow_mut() = Some(source);
 }
 
 fn run_check(
@@ -899,6 +890,19 @@ fn run_check(
     buffer: sourceview5::Buffer,
     force_full: bool,
 ) {
+    if buffer.char_count() > MAX_LIVE_SPELLCHECK_CHARS {
+        {
+            let mut state_ref = state.borrow_mut();
+            state_ref.generation = state_ref.generation.wrapping_add(1);
+            state_ref.line_cache.clear();
+        }
+        if let Some(tag) = buffer.tag_table().lookup("spell-error") {
+            let start = buffer.start_iter();
+            let end = buffer.end_iter();
+            buffer.remove_tag(&tag, &start, &end);
+        }
+        return;
+    }
     let start = buffer.start_iter();
     let end = buffer.end_iter();
     let source = buffer.text(&start, &end, true).to_string();

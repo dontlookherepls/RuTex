@@ -39,9 +39,9 @@ msgid ""
 "save, drag and drop file/folder opening, and Adwaita refinements."
 msgstr ""
 "Aggiunta la struttura del documento con formattazione LaTeX, completamento "
-"di etichette e citazioni del progetto, conteggio parole e caratteri, finestra "
-"delle scorciatoie da tastiera, compilazione al salvataggio, apertura di "
-"file/cartelle tramite trascinamento e miglioramenti Adwaita."
+"di etichette e citazioni del progetto, conteggio parole e caratteri, "
+"finestra delle scorciatoie da tastiera, compilazione al salvataggio, "
+"apertura di file/cartelle tramite trascinamento e miglioramenti Adwaita."
 
 msgid "Added to personal dictionary"
 msgstr "Aggiunta al dizionario personale"
@@ -238,6 +238,9 @@ msgstr "Divergente da"
 
 msgid "Document structure"
 msgstr "Struttura del documento"
+
+msgid "Document too large"
+msgstr "Documento troppo grande"
 
 msgid "Editor"
 msgstr "Editor"

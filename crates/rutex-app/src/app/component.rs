@@ -16,6 +16,7 @@ use crate::menu::build_primary_menu;
 use crate::open_queue::drain_open_files;
 use crate::pdf_preview::PdfPreviewMsg;
 use crate::recovery;
+use crate::safe_send::SafeSender;
 use crate::selection_toolbar::install_selection_toolbar;
 use crate::settings_dialog::ModalHost;
 use crate::smooth_caret::install_smooth_caret;
@@ -409,7 +410,7 @@ impl Component for App {
 
         let theme_sender = sender.clone();
         adw::StyleManager::default().connect_dark_notify(move |_| {
-            theme_sender.input(AppMsg::EditorThemeChanged);
+            theme_sender.send_or_ignore(AppMsg::EditorThemeChanged);
         });
 
         let last_cursor = Rc::new(Cell::new(cursor_line_col(&buffer)));
@@ -421,23 +422,28 @@ impl Component for App {
             change_revision.set(change_revision.get().wrapping_add(1));
             let pos = cursor_line_col(buf);
             if change_cursor.replace(pos) != pos {
-                change_sender.input(AppMsg::CursorMoved(pos.0, pos.1));
+                change_sender.send_or_ignore(AppMsg::CursorMoved(pos.0, pos.1));
             }
-            change_sender.input(AppMsg::ScheduleWordCount);
-            change_sender.input(AppMsg::ScheduleOutline);
+            change_sender.send_or_ignore(AppMsg::ScheduleWordCount);
+            change_sender.send_or_ignore(AppMsg::ScheduleOutline);
             if buf.is_modified() {
-                change_sender.input(AppMsg::ScheduleAutoSave);
+                change_sender.send_or_ignore(AppMsg::ScheduleAutoSave);
             }
         });
 
         let word_count_mark_sender = sender.clone();
-        buffer.connect_mark_set(move |_, _, _| {
-            word_count_mark_sender.input(AppMsg::ScheduleWordCount);
+        buffer.connect_mark_set(move |_, _, mark| {
+            if mark
+                .name()
+                .is_some_and(|name| matches!(name.as_str(), "insert" | "selection_bound"))
+            {
+                word_count_mark_sender.send_or_ignore(AppMsg::ScheduleWordCount);
+            }
         });
 
         let modified_sender = sender.clone();
         buffer.connect_modified_changed(move |buf| {
-            modified_sender.input(AppMsg::ModifiedChanged(buf.is_modified()));
+            modified_sender.send_or_ignore(AppMsg::ModifiedChanged(buf.is_modified()));
         });
 
         let cursor_sender = sender.clone();
@@ -445,7 +451,7 @@ impl Component for App {
         buffer.connect_cursor_position_notify(move |buf| {
             let pos = cursor_line_col(buf);
             if notify_cursor.replace(pos) != pos {
-                cursor_sender.input(AppMsg::CursorMoved(pos.0, pos.1));
+                cursor_sender.send_or_ignore(AppMsg::CursorMoved(pos.0, pos.1));
             }
         });
 
@@ -472,7 +478,7 @@ impl Component for App {
                 .buffer()
                 .text(&line_start, &line_end, true)
                 .to_string();
-            click_log_sender.input(AppMsg::OpenLogLine(line));
+            click_log_sender.send_or_ignore(AppMsg::OpenLogLine(line));
         });
         log_view.add_controller(log_click);
         let log_droplet = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -482,10 +488,10 @@ impl Component for App {
         let tree_folder_sender = sender.clone();
         let file_tree = FileTree::new(
             move |path| {
-                tree_file_sender.input(AppMsg::TreeFileClicked(path));
+                tree_file_sender.send_or_ignore(AppMsg::TreeFileClicked(path));
             },
             move || {
-                tree_folder_sender.input(AppMsg::OpenFolderDialog);
+                tree_folder_sender.send_or_ignore(AppMsg::OpenFolderDialog);
             },
         );
         if !initial_settings.last_folder.is_empty() {
@@ -504,30 +510,31 @@ impl Component for App {
         let sc_file_sender = sender.clone();
         let source_control = SourceControl::new(
             move || {
-                sc_connect_sender.input(AppMsg::GitConnectRequested);
+                sc_connect_sender.send_or_ignore(AppMsg::GitConnectRequested);
             },
             move || {
-                sc_disconnect_sender.input(AppMsg::GitDisconnectRequested);
+                sc_disconnect_sender.send_or_ignore(AppMsg::GitDisconnectRequested);
             },
             move || {
-                sc_pull_sender.input(AppMsg::GitPullRequested);
+                sc_pull_sender.send_or_ignore(AppMsg::GitPullRequested);
             },
             move || {
-                sc_push_sender.input(AppMsg::GitPushRequested);
+                sc_push_sender.send_or_ignore(AppMsg::GitPushRequested);
             },
             move || {
-                sc_refresh_sender.input(AppMsg::GitRefreshRequested);
+                sc_refresh_sender.send_or_ignore(AppMsg::GitRefreshRequested);
             },
             move || {
-                sc_cancel_sender.input(AppMsg::GitCancelRequested);
+                sc_cancel_sender.send_or_ignore(AppMsg::GitCancelRequested);
             },
             move |path| {
-                sc_file_sender.input(AppMsg::GitFileClicked(path));
+                sc_file_sender.send_or_ignore(AppMsg::GitFileClicked(path));
             },
         );
 
         let outline_sender = sender.clone();
-        let outline = Outline::new(move |line| outline_sender.input(AppMsg::OutlineJump(line)));
+        let outline =
+            Outline::new(move |line| outline_sender.send_or_ignore(AppMsg::OutlineJump(line)));
 
         let sidebar_stack = adw::ViewStack::new();
         sidebar_stack.set_vexpand(true);
@@ -546,13 +553,13 @@ impl Component for App {
         let toggle_outline_action = gio::SimpleAction::new("toggle-outline", None);
         let outline_sender = sender.clone();
         toggle_outline_action.connect_activate(move |_, _| {
-            outline_sender.input(AppMsg::ToggleOutline);
+            outline_sender.send_or_ignore(AppMsg::ToggleOutline);
         });
         actions.add_action(&toggle_outline_action);
 
         let open_sender = sender.clone();
         open_action.connect_activate(move |_, _| {
-            open_sender.input(AppMsg::OpenDialog);
+            open_sender.send_or_ignore(AppMsg::OpenDialog);
         });
         actions.add_action(&open_action);
 
@@ -561,7 +568,7 @@ impl Component for App {
         let open_recent_sender = sender.clone();
         open_recent_action.connect_activate(move |_, value| {
             if let Some(path) = value.and_then(|value| value.str()) {
-                open_recent_sender.input(AppMsg::OpenRecent(PathBuf::from(path)));
+                open_recent_sender.send_or_ignore(AppMsg::OpenRecent(PathBuf::from(path)));
             }
         });
         actions.add_action(&open_recent_action);
@@ -573,91 +580,91 @@ impl Component for App {
         let save_action = gio::SimpleAction::new("save", None);
         let save_sender = sender.clone();
         save_action.connect_activate(move |_, _| {
-            save_sender.input(AppMsg::Save);
+            save_sender.send_or_ignore(AppMsg::Save);
         });
         actions.add_action(&save_action);
 
         let find_action = gio::SimpleAction::new("find", None);
         let find_sender = sender.clone();
         find_action.connect_activate(move |_, _| {
-            find_sender.input(AppMsg::ShowFind);
+            find_sender.send_or_ignore(AppMsg::ShowFind);
         });
         actions.add_action(&find_action);
 
         let save_as_action = gio::SimpleAction::new("save-as", None);
         let save_as_sender = sender.clone();
         save_as_action.connect_activate(move |_, _| {
-            save_as_sender.input(AppMsg::SaveAsDialog);
+            save_as_sender.send_or_ignore(AppMsg::SaveAsDialog);
         });
         actions.add_action(&save_as_action);
 
         let compile_action = gio::SimpleAction::new("compile", None);
         let compile_sender = sender.clone();
         compile_action.connect_activate(move |_, _| {
-            compile_sender.input(AppMsg::Compile);
+            compile_sender.send_or_ignore(AppMsg::Compile);
         });
         actions.add_action(&compile_action);
 
         let open_pdf_action = gio::SimpleAction::new("open-pdf", None);
         let open_pdf_sender = sender.clone();
         open_pdf_action.connect_activate(move |_, _| {
-            open_pdf_sender.input(AppMsg::OpenPdfExternal);
+            open_pdf_sender.send_or_ignore(AppMsg::OpenPdfExternal);
         });
         actions.add_action(&open_pdf_action);
 
         let show_folder_action = gio::SimpleAction::new("show-folder", None);
         let show_folder_sender = sender.clone();
         show_folder_action.connect_activate(move |_, _| {
-            show_folder_sender.input(AppMsg::ShowPdfInFolder);
+            show_folder_sender.send_or_ignore(AppMsg::ShowPdfInFolder);
         });
         actions.add_action(&show_folder_action);
 
         let reload_pdf_action = gio::SimpleAction::new("reload-pdf", None);
         let reload_pdf_sender = sender.clone();
         reload_pdf_action.connect_activate(move |_, _| {
-            reload_pdf_sender.input(AppMsg::ReloadPdf);
+            reload_pdf_sender.send_or_ignore(AppMsg::ReloadPdf);
         });
         actions.add_action(&reload_pdf_action);
 
         let toggle_sidebar_action = gio::SimpleAction::new("toggle-sidebar", None);
         let sidebar_sender = sender.clone();
         toggle_sidebar_action.connect_activate(move |_, _| {
-            sidebar_sender.input(AppMsg::ToggleSidebar);
+            sidebar_sender.send_or_ignore(AppMsg::ToggleSidebar);
         });
         actions.add_action(&toggle_sidebar_action);
 
         let toggle_source_control_action = gio::SimpleAction::new("toggle-source-control", None);
         let source_control_sender = sender.clone();
         toggle_source_control_action.connect_activate(move |_, _| {
-            source_control_sender.input(AppMsg::ToggleSourceControl);
+            source_control_sender.send_or_ignore(AppMsg::ToggleSourceControl);
         });
         actions.add_action(&toggle_source_control_action);
 
         let settings_action = gio::SimpleAction::new("settings", None);
         let settings_sender = sender.clone();
         settings_action.connect_activate(move |_, _| {
-            settings_sender.input(AppMsg::ShowSettings);
+            settings_sender.send_or_ignore(AppMsg::ShowSettings);
         });
         actions.add_action(&settings_action);
 
         let shortcuts_action = gio::SimpleAction::new("shortcuts", None);
         let shortcuts_sender = sender.clone();
         shortcuts_action.connect_activate(move |_, _| {
-            shortcuts_sender.input(AppMsg::ShowShortcuts);
+            shortcuts_sender.send_or_ignore(AppMsg::ShowShortcuts);
         });
         actions.add_action(&shortcuts_action);
 
         let synctex_action = gio::SimpleAction::new("synctex-forward", None);
         let synctex_sender = sender.clone();
         synctex_action.connect_activate(move |_, _| {
-            synctex_sender.input(AppMsg::SyncTexForward);
+            synctex_sender.send_or_ignore(AppMsg::SyncTexForward);
         });
         actions.add_action(&synctex_action);
 
         let about_action = gio::SimpleAction::new("about", None);
         let about_sender = sender.clone();
         about_action.connect_activate(move |_, _| {
-            about_sender.input(AppMsg::ShowAbout);
+            about_sender.send_or_ignore(AppMsg::ShowAbout);
         });
         actions.add_action(&about_action);
 
@@ -670,7 +677,7 @@ impl Component for App {
         word_wrap_action.connect_change_state(move |action, value| {
             if let Some(active) = value.and_then(|v| v.get::<bool>()) {
                 action.set_state(&glib::Variant::from(active));
-                wrap_sender.input(AppMsg::SetWordWrap(active));
+                wrap_sender.send_or_ignore(AppMsg::SetWordWrap(active));
             }
         });
         actions.add_action(&word_wrap_action);
@@ -684,7 +691,7 @@ impl Component for App {
         dark_editor_action.connect_change_state(move |action, value| {
             if let Some(active) = value.and_then(|v| v.get::<bool>()) {
                 action.set_state(&glib::Variant::from(active));
-                dark_sender.input(AppMsg::SetDarkEditor(active));
+                dark_sender.send_or_ignore(AppMsg::SetDarkEditor(active));
             }
         });
         actions.add_action(&dark_editor_action);
@@ -698,7 +705,7 @@ impl Component for App {
         match_theme_action.connect_change_state(move |action, value| {
             if let Some(active) = value.and_then(|v| v.get::<bool>()) {
                 action.set_state(&glib::Variant::from(active));
-                theme_sender.input(AppMsg::SetThemeMatch(active));
+                theme_sender.send_or_ignore(AppMsg::SetThemeMatch(active));
             }
         });
         actions.add_action(&match_theme_action);
@@ -734,7 +741,7 @@ impl Component for App {
             });
             close_settings.save_now();
             if !allow_close_check.get() && close_dirty_check.get() {
-                close_sender.input(AppMsg::CloseRequested);
+                close_sender.send_or_ignore(AppMsg::CloseRequested);
                 glib::Propagation::Stop
             } else {
                 glib::Propagation::Proceed
@@ -789,11 +796,11 @@ impl Component for App {
             file_tree,
             outline,
             outline_visible: false,
-            outline_source: None,
+            outline_generation: 0,
             project_index,
             project_index_generation: 0,
+            project_index_schedule_generation: 0,
             project_index_cancel: None,
-            project_index_source: None,
             pdf_preview,
             current_file: None,
             file_mtime: None,
@@ -804,14 +811,13 @@ impl Component for App {
             compile_gen: 0,
             status_text: tr("Ready"),
             word_count_text: String::new(),
-            word_count_source: None,
+            word_count_generation: 0,
             pdf_page_count: 0,
             cursor_line,
             cursor_col,
             sidebar_visible: false,
             sidebar_stack,
             sidebar_split_view: None,
-            sidebar_transition_source: None,
             sidebar_transition_gen: 0,
             sidebar_syncing: Rc::new(Cell::new(false)),
             main_overlay: None,
@@ -840,7 +846,7 @@ impl Component for App {
             pending_saves: Default::default(),
             content_revision,
             auto_save_in_flight: false,
-            auto_save_source: None,
+            auto_save_generation: 0,
             pending_jump: None,
             restore_cursor_for: if initial_settings.last_file.is_empty() {
                 None
@@ -871,7 +877,6 @@ impl Component for App {
             git_op_gen: 0,
             git_refresh_gen: 0,
             git_debounce_gen: 0,
-            git_refresh_source: None,
             git_refresh_pending: false,
             git_need_fetch: false,
             git_preserved_error: None,
@@ -941,7 +946,7 @@ impl Component for App {
                     return;
                 }
                 split_visibility_sender
-                    .input(AppMsg::SidebarVisibilityChanged(split_view.shows_sidebar()));
+                    .send_or_ignore(AppMsg::SidebarVisibilityChanged(split_view.shows_sidebar()));
             });
         let close_terminal_label = tr("Close Terminal");
         widgets
@@ -958,7 +963,7 @@ impl Component for App {
         let menu_dismiss_sender = sender.clone();
         widgets.menu_button.connect_active_notify(move |button| {
             if button.is_active() {
-                menu_dismiss_sender.input(AppMsg::DismissModals);
+                menu_dismiss_sender.send_or_ignore(AppMsg::DismissModals);
             }
         });
         model.source_view = Some(widgets.source_view.clone());
@@ -966,7 +971,7 @@ impl Component for App {
         let editor_focus_sender = sender.clone();
         widgets.source_view.connect_has_focus_notify(move |view| {
             if view.has_focus() {
-                editor_focus_sender.input(AppMsg::SetActivePane(ActivePane::Editor));
+                editor_focus_sender.send_or_ignore(AppMsg::SetActivePane(ActivePane::Editor));
             }
         });
 
@@ -975,7 +980,7 @@ impl Component for App {
         let pdf_focus_sender = sender.clone();
         pdf_widget.connect_has_focus_notify(move |widget| {
             if widget.has_focus() {
-                pdf_focus_sender.input(AppMsg::SetActivePane(ActivePane::Pdf));
+                pdf_focus_sender.send_or_ignore(AppMsg::SetActivePane(ActivePane::Pdf));
             }
         });
         let pdf_click_widget = pdf_widget.clone();
@@ -1039,7 +1044,7 @@ impl Component for App {
         let arrow_root = root.clone();
         key_controller.connect_key_pressed(move |_, key, _, modifiers| {
             if key == gdk::Key::Escape {
-                escape_sender.input(AppMsg::EscapePressed);
+                escape_sender.send_or_ignore(AppMsg::EscapePressed);
                 return glib::Propagation::Stop;
             }
             let arrow = matches!(
@@ -1126,10 +1131,10 @@ impl Component for App {
             model.spell_options,
             Rc::clone(&model.personal_dictionary),
             move |word| {
-                dictionary_added_sender.input(AppMsg::PersonalDictionaryChanged(word));
+                dictionary_added_sender.send_or_ignore(AppMsg::PersonalDictionaryChanged(word));
             },
             move |error| {
-                dictionary_error_sender.input(AppMsg::SpellDictionaryError(error));
+                dictionary_error_sender.send_or_ignore(AppMsg::SpellDictionaryError(error));
             },
         ));
         model.latex_completion = Some(LatexCompletionController::install(
@@ -1147,24 +1152,24 @@ impl Component for App {
         let open_sender = sender.clone();
         relm4::main_adw_application().connect_open(move |_, _files, _| {
             for path in drain_open_files() {
-                open_sender.input(AppMsg::FileOpened(path));
+                open_sender.send_or_ignore(AppMsg::FileOpened(path));
             }
         });
         let startup_sender = sender.clone();
         glib::idle_add_local_once(move || {
-            startup_sender.input(AppMsg::StartupRestore);
+            startup_sender.send_or_ignore(AppMsg::StartupRestore);
         });
         let word_count_sender = sender.clone();
         glib::idle_add_local_once(move || {
-            word_count_sender.input(AppMsg::ScheduleWordCount);
+            word_count_sender.send_or_ignore(AppMsg::ScheduleWordCount);
         });
         let outline_schedule_sender = sender.clone();
         glib::idle_add_local_once(move || {
-            outline_schedule_sender.input(AppMsg::ScheduleOutline);
+            outline_schedule_sender.send_or_ignore(AppMsg::ScheduleOutline);
         });
         let project_index_sender = sender.clone();
         glib::idle_add_local_once(move || {
-            project_index_sender.input(AppMsg::ScheduleProjectIndex);
+            project_index_sender.send_or_ignore(AppMsg::ScheduleProjectIndex);
         });
         ComponentParts { model, widgets }
     }
@@ -1199,7 +1204,7 @@ impl Component for App {
                         self.request_explicit_save(path, false, Some(action), false, None, &sender);
                     } else {
                         self.pending_action = Some(action);
-                        sender.input(AppMsg::SaveAsDialog);
+                        sender.send_or_ignore(AppMsg::SaveAsDialog);
                     }
                 }
                 _ => {
@@ -1227,18 +1232,20 @@ impl Component for App {
             AppMsg::ScheduleOutline => {
                 self.schedule_outline_update(&sender);
             }
-            AppMsg::UpdateOutline => {
-                self.outline_source = None;
-                let start = self.buffer.start_iter();
-                let end = self.buffer.end_iter();
-                let source = self.buffer.text(&start, &end, true).to_string();
+            AppMsg::UpdateOutline(generation) => {
+                if generation != self.outline_generation {
+                    return;
+                }
+                let source = buffer_text_prefix(&self.buffer, MAX_LIVE_STATS_CHARS);
                 self.outline.set_entries(parse_outline(&source));
             }
             AppMsg::ScheduleProjectIndex => {
                 self.schedule_project_index_refresh(&sender);
             }
-            AppMsg::StartProjectIndex => {
-                self.project_index_source = None;
+            AppMsg::StartProjectIndex(generation) => {
+                if generation != self.project_index_schedule_generation {
+                    return;
+                }
                 self.start_project_index_refresh(&sender);
             }
             AppMsg::ProjectIndexFinished { generation, index } => {
@@ -1270,9 +1277,7 @@ impl Component for App {
                     self.sidebar_visible = false;
                     self.source_control_visible = false;
                     self.outline_visible = false;
-                    if let Some(source) = self.git_refresh_source.take() {
-                        source.remove();
-                    }
+                    self.cancel_git_debounce();
                     self.focus_editor();
                 }
             }
@@ -1305,20 +1310,20 @@ impl Component for App {
                 self.settings.save_now();
             }
             AppMsg::ScheduleWordCount => {
-                if let Some(source) = self.word_count_source.take() {
-                    source.remove();
-                }
+                self.word_count_generation = self.word_count_generation.wrapping_add(1);
+                let generation = self.word_count_generation;
                 let sender = sender.clone();
-                let source = glib::timeout_add_local_once(
+                glib::timeout_add_local_once(
                     Duration::from_millis(WORD_COUNT_DEBOUNCE_MS),
                     move || {
-                        sender.input(AppMsg::WordCount);
+                        sender.send_or_ignore(AppMsg::WordCount(generation));
                     },
                 );
-                self.word_count_source = Some(source);
             }
-            AppMsg::WordCount => {
-                self.word_count_source = None;
+            AppMsg::WordCount(generation) => {
+                if generation != self.word_count_generation {
+                    return;
+                }
                 self.word_count_text = word_count_text(&self.buffer);
             }
             AppMsg::ShowShortcuts => {
@@ -1333,36 +1338,36 @@ impl Component for App {
                     self.show_toast(&tr("Only the first dropped item was opened"));
                 }
                 if path.is_dir() {
-                    sender.input(AppMsg::FolderOpened(path));
+                    sender.send_or_ignore(AppMsg::FolderOpened(path));
                 } else if self.is_dirty {
                     self.confirm_unsaved_changes(PendingAction::OpenFile(path), &sender, root);
                 } else {
-                    sender.input(AppMsg::FileOpened(path));
+                    sender.send_or_ignore(AppMsg::FileOpened(path));
                 }
             }
             AppMsg::SetActivePane(pane) => {
                 self.active_pane = pane;
             }
             AppMsg::ScheduleAutoSave => {
-                if let Some(source) = self.auto_save_source.take() {
-                    source.remove();
-                }
+                self.auto_save_generation = self.auto_save_generation.wrapping_add(1);
+                let generation = self.auto_save_generation;
                 let auto_save_sender = sender.clone();
-                let source = glib::timeout_add_local_once(
+                glib::timeout_add_local_once(
                     Duration::from_millis(AUTO_SAVE_DELAY_MS),
                     move || {
-                        auto_save_sender.input(AppMsg::AutoSave);
+                        auto_save_sender.send_or_ignore(AppMsg::AutoSave(generation));
                     },
                 );
-                self.auto_save_source = Some(source);
             }
-            AppMsg::AutoSave => {
-                self.auto_save_source = None;
+            AppMsg::AutoSave(generation) => {
+                if generation != self.auto_save_generation {
+                    return;
+                }
                 if !self.is_dirty || self.pending_open.is_some() {
                     return;
                 }
                 if self.is_compiling || self.auto_save_in_flight {
-                    sender.input(AppMsg::ScheduleAutoSave);
+                    sender.send_or_ignore(AppMsg::ScheduleAutoSave);
                     return;
                 }
                 self.start_auto_save(&sender);
@@ -1414,7 +1419,7 @@ impl Component for App {
                 if self.is_dirty {
                     self.confirm_unsaved_changes(PendingAction::OpenFile(path), &sender, root);
                 } else {
-                    sender.input(AppMsg::FileOpened(path));
+                    sender.send_or_ignore(AppMsg::FileOpened(path));
                 }
             }
             AppMsg::SyncTexForward => {
@@ -1446,7 +1451,7 @@ impl Component for App {
                 trace_folder("folder dialog released");
                 if let Some(path) = path {
                     trace_folder(&format!("folder selected: {}", path.display()));
-                    sender.input(AppMsg::FolderOpened(path));
+                    sender.send_or_ignore(AppMsg::FolderOpened(path));
                 } else {
                     trace_folder("folder selection cancelled or unavailable");
                 }
@@ -1487,7 +1492,7 @@ impl Component for App {
                     // the FileDialog alive until the idle runs.
                     glib::idle_add_local_once(move || {
                         trace_folder("folder dialog result dispatched");
-                        folder_sender.input(AppMsg::FolderDialogResult(chosen));
+                        folder_sender.send_or_ignore(AppMsg::FolderDialogResult(chosen));
                     });
                 });
                 trace_folder("select_folder returned");
@@ -1542,7 +1547,7 @@ impl Component for App {
                 } else if self.is_dirty {
                     self.confirm_unsaved_changes(PendingAction::OpenFile(path), &sender, root);
                 } else {
-                    sender.input(AppMsg::FileOpened(path));
+                    sender.send_or_ignore(AppMsg::FileOpened(path));
                 }
             }
             AppMsg::EscapePressed => {
@@ -1703,7 +1708,7 @@ impl Component for App {
                 if path.is_dir() {
                     let folder_sender = sender.clone();
                     glib::idle_add_local_once(move || {
-                        folder_sender.input(AppMsg::FolderOpened(path));
+                        folder_sender.send_or_ignore(AppMsg::FolderOpened(path));
                     });
                     return;
                 }
@@ -1733,7 +1738,7 @@ impl Component for App {
                 glib::timeout_add_local_once(
                     Duration::from_millis(OPEN_LOADING_DELAY_MS),
                     move || {
-                        loading_sender.input(AppMsg::ShowLoading(generation, path));
+                        loading_sender.send_or_ignore(AppMsg::ShowLoading(generation, path));
                     },
                 );
             }
@@ -1761,7 +1766,7 @@ impl Component for App {
                     );
                 } else {
                     self.compile_after_save = self.compile_on_save;
-                    sender.input(AppMsg::SaveAsDialog);
+                    sender.send_or_ignore(AppMsg::SaveAsDialog);
                 }
             }
             AppMsg::ShowFind => {
@@ -1791,12 +1796,12 @@ impl Component for App {
                 self.file_dialog = Some(dialog.clone());
                 let save_sender = sender.clone();
                 dialog.save(Some(root), gio::Cancellable::NONE, move |res| {
-                    save_sender.input(AppMsg::FileDialogFinished);
+                    save_sender.send_or_ignore(AppMsg::FileDialogFinished);
                     let path = res.ok().and_then(|file| file.path());
                     if let Some(path) = path {
-                        save_sender.input(AppMsg::FileSaved(path));
+                        save_sender.send_or_ignore(AppMsg::FileSaved(path));
                     } else {
-                        save_sender.input(AppMsg::SaveAsCancelled);
+                        save_sender.send_or_ignore(AppMsg::SaveAsCancelled);
                     }
                 });
             }
@@ -1818,7 +1823,7 @@ impl Component for App {
                 let Some(tex_file) = self.current_file.clone() else {
                     self.compile_after_save = true;
                     self.status_text = tr("Save file before compiling…");
-                    sender.input(AppMsg::SaveAsDialog);
+                    sender.send_or_ignore(AppMsg::SaveAsDialog);
                     return;
                 };
 
@@ -1905,14 +1910,11 @@ impl Component for App {
                 self.cancel_git_operation();
             }
             AppMsg::GitFileClicked(path) => {
-                sender.input(AppMsg::TreeFileClicked(path));
+                sender.send_or_ignore(AppMsg::TreeFileClicked(path));
             }
             AppMsg::GitDebouncedRefresh(generation) => {
-                if generation == self.git_debounce_gen {
-                    self.git_refresh_source = None;
-                    if self.source_control_visible {
-                        self.refresh_git_status(&sender, false);
-                    }
+                if generation == self.git_debounce_gen && self.source_control_visible {
+                    self.refresh_git_status(&sender, false);
                 }
             }
         }
@@ -1988,7 +1990,7 @@ impl Component for App {
                     self.schedule_git_refresh(&sender);
                 }
                 if self.is_dirty {
-                    sender.input(AppMsg::ScheduleAutoSave);
+                    sender.send_or_ignore(AppMsg::ScheduleAutoSave);
                 }
             }
             AppCmdMsg::SyncTexForwardFinished {

@@ -4,6 +4,7 @@ use relm4::gtk::{self, gio, glib};
 
 use crate::app::{App, AppMsg};
 use crate::i18n::tr;
+use crate::safe_send::SafeSender;
 
 pub const MENU_RECENT_LIMIT: usize = 3;
 
@@ -84,7 +85,7 @@ pub fn build_primary_menu(sender: ComponentSender<App>) -> PrimaryMenu {
     popover.set_has_arrow(true);
     popover.set_position(gtk::PositionType::Bottom);
     popover.connect_show(move |_| {
-        sender.input(AppMsg::DismissModals);
+        sender.send_or_ignore(AppMsg::DismissModals);
     });
 
     PrimaryMenu {

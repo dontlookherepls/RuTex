@@ -13,6 +13,7 @@ mod pdf_preview;
 mod persist;
 mod project_index;
 mod recovery;
+mod safe_send;
 mod selection_toolbar;
 mod settings;
 mod settings_dialog;
@@ -31,9 +32,69 @@ use relm4::RelmApp;
 use relm4::adw::prelude::*;
 use relm4::gtk;
 use relm4::gtk::gio;
+use std::backtrace::Backtrace;
+use std::io::Write;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use style::load_app_css;
 
 use app::helpers::load_editor_style_schemes;
+
+fn crash_log_path() -> Option<PathBuf> {
+    let base = std::env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("HOME").map(|home| PathBuf::from(home).join(".local").join("state"))
+        })?;
+    Some(base.join("rutex").join("crash-last.log"))
+}
+
+static CRASH_HOOK_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+fn install_crash_hook() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        if CRASH_HOOK_ACTIVE.swap(true, Ordering::SeqCst) {
+            let mut stderr = std::io::stderr().lock();
+            let _ = writeln!(stderr, "RuTex: panic while reporting a panic suppressed");
+            return;
+        }
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| default_hook(info)));
+        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let location = info
+                .location()
+                .map(|location| {
+                    format!(
+                        "{}:{}:{}",
+                        location.file(),
+                        location.line(),
+                        location.column()
+                    )
+                })
+                .unwrap_or_else(|| "unknown".to_string());
+            let message = info
+                .payload()
+                .downcast_ref::<&str>()
+                .copied()
+                .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
+                .unwrap_or("non-string panic payload");
+            let report = format!(
+                "RuTex crash report\nlocation: {location}\nmessage: {message}\nbacktrace:\n{}\n",
+                Backtrace::force_capture()
+            );
+            let mut stderr = std::io::stderr().lock();
+            let _ = writeln!(stderr, "{report}");
+            drop(stderr);
+            if let Some(path) = crash_log_path() {
+                if let Some(parent) = path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = std::fs::write(path, report);
+            }
+        }));
+        CRASH_HOOK_ACTIVE.store(false, Ordering::SeqCst);
+    }));
+}
 
 fn main() {
     if std::env::args().any(|arg| arg == "--check-i18n") {
@@ -47,6 +108,7 @@ fn main() {
         );
         return;
     }
+    install_crash_hook();
     let app = RelmApp::new("org.rutex.RuTex");
     let gapp = relm4::main_adw_application();
     gapp.set_flags(gio::ApplicationFlags::HANDLES_OPEN);

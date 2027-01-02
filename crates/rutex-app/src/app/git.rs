@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::i18n::tr;
+use crate::safe_send::SafeSender;
 use crate::source_control::GitConnectRequest;
 use relm4::ComponentSender;
 use rutex_git::{GitCancel, GitError, GitOptions};
@@ -84,9 +85,7 @@ impl App {
         }
         let was_visible = self.sidebar_any_visible();
         self.source_control_visible = false;
-        if let Some(source) = self.git_refresh_source.take() {
-            source.remove();
-        }
+        self.cancel_git_debounce();
         if was_visible && !self.sidebar_visible && !self.outline_visible {
             self.begin_sidebar_transition(sender);
         }
@@ -95,9 +94,6 @@ impl App {
     }
 
     pub(super) fn cancel_git_debounce(&mut self) {
-        if let Some(source) = self.git_refresh_source.take() {
-            source.remove();
-        }
         self.git_debounce_gen = self.git_debounce_gen.wrapping_add(1);
     }
 
@@ -105,16 +101,12 @@ impl App {
         if !self.source_control_visible {
             return;
         }
-        if let Some(source) = self.git_refresh_source.take() {
-            source.remove();
-        }
         self.git_debounce_gen = self.git_debounce_gen.wrapping_add(1);
         let generation = self.git_debounce_gen;
         let refresh_sender = sender.clone();
-        let source = glib::timeout_add_local_once(Duration::from_millis(600), move || {
-            refresh_sender.input(AppMsg::GitDebouncedRefresh(generation));
+        glib::timeout_add_local_once(Duration::from_millis(600), move || {
+            refresh_sender.send_or_ignore(AppMsg::GitDebouncedRefresh(generation));
         });
-        self.git_refresh_source = Some(source);
     }
 
     pub(super) fn refresh_git_status(&mut self, sender: &ComponentSender<Self>, fetch: bool) {
@@ -212,7 +204,7 @@ impl App {
             self.append_log(&format!("\n{message}\n"));
             return;
         }
-        sender.input(AppMsg::FileOpened(path));
+        sender.send_or_ignore(AppMsg::FileOpened(path));
     }
 
     pub(super) fn start_connect(

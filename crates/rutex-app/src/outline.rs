@@ -6,6 +6,7 @@ use relm4::gtk::{self, pango};
 use crate::i18n::tr;
 
 const MAX_OUTLINE_ENTRIES: usize = 500;
+const MAX_TITLE_MARKUP_DEPTH: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutlineKind {
@@ -324,7 +325,7 @@ fn read_braced(chars: &[char], start: usize) -> Option<(String, usize)> {
 fn latex_title_to_markup(title: &str) -> String {
     let chars: Vec<char> = title.chars().collect();
     let mut cursor = 0usize;
-    convert_title_segment(&chars, &mut cursor, false)
+    convert_title_segment(&chars, &mut cursor, false, 0)
 }
 
 #[derive(Clone, Copy)]
@@ -336,7 +337,12 @@ enum TitleStyle {
     Underline,
 }
 
-fn convert_title_segment(chars: &[char], cursor: &mut usize, stop_at_brace: bool) -> String {
+fn convert_title_segment(
+    chars: &[char],
+    cursor: &mut usize,
+    stop_at_brace: bool,
+    depth: usize,
+) -> String {
     let mut output = String::new();
     while *cursor < chars.len() {
         let ch = chars[*cursor];
@@ -346,7 +352,11 @@ fn convert_title_segment(chars: &[char], cursor: &mut usize, stop_at_brace: bool
         }
         if ch == '{' {
             *cursor += 1;
-            output.push_str(&convert_title_segment(chars, cursor, true));
+            if depth >= MAX_TITLE_MARKUP_DEPTH {
+                output.push_str(&consume_plain_group(chars, cursor));
+            } else {
+                output.push_str(&convert_title_segment(chars, cursor, true, depth + 1));
+            }
             continue;
         }
         if ch != '\\' {
@@ -380,7 +390,11 @@ fn convert_title_segment(chars: &[char], cursor: &mut usize, stop_at_brace: bool
             skip_whitespace(chars, cursor);
             if chars.get(*cursor) == Some(&'{') {
                 *cursor += 1;
-                let inner = convert_title_segment(chars, cursor, true);
+                let inner = if depth >= MAX_TITLE_MARKUP_DEPTH {
+                    consume_plain_group(chars, cursor)
+                } else {
+                    convert_title_segment(chars, cursor, true, depth + 1)
+                };
                 match style {
                     TitleStyle::Plain => output.push_str(&inner),
                     TitleStyle::Italic => {
@@ -419,12 +433,37 @@ fn convert_title_segment(chars: &[char], cursor: &mut usize, stop_at_brace: bool
                 skip_whitespace(chars, cursor);
                 if chars.get(*cursor) == Some(&'{') {
                     *cursor += 1;
-                    output.push_str(&convert_title_segment(chars, cursor, true));
+                    if depth >= MAX_TITLE_MARKUP_DEPTH {
+                        output.push_str(&consume_plain_group(chars, cursor));
+                    } else {
+                        output.push_str(&convert_title_segment(chars, cursor, true, depth + 1));
+                    }
                 } else {
                     *cursor = after_name;
                 }
             }
         }
+    }
+    output
+}
+
+fn consume_plain_group(chars: &[char], cursor: &mut usize) -> String {
+    let mut output = String::new();
+    let mut depth = 1usize;
+    while *cursor < chars.len() {
+        let ch = chars[*cursor];
+        *cursor += 1;
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    break;
+                }
+            }
+            _ => {}
+        }
+        push_escaped_char(&mut output, ch);
     }
     output
 }
@@ -518,6 +557,14 @@ mod tests {
             "<span font_family=\"monospace\">code</span> kept"
         );
         assert_eq!(latex_title_to_markup(r"\LaTeX{} and \ldots"), "LaTeX and …");
+    }
+
+    #[test]
+    fn deeply_nested_title_markup_does_not_overflow() {
+        let depth = MAX_TITLE_MARKUP_DEPTH + 200;
+        let title = format!("{}x{}", "{".repeat(depth), "}".repeat(depth));
+        let markup = latex_title_to_markup(&title);
+        assert!(markup.contains('x'));
     }
 
     #[test]
