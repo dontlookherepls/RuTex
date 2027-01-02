@@ -110,6 +110,14 @@ impl Component for App {
                     set_title: &window_title(&model.current_file, model.is_dirty),
                 },
 
+                #[name = "find_button"]
+                pack_end = &gtk::Button {
+                    set_icon_name: "edit-find-symbolic",
+                    set_tooltip_text: Some(&tr("Search in document (Ctrl+F)")),
+                    add_css_class: "flat",
+                    connect_clicked => AppMsg::ShowFind,
+                },
+
                 #[name = "menu_button"]
                 pack_end = &gtk::MenuButton {
                     set_icon_name: "open-menu-symbolic",
@@ -139,17 +147,13 @@ impl Component for App {
                     set_position: 542,
                     set_hexpand: true,
                     set_vexpand: true,
-                    set_margin_all: 8,
 
                     #[wrap(Some)]
                     #[name = "editor_overlay"]
                     set_start_child = &gtk::Overlay {
-                        add_css_class: "rutex-pane",
                         add_css_class: "rutex-editor",
                         #[watch]
                         set_class_active: ("rutex-editor-dark", model.dark_editor),
-                        #[watch]
-                        set_class_active: ("pane-active", model.active_pane == ActivePane::Editor),
                         set_overflow: gtk::Overflow::Hidden,
                         set_margin_end: 0,
 
@@ -195,9 +199,6 @@ impl Component for App {
 
                     #[wrap(Some)]
                     set_end_child = &gtk::Box {
-                        add_css_class: "rutex-pane",
-                        #[watch]
-                        set_class_active: ("pane-active", model.active_pane == ActivePane::Pdf),
                         set_overflow: gtk::Overflow::Hidden,
                         set_margin_start: 0,
                         set_hexpand: true,
@@ -227,12 +228,6 @@ impl Component for App {
                         set_margin_top: 8,
                         set_margin_bottom: 8,
                         add_css_class: "log-header",
-
-                        gtk::Label {
-                            set_label: "● ● ●",
-                            add_css_class: "log-dots",
-                            set_valign: gtk::Align::Center,
-                        },
 
                         gtk::Image {
                             set_icon_name: Some("utilities-terminal-symbolic"),
@@ -648,7 +643,6 @@ impl Component for App {
             spellcheck: None,
             latex_completion: None,
             personal_dictionary: Rc::clone(&personal_dictionary),
-            active_pane: ActivePane::Editor,
             log_buffer,
             log_end_mark,
             log_view: log_view.clone(),
@@ -801,6 +795,10 @@ impl Component for App {
         widgets
             .menu_button
             .update_property(&[gtk::accessible::Property::Label(&main_menu_label)]);
+        let find_button_label = tr("Find in document");
+        widgets
+            .find_button
+            .update_property(&[gtk::accessible::Property::Label(&find_button_label)]);
         let new_document_label = tr("New Document");
         widgets
             .new_document_button
@@ -854,21 +852,8 @@ impl Component for App {
             &model.buffer,
         ));
 
-        let editor_focus_sender = sender.clone();
-        widgets.source_view.connect_has_focus_notify(move |view| {
-            if view.has_focus() {
-                editor_focus_sender.send_or_ignore(AppMsg::SetActivePane(ActivePane::Editor));
-            }
-        });
-
         let pdf_widget = model.pdf_preview.widget().clone();
         pdf_widget.set_focusable(true);
-        let pdf_focus_sender = sender.clone();
-        pdf_widget.connect_has_focus_notify(move |widget| {
-            if widget.has_focus() {
-                pdf_focus_sender.send_or_ignore(AppMsg::SetActivePane(ActivePane::Pdf));
-            }
-        });
         let pdf_click_widget = pdf_widget.clone();
         let pdf_click_controller = gtk::EventControllerLegacy::new();
         pdf_click_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -1209,9 +1194,6 @@ impl Component for App {
             }
             AppMsg::ExternalConflictResponse { generation, choice } => {
                 self.handle_external_conflict_response(generation, choice, &sender, root);
-            }
-            AppMsg::SetActivePane(pane) => {
-                self.active_pane = pane;
             }
             AppMsg::ScheduleAutoSave => {
                 self.auto_save_generation = self.auto_save_generation.wrapping_add(1);

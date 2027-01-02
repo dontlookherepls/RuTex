@@ -10,9 +10,9 @@ headerbar {
 }
 
 .rutex-bottom-bar button {
-    min-height: 24px;
-    min-width: 24px;
-    padding: 2px 6px;
+    min-height: 32px;
+    min-width: 32px;
+    padding: 4px 8px;
 }
 
 .git-badge-clean,
@@ -54,12 +54,6 @@ headerbar {
     border-bottom: 1px solid alpha(@borders, 0.55);
 }
 
-.log-droplet .log-dots {
-    color: alpha(@popover_fg_color, 0.38);
-    font-size: 0.64em;
-    letter-spacing: 1px;
-}
-
 .log-droplet .log-title {
     color: @popover_fg_color;
     font-size: 0.88em;
@@ -71,9 +65,9 @@ headerbar {
 }
 
 .log-droplet .terminal-close {
-    min-height: 22px;
-    min-width: 22px;
-    padding: 2px;
+    min-height: 32px;
+    min-width: 32px;
+    padding: 4px;
     color: alpha(@popover_fg_color, 0.55);
     transition: color 140ms ease, background-color 140ms ease;
 }
@@ -111,20 +105,21 @@ headerbar {
 }
 
 .pdf-zoom-overlay {
-    padding: 3px;
+    padding: 4px;
     border-radius: 999px;
-    background-color: alpha(@headerbar_bg_color, 0.92);
+    background-color: @popover_bg_color;
+    color: @popover_fg_color;
     border: 1px solid alpha(@borders, 0.9);
-    opacity: 0.62;
-    transition: opacity 180ms ease;
 }
 
-.pdf-zoom-overlay:hover {
-    opacity: 1;
+.pdf-zoom-overlay entry {
+    color: @popover_fg_color;
 }
 
-.pdf-fit-active {
-    background-color: alpha(@accent_bg_color, 0.28);
+.pdf-zoom-overlay button {
+    min-width: 32px;
+    min-height: 32px;
+    padding: 4px;
 }
 
 .pdf-page-indicator {
@@ -132,9 +127,9 @@ headerbar {
 }
 
 .pdf-page-entry {
-    min-width: 42px;
-    min-height: 24px;
-    padding: 1px 4px;
+    min-width: 44px;
+    min-height: 30px;
+    padding: 2px 6px;
     border-radius: 8px;
     background-color: transparent;
 }
@@ -175,9 +170,9 @@ headerbar {
 }
 
 .rutex-sidebar-header button {
-    min-height: 28px;
-    min-width: 28px;
-    padding: 3px;
+    min-height: 32px;
+    min-width: 32px;
+    padding: 4px;
 }
 
 .file-tree-path {
@@ -323,31 +318,6 @@ headerbar {
     );
 }
 
-.rutex-pane {
-    border: 1px solid alpha(@borders, 0.75);
-    border-radius: 8px;
-}
-
-.rutex-pane.pane-active {
-    border-color: alpha(@accent_bg_color, 0.55);
-}
-
-.rutex-editor-dark {
-    background-color: #242424;
-}
-
-.rutex-editor-dark textview,
-.rutex-editor-dark textview text {
-    background-color: #242424;
-    color: #f6f5f4;
-    caret-color: #f6f5f4;
-}
-
-.rutex-editor-dark textview selection {
-    background-color: @accent_bg_color;
-    color: @accent_fg_color;
-}
-
 .rutex-editor textview.smooth-caret,
 .rutex-editor-dark textview.smooth-caret {
     caret-color: transparent;
@@ -357,15 +327,10 @@ headerbar {
     color: @popover_fg_color;
 }
 
-.selection-toolbar-popover > contents {
-    padding: 6px;
-    border-radius: 12px;
-}
-
 .selection-toolbar button {
-    min-width: 28px;
-    min-height: 28px;
-    padding: 3px;
+    min-width: 32px;
+    min-height: 32px;
+    padding: 4px;
     border-radius: 8px;
     color: @popover_fg_color;
     background-color: transparent;
@@ -395,11 +360,6 @@ headerbar {
     min-width: 1px;
     margin: 4px 2px;
     background-color: alpha(@borders, 0.9);
-}
-
-.latex-completion-popover > contents {
-    padding: 6px;
-    border-radius: 12px;
 }
 
 .latex-completion-list {
@@ -455,15 +415,15 @@ headerbar {
 }
 
 .find-bar entry {
-    min-height: 28px;
+    min-height: 32px;
     border-radius: 8px;
     font-size: 0.94em;
 }
 
 .find-bar-button {
-    min-width: 28px;
-    min-height: 28px;
-    padding: 3px;
+    min-width: 32px;
+    min-height: 32px;
+    padding: 4px;
     border-radius: 8px;
     color: alpha(@popover_fg_color, 0.82);
     background-color: transparent;
@@ -479,23 +439,12 @@ headerbar {
 }
 
 .find-bar-toggle {
-    min-width: 28px;
-    min-height: 28px;
-    padding: 1px 6px;
+    min-width: 32px;
+    min-height: 32px;
+    padding: 2px 6px;
     border-radius: 8px;
     font-size: 0.80em;
     font-weight: 600;
-    color: alpha(@popover_fg_color, 0.82);
-    background-color: transparent;
-}
-
-.find-bar-toggle:hover {
-    background-color: alpha(@popover_fg_color, 0.08);
-}
-
-.find-bar-toggle:checked {
-    background-color: alpha(@accent_bg_color, 0.30);
-    color: @popover_fg_color;
 }
 
 .find-count {

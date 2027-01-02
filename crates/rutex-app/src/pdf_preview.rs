@@ -16,7 +16,7 @@ use crate::settings::SettingsStore;
 use relm4::adw::prelude::*;
 use relm4::gtk::gdk;
 use relm4::gtk::{gio, glib};
-use relm4::{ComponentParts, ComponentSender, RelmWidgetExt, SimpleComponent, adw, gtk};
+use relm4::{ComponentParts, ComponentSender, SimpleComponent, adw, gtk};
 
 use geometry::{
     CANVAS_PAD, MAX_ZOOM, MIN_ZOOM, PAGE_GAP, ScrollAnchor, ZOOM_STEP, ZoomViewport,
@@ -256,7 +256,9 @@ impl SimpleComponent for PdfPreview {
                 },
 
                 #[name = "zoom_fit_button"]
-                gtk::Button {
+                gtk::ToggleButton {
+                    #[watch]
+                    set_active: model.fit_width,
                     #[watch]
                     set_label: &format!("{}%", (model.zoom * 100.0).round() as i32),
                     #[watch]
@@ -266,19 +268,17 @@ impl SimpleComponent for PdfPreview {
                         tr("Fit PDF to Width")
                     }),
                     add_css_class: "flat",
-                    #[watch]
-                    set_class_active: ("pdf-fit-active", model.fit_width),
                     connect_clicked => PdfPreviewMsg::ZoomFitWidth,
                 },
 
                 #[name = "zoom_fit_page_button"]
-                gtk::Button {
+                gtk::ToggleButton {
+                    #[watch]
+                    set_active: model.fit_page,
                     set_icon_name: "zoom-fit-best-symbolic",
                     #[watch]
                     set_tooltip_text: Some(&tr("Fit PDF to Page")),
                     add_css_class: "flat",
-                    #[watch]
-                    set_class_active: ("pdf-fit-active", model.fit_page),
                     connect_clicked => PdfPreviewMsg::ZoomFitPage,
                 },
 

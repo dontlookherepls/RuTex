@@ -84,12 +84,6 @@ pub(crate) enum PendingAction {
     CloseWindow,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ActivePane {
-    Editor,
-    Pdf,
-}
-
 #[derive(Debug, Clone)]
 pub(crate) struct PendingPush {
     message: String,
@@ -155,7 +149,6 @@ pub(crate) struct App {
     spellcheck: Option<SpellcheckController>,
     latex_completion: Option<LatexCompletionController>,
     personal_dictionary: Rc<RefCell<PersonalDictionary>>,
-    active_pane: ActivePane,
     log_buffer: gtk::TextBuffer,
     log_end_mark: gtk::TextMark,
     log_view: gtk::TextView,
@@ -352,7 +345,6 @@ pub(crate) enum AppMsg {
     SetWordWrap(bool),
     SetDarkEditor(bool),
     SetCompileOnSave(bool),
-    SetActivePane(ActivePane),
     ScheduleWordCount,
     WordCount(u64),
     ShowShortcuts,

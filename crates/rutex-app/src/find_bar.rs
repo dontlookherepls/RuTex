@@ -136,11 +136,13 @@ impl FindBarInner {
         entry.update_property(&[gtk::accessible::Property::Label(&entry_accessible)]);
 
         let case_button = gtk::ToggleButton::with_label("Aa");
+        case_button.add_css_class("flat");
         case_button.add_css_class("find-bar-toggle");
         let case_label = tr("Case sensitive");
         case_button.set_tooltip_text(Some(&case_label));
         case_button.update_property(&[gtk::accessible::Property::Label(&case_label)]);
         let whole_word_button = gtk::ToggleButton::with_label("ab");
+        whole_word_button.add_css_class("flat");
         whole_word_button.add_css_class("find-bar-toggle");
         let whole_word_label = tr("Whole word");
         whole_word_button.set_tooltip_text(Some(&whole_word_label));
@@ -792,7 +794,7 @@ fn is_current_result(open: bool, expected_generation: u64, generation: u64) -> b
 
 fn make_find_button(icon_name: &str, accessible_label: &str, tooltip: &str) -> gtk::Button {
     let image = gtk::Image::from_icon_name(icon_name);
-    image.set_pixel_size(14);
+    image.set_pixel_size(16);
     let button = gtk::Button::new();
     button.set_child(Some(&image));
     button.add_css_class("flat");
