@@ -173,6 +173,7 @@ pub(crate) struct App {
     is_dirty: bool,
     pdf_stale: bool,
     close_dirty: Rc<Cell<bool>>,
+    suppress_modified_notify: Rc<Cell<bool>>,
     allow_close: Rc<Cell<bool>>,
     is_compiling: bool,
     compile_gen: u64,
@@ -371,7 +372,7 @@ pub(crate) enum AppMsg {
     SaveAsCancelled,
     FileSaved(PathBuf),
     WriteFinished(WriteOutcome),
-    ModifiedChanged(bool),
+    ModifiedChanged,
     CloseRequested,
     UnsavedResponse {
         action: PendingAction,

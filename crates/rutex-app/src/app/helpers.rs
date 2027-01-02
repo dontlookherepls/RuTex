@@ -72,6 +72,69 @@ pub(super) fn schedule_file_load_tick(sender: ComponentSender<App>, generation: 
     });
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct EscapeState {
+    pub(super) conflict_dialog: bool,
+    pub(super) modal_dialog: bool,
+    pub(super) about_dialog: bool,
+    pub(super) shortcuts_dialog: bool,
+    pub(super) completion: bool,
+    pub(super) find_bar: bool,
+    pub(super) file_tree_search: bool,
+    pub(super) selection_toolbar: bool,
+    pub(super) log: bool,
+    pub(super) source_control: bool,
+    pub(super) outline: bool,
+    pub(super) sidebar: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum EscapeTarget {
+    None,
+    ConflictDialog,
+    ModalDialog,
+    AboutDialog,
+    ShortcutsDialog,
+    Completion,
+    FindBar,
+    FileTreeSearch,
+    SelectionToolbar,
+    Log,
+    SourceControl,
+    Outline,
+    Sidebar,
+}
+
+pub(super) fn escape_target(state: EscapeState) -> EscapeTarget {
+    if state.conflict_dialog {
+        EscapeTarget::ConflictDialog
+    } else if state.modal_dialog {
+        EscapeTarget::ModalDialog
+    } else if state.about_dialog {
+        EscapeTarget::AboutDialog
+    } else if state.shortcuts_dialog {
+        EscapeTarget::ShortcutsDialog
+    } else if state.completion {
+        EscapeTarget::Completion
+    } else if state.find_bar {
+        EscapeTarget::FindBar
+    } else if state.file_tree_search {
+        EscapeTarget::FileTreeSearch
+    } else if state.selection_toolbar {
+        EscapeTarget::SelectionToolbar
+    } else if state.log {
+        EscapeTarget::Log
+    } else if state.source_control {
+        EscapeTarget::SourceControl
+    } else if state.outline {
+        EscapeTarget::Outline
+    } else if state.sidebar {
+        EscapeTarget::Sidebar
+    } else {
+        EscapeTarget::None
+    }
+}
+
 pub(super) const MAX_LIVE_STATS_CHARS: i32 = 1_000_000;
 const PROJECT_INDEX_TIMEOUT: Duration = Duration::from_secs(8);
 
@@ -598,6 +661,49 @@ mod tests {
         assert_eq!(word_char_counts("ciao mondo\n"), (2, 11));
         assert_eq!(word_char_counts(""), (0, 0));
         assert_eq!(word_char_counts("uno  due\ttre"), (3, 12));
+    }
+
+    #[test]
+    fn escape_priority_closes_only_one_target() {
+        let mut state = EscapeState {
+            conflict_dialog: true,
+            modal_dialog: true,
+            about_dialog: true,
+            shortcuts_dialog: true,
+            completion: true,
+            find_bar: true,
+            file_tree_search: true,
+            selection_toolbar: true,
+            log: true,
+            source_control: true,
+            outline: true,
+            sidebar: true,
+        };
+        assert_eq!(escape_target(state), EscapeTarget::ConflictDialog);
+        state.conflict_dialog = false;
+        assert_eq!(escape_target(state), EscapeTarget::ModalDialog);
+        state.modal_dialog = false;
+        assert_eq!(escape_target(state), EscapeTarget::AboutDialog);
+        state.about_dialog = false;
+        assert_eq!(escape_target(state), EscapeTarget::ShortcutsDialog);
+        state.shortcuts_dialog = false;
+        assert_eq!(escape_target(state), EscapeTarget::Completion);
+        state.completion = false;
+        assert_eq!(escape_target(state), EscapeTarget::FindBar);
+        state.find_bar = false;
+        assert_eq!(escape_target(state), EscapeTarget::FileTreeSearch);
+        state.file_tree_search = false;
+        assert_eq!(escape_target(state), EscapeTarget::SelectionToolbar);
+        state.selection_toolbar = false;
+        assert_eq!(escape_target(state), EscapeTarget::Log);
+        state.log = false;
+        assert_eq!(escape_target(state), EscapeTarget::SourceControl);
+        state.source_control = false;
+        assert_eq!(escape_target(state), EscapeTarget::Outline);
+        state.outline = false;
+        assert_eq!(escape_target(state), EscapeTarget::Sidebar);
+        state.sidebar = false;
+        assert_eq!(escape_target(state), EscapeTarget::None);
     }
 
     #[test]

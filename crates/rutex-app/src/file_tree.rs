@@ -249,6 +249,10 @@ impl FileTree {
             .set(self.search_generation.get().wrapping_add(1));
     }
 
+    pub fn has_search(&self) -> bool {
+        self.search_entry.is_visible() && !self.search_entry.text().trim().is_empty()
+    }
+
     pub fn clear_search(&self) -> bool {
         if self.search_entry.text().is_empty() {
             return false;

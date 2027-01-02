@@ -447,9 +447,14 @@ impl Component for App {
             }
         });
 
+        let suppress_modified_notify = Rc::new(Cell::new(false));
+        let modified_suppress = Rc::clone(&suppress_modified_notify);
         let modified_sender = sender.clone();
-        buffer.connect_modified_changed(move |buf| {
-            modified_sender.send_or_ignore(AppMsg::ModifiedChanged(buf.is_modified()));
+        buffer.connect_modified_changed(move |_| {
+            if modified_suppress.get() {
+                return;
+            }
+            modified_sender.send_or_ignore(AppMsg::ModifiedChanged);
         });
 
         let cursor_sender = sender.clone();
@@ -897,6 +902,7 @@ impl Component for App {
             is_dirty: false,
             pdf_stale: false,
             close_dirty,
+            suppress_modified_notify,
             allow_close,
             is_compiling: false,
             compile_gen: 0,
@@ -1066,6 +1072,12 @@ impl Component for App {
             }
         });
         model.source_view = Some(widgets.source_view.clone());
+        model.find_bar = Some(FindBar::install(
+            &widgets.editor_overlay,
+            &widgets.source_view,
+            &model.buffer,
+        ));
+        let find_bar_for_keys = model.find_bar.clone();
 
         let editor_focus_sender = sender.clone();
         widgets.source_view.connect_has_focus_notify(move |view| {
@@ -1140,9 +1152,15 @@ impl Component for App {
         key_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
         let escape_sender = sender.clone();
         let arrow_view = widgets.source_view.clone();
-        let arrow_root = root.clone();
+        let key_root = root.clone();
         key_controller.connect_key_pressed(move |_, key, _, modifiers| {
             if key == gdk::Key::Escape {
+                let focus = gtk::prelude::GtkWindowExt::focus(&key_root);
+                if let (Some(find_bar), Some(focus)) = (&find_bar_for_keys, focus.as_ref())
+                    && find_bar.owns_widget(focus)
+                {
+                    return glib::Propagation::Proceed;
+                }
                 escape_sender.send_or_ignore(AppMsg::EscapePressed);
                 return glib::Propagation::Stop;
             }
@@ -1150,17 +1168,7 @@ impl Component for App {
                 key,
                 gdk::Key::Left | gdk::Key::Right | gdk::Key::Up | gdk::Key::Down
             );
-            if !arrow || arrow_view.has_focus() {
-                return glib::Propagation::Proceed;
-            }
-            if let Some(focus) = gtk::prelude::GtkWindowExt::focus(&arrow_root)
-                && (focus.is::<gtk::Entry>()
-                    || focus.is::<gtk::PasswordEntry>()
-                    || focus.is::<gtk::SearchEntry>()
-                    || focus.is::<gtk::SpinButton>()
-                    || focus.is::<gtk::Text>()
-                    || focus.is::<gtk::TextView>())
-            {
+            if !arrow || gtk::prelude::GtkWindowExt::focus(&key_root).is_some() {
                 return glib::Propagation::Proceed;
             }
 
@@ -1212,11 +1220,6 @@ impl Component for App {
             model.word_wrap,
         ));
         install_smooth_caret(&widgets.source_view, &model.caret_layer);
-        model.find_bar = Some(FindBar::install(
-            &widgets.editor_overlay,
-            &widgets.source_view,
-            &model.buffer,
-        ));
         model.selection_toolbar = Some(install_selection_toolbar(
             &widgets.editor_overlay,
             &widgets.source_view,
@@ -1278,7 +1281,8 @@ impl Component for App {
 
     fn update(&mut self, msg: Self::Input, sender: ComponentSender<Self>, root: &Self::Root) {
         match msg {
-            AppMsg::ModifiedChanged(dirty) => {
+            AppMsg::ModifiedChanged => {
+                let dirty = self.buffer.is_modified();
                 self.is_dirty = dirty;
                 self.close_dirty.set(dirty);
                 if dirty {
@@ -1668,49 +1672,82 @@ impl Component for App {
                 }
             }
             AppMsg::EscapePressed => {
-                if self.dismiss_external_conflict_dialog() {
-                    return;
-                }
-                if self.dismiss_active_modal() {
-                    return;
-                }
-                if self.dismiss_about_dialog() {
-                    return;
-                }
-                if self.dismiss_shortcuts_dialog() {
-                    return;
-                }
-                if self
-                    .latex_completion
-                    .as_ref()
-                    .is_some_and(LatexCompletionController::close)
-                {
-                    return;
-                }
-                if self.find_bar.as_ref().is_some_and(FindBar::close) {
-                    return;
-                }
-                if self.file_tree.clear_search() {
-                    return;
-                }
-                if self
-                    .selection_toolbar
-                    .as_ref()
-                    .is_some_and(SelectionToolbarHandle::hide)
-                {
-                    return;
-                }
-                if self.source_control_visible {
-                    self.hide_source_control(&sender);
-                }
-                if self.outline_visible {
-                    self.hide_outline(&sender);
-                }
-                if self.sidebar_visible {
-                    self.hide_sidebar(&sender);
-                }
-                if self.log_visible {
-                    self.hide_log();
+                let state = EscapeState {
+                    conflict_dialog: self
+                        .external_conflict_dialog
+                        .as_ref()
+                        .is_some_and(|dialog| dialog.is_visible()),
+                    modal_dialog: self.modal_host.is_visible(),
+                    about_dialog: self
+                        .about_dialog
+                        .as_ref()
+                        .is_some_and(|dialog| dialog.is_visible()),
+                    shortcuts_dialog: self
+                        .shortcuts_dialog
+                        .as_ref()
+                        .is_some_and(|dialog| dialog.is_visible()),
+                    completion: self
+                        .latex_completion
+                        .as_ref()
+                        .is_some_and(LatexCompletionController::is_active),
+                    find_bar: self
+                        .find_bar
+                        .as_ref()
+                        .is_some_and(FindBar::is_open_or_visible),
+                    file_tree_search: self.file_tree.has_search(),
+                    selection_toolbar: self
+                        .selection_toolbar
+                        .as_ref()
+                        .is_some_and(SelectionToolbarHandle::is_active),
+                    log: self.log_visible,
+                    source_control: self.source_control_visible,
+                    outline: self.outline_visible,
+                    sidebar: self.sidebar_visible,
+                };
+                match escape_target(state) {
+                    EscapeTarget::ConflictDialog => {
+                        self.dismiss_external_conflict_dialog();
+                    }
+                    EscapeTarget::ModalDialog => {
+                        self.dismiss_active_modal();
+                    }
+                    EscapeTarget::AboutDialog => {
+                        self.dismiss_about_dialog();
+                    }
+                    EscapeTarget::ShortcutsDialog => {
+                        self.dismiss_shortcuts_dialog();
+                    }
+                    EscapeTarget::Completion => {
+                        if let Some(completion) = &self.latex_completion {
+                            completion.close();
+                        }
+                    }
+                    EscapeTarget::FindBar => {
+                        if let Some(find_bar) = &self.find_bar {
+                            find_bar.close();
+                        }
+                    }
+                    EscapeTarget::FileTreeSearch => {
+                        self.file_tree.clear_search();
+                    }
+                    EscapeTarget::SelectionToolbar => {
+                        if let Some(toolbar) = &self.selection_toolbar {
+                            toolbar.hide();
+                        }
+                    }
+                    EscapeTarget::Log => {
+                        self.hide_log();
+                    }
+                    EscapeTarget::SourceControl => {
+                        self.hide_source_control(&sender);
+                    }
+                    EscapeTarget::Outline => {
+                        self.hide_outline(&sender);
+                    }
+                    EscapeTarget::Sidebar => {
+                        self.hide_sidebar(&sender);
+                    }
+                    EscapeTarget::None => {}
                 }
             }
             AppMsg::ToggleLog => {
@@ -1835,6 +1872,7 @@ impl Component for App {
                 if self.file_load_restore_highlighting.is_some() {
                     self.finish_file_load();
                     self.clear_buffer_irreversibly();
+                    self.suppress_modified_notify.set(false);
                 }
                 self.file_loader = None;
                 self.open_generation = self.open_generation.wrapping_add(1);
@@ -1890,6 +1928,12 @@ impl Component for App {
                 }
             }
             AppMsg::ShowFind => {
+                if let Some(completion) = &self.latex_completion {
+                    completion.close();
+                }
+                if let Some(toolbar) = &self.selection_toolbar {
+                    toolbar.hide();
+                }
                 if let Some(find_bar) = &self.find_bar {
                     find_bar.open();
                 }

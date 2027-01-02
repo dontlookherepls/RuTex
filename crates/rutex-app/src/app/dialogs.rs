@@ -508,12 +508,15 @@ impl App {
     }
 
     pub(super) fn dismiss_external_conflict_dialog(&mut self) -> bool {
-        let Some(dialog) = self.external_conflict_dialog.take() else {
+        let Some(dialog) = self.external_conflict_dialog.as_ref() else {
             return false;
         };
-        self.pending_external_conflict = None;
-        self.external_conflict_generation = self.external_conflict_generation.wrapping_add(1);
-        if dialog.is_visible() {
+        if !dialog.is_visible() {
+            return false;
+        }
+        if let Some(dialog) = self.external_conflict_dialog.take() {
+            self.pending_external_conflict = None;
+            self.external_conflict_generation = self.external_conflict_generation.wrapping_add(1);
             dialog.close();
             true
         } else {

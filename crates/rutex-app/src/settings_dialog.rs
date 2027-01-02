@@ -144,6 +144,10 @@ impl ModalHost {
         }
     }
 
+    pub fn is_visible(&self) -> bool {
+        self.dialog_state.get() == DialogState::Presented
+    }
+
     pub fn hide(&self) -> bool {
         if self.dialog_state.get() != DialogState::Presented {
             return false;

@@ -368,10 +368,15 @@ impl LatexCompletionController {
         Self { popover, state }
     }
 
+    pub(crate) fn is_active(&self) -> bool {
+        let state = self.state.borrow();
+        state.pending_update || state.range.is_some() || self.popover.is_visible()
+    }
+
     pub(crate) fn close(&self) -> bool {
-        let visible = self.popover.is_visible();
+        let active = self.is_active();
         dismiss_completion(&self.popover, &self.state);
-        visible
+        active
     }
 }
 

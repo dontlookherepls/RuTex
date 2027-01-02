@@ -32,6 +32,10 @@ pub struct SelectionToolbarHandle {
 }
 
 impl SelectionToolbarHandle {
+    pub fn is_active(&self) -> bool {
+        self.toolbar.state.get()
+    }
+
     pub fn hide(&self) -> bool {
         let active = self.toolbar.state.get();
         if active {

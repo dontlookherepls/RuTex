@@ -36,6 +36,13 @@ fn recent_file_label(path: &Path) -> String {
     }
 }
 
+fn remember_recent_entry(settings: &mut settings::AppSettings, path_string: &str) {
+    settings.last_file = path_string.to_string();
+    settings.recent_files.retain(|item| item != path_string);
+    settings.recent_files.insert(0, path_string.to_string());
+    settings.recent_files.truncate(settings::MAX_RECENT_FILES);
+}
+
 fn pdf_is_older_than_sources<'a>(
     pdf_path: &Path,
     sources: impl IntoIterator<Item = &'a PathBuf>,
@@ -94,6 +101,7 @@ impl App {
             if was_loading {
                 self.clear_buffer_irreversibly();
             }
+            self.suppress_modified_notify.set(false);
             self.pending_open = None;
             self.report_file_open_error(&path, err);
             self.close_loading_dialog();
@@ -126,6 +134,7 @@ impl App {
         self.compile_master = None;
         self.primary_menu.set_compiling(false);
         self.buffer.set_modified(false);
+        self.suppress_modified_notify.set(false);
         self.current_file = Some(path.to_path_buf());
         let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
         self.current_file_key = Some(canonical.to_string_lossy().into_owned());
@@ -138,6 +147,9 @@ impl App {
         if self.file_tree.current_root().is_none()
             && let Some(parent) = path.parent()
         {
+            self.settings.update(|settings| {
+                settings.last_folder = parent.to_string_lossy().into_owned();
+            });
             self.file_tree.set_root_dir(parent.to_path_buf());
         }
         let path = path.to_path_buf();
@@ -278,6 +290,7 @@ impl App {
         if self.file_load_restore_highlighting.is_some() {
             return;
         }
+        self.suppress_modified_notify.set(true);
         let highlighting_enabled = self.buffer.is_highlight_syntax();
         self.buffer.set_highlight_syntax(false);
         self.buffer.begin_irreversible_action();
@@ -501,18 +514,8 @@ impl App {
     pub(super) fn remember_recent_file(&mut self, path: &Path) {
         let canonical = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
         let path_string = canonical.to_string_lossy().into_owned();
-        let folder = canonical
-            .parent()
-            .map(|parent| parent.to_string_lossy().into_owned());
-        self.settings.update(|settings| {
-            settings.last_file = path_string.clone();
-            if let Some(folder) = &folder {
-                settings.last_folder = folder.clone();
-            }
-            settings.recent_files.retain(|item| item != &path_string);
-            settings.recent_files.insert(0, path_string.clone());
-            settings.recent_files.truncate(settings::MAX_RECENT_FILES);
-        });
+        self.settings
+            .update(|settings| remember_recent_entry(settings, &path_string));
         self.settings.save_now();
         self.refresh_recent_menu();
     }
@@ -693,6 +696,10 @@ impl App {
                             if self.file_tree.current_root().is_none()
                                 && let Some(parent) = path.parent()
                             {
+                                self.settings.update(|settings| {
+                                    settings.last_folder = parent.to_string_lossy().into_owned();
+                                });
+                                self.settings.schedule_save();
                                 self.file_tree.set_root_dir(parent.to_path_buf());
                             }
                             self.file_tree.set_active_file(Some(path.clone()));
@@ -824,6 +831,10 @@ impl App {
             if self.file_tree.current_root().is_none()
                 && let Some(parent) = path.parent()
             {
+                self.settings.update(|settings| {
+                    settings.last_folder = parent.to_string_lossy().into_owned();
+                });
+                self.settings.schedule_save();
                 self.file_tree.set_root_dir(parent.to_path_buf());
             }
             self.file_tree.set_active_file(Some(path));
@@ -1016,5 +1027,18 @@ mod tests {
             "main.tex — tesi"
         );
         assert_eq!(recent_file_label(Path::new("main.tex")), "main.tex");
+    }
+
+    #[test]
+    fn remembering_recent_file_keeps_explicit_last_folder() {
+        let mut settings = settings::AppSettings::default_with_dark(false);
+        settings.last_folder = "/home/user/tesi".to_string();
+        remember_recent_entry(&mut settings, "/home/user/tesi/chapters/intro.tex");
+        assert_eq!(settings.last_file, "/home/user/tesi/chapters/intro.tex");
+        assert_eq!(settings.last_folder, "/home/user/tesi");
+        assert_eq!(
+            settings.recent_files,
+            vec!["/home/user/tesi/chapters/intro.tex".to_string()]
+        );
     }
 }

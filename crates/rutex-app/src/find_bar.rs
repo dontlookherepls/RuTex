@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -14,6 +14,7 @@ const SEARCH_CHUNK_CHARS: i32 = 16_384;
 const TAG_APPLY_BATCH: usize = 64;
 const TICK_BUDGET_MS: u64 = 5;
 const SHOW_DURATION_MS: u32 = 150;
+const HIDE_SETTLE_MS: u64 = 40;
 const MAX_MATCHES: usize = 5000;
 
 struct SearchPattern {
@@ -84,6 +85,7 @@ struct FindBarInner {
     match_tag: gtk::TextTag,
     current_tag: gtk::TextTag,
     state: RefCell<SearchState>,
+    visibility_generation: Cell<u64>,
 }
 
 #[derive(Clone)]
@@ -110,6 +112,16 @@ impl FindBar {
 
     pub fn close(&self) -> bool {
         self.inner.close()
+    }
+
+    pub fn is_open_or_visible(&self) -> bool {
+        self.inner.is_open()
+            || self.inner.revealer.is_visible()
+            || self.inner.revealer.reveals_child()
+    }
+
+    pub fn owns_widget(&self, widget: &gtk::Widget) -> bool {
+        widget.is_ancestor(&self.inner.revealer)
     }
 }
 
@@ -181,11 +193,6 @@ impl FindBarInner {
         revealer.set_margin_start(12);
         revealer.set_margin_end(12);
         revealer.set_child(Some(&bar));
-        revealer.connect_child_revealed_notify(|revealer| {
-            if !revealer.reveals_child() && !revealer.is_child_revealed() {
-                revealer.set_visible(false);
-            }
-        });
 
         let match_tag = gtk::TextTag::new(Some("rutex-find-match"));
         buffer.tag_table().add(&match_tag);
@@ -208,6 +215,7 @@ impl FindBarInner {
             match_tag,
             current_tag,
             state: RefCell::new(SearchState::default()),
+            visibility_generation: Cell::new(0),
         };
         inner.apply_highlight_colors();
         inner
@@ -240,16 +248,26 @@ impl FindBarInner {
             }
         });
 
-        let key_controller = gtk::EventControllerKey::new();
-        key_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let escape_controller = gtk::EventControllerKey::new();
+        escape_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(self);
-        key_controller.connect_key_pressed(move |_, key, _, modifiers| {
+        escape_controller.connect_key_pressed(move |_, key, _, _| {
             if key == gdk::Key::Escape {
                 if let Some(inner) = weak.upgrade() {
                     inner.close();
                 }
                 glib::Propagation::Stop
-            } else if key == gdk::Key::Return || key == gdk::Key::KP_Enter {
+            } else {
+                glib::Propagation::Proceed
+            }
+        });
+        self.revealer.add_controller(escape_controller);
+
+        let key_controller = gtk::EventControllerKey::new();
+        key_controller.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        key_controller.connect_key_pressed(move |_, key, _, modifiers| {
+            if key == gdk::Key::Return || key == gdk::Key::KP_Enter {
                 if let Some(inner) = weak.upgrade() {
                     inner.navigate(!modifiers.contains(gdk::ModifierType::SHIFT_MASK));
                 }
@@ -328,16 +346,6 @@ impl FindBarInner {
         self.set_bar_visible(true);
         self.entry.grab_focus();
         self.entry.select_region(0, -1);
-        let weak = Rc::downgrade(self);
-        glib::idle_add_local_once(move || {
-            if let Some(inner) = weak.upgrade()
-                && inner.is_open()
-                && !inner.entry.has_focus()
-            {
-                inner.entry.grab_focus();
-                inner.entry.select_region(0, -1);
-            }
-        });
 
         let generation = self.invalidate_search();
         self.set_status("");
@@ -348,7 +356,8 @@ impl FindBarInner {
     }
 
     fn close(self: &Rc<Self>) -> bool {
-        if !self.is_open() {
+        let visible = self.revealer.is_visible() || self.revealer.reveals_child();
+        if !self.is_open() && !visible {
             return false;
         }
         {
@@ -369,12 +378,14 @@ impl FindBarInner {
         true
     }
 
-    fn set_bar_visible(&self, show: bool) {
+    fn set_bar_visible(self: &Rc<Self>, show: bool) {
         let duration = if animations_enabled() {
             SHOW_DURATION_MS
         } else {
             0
         };
+        let generation = self.visibility_generation.get().wrapping_add(1);
+        self.visibility_generation.set(generation);
         self.revealer.set_transition_duration(duration);
         if show {
             self.revealer.set_visible(true);
@@ -385,6 +396,21 @@ impl FindBarInner {
             self.revealer.set_reveal_child(false);
             if duration == 0 {
                 self.revealer.set_visible(false);
+            } else {
+                let weak = Rc::downgrade(self);
+                glib::timeout_add_local_once(
+                    Duration::from_millis(u64::from(duration) + HIDE_SETTLE_MS),
+                    move || {
+                        let Some(inner) = weak.upgrade() else {
+                            return;
+                        };
+                        if inner.visibility_generation.get() == generation
+                            && !inner.revealer.reveals_child()
+                        {
+                            inner.revealer.set_visible(false);
+                        }
+                    },
+                );
             }
         }
     }
