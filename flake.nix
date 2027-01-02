@@ -55,6 +55,16 @@
           pgf
           pdfcol
           tikzfill
+          # Common document packages kept lightweight instead of pulling texliveFull.
+          needspace
+          csquotes
+          multirow
+          comment
+          cleveref
+          ragged2e
+          tocloft
+          lastpage
+          glossaries
         ]);
 
         xdgDataDirs = pkgs.lib.makeSearchPath "share" [
@@ -116,7 +126,9 @@
 
             preFixup = ''
               gappsWrapperArgs+=(
-                --prefix PATH : ${pkgs.lib.makeBinPath [ texlive pkgs.git ]}
+                # Prefer a TeX Live already installed by the user; fall back to
+                # RuTex's bundled environment when none is available.
+                --suffix PATH : ${pkgs.lib.makeBinPath [ texlive pkgs.git ]}
                 --set DICPATH ${spellDictPath}
                 --set RUST_BACKTRACE 1
               )
@@ -186,6 +198,21 @@
           };
 
           shellHook = ''
+            # Keep the bundled TeX Live as a fallback behind any user-installed
+            # TeX distribution in PATH.
+            texlive_bin="${texlive}/bin"
+            filtered_path=""
+            old_ifs="$IFS"
+            IFS=:
+            for dir in $PATH; do
+              if [ "$dir" != "$texlive_bin" ]; then
+                filtered_path="''${filtered_path:+$filtered_path:}$dir"
+              fi
+            done
+            IFS="$old_ifs"
+            export PATH="''${filtered_path:+$filtered_path:}$texlive_bin"
+            unset texlive_bin filtered_path old_ifs dir
+
             # Populate XDG_DATA_DIRS with GTK/Adwaita/GSettings schemas and the
             # in-tree app icon for `cargo run`.
             for p in ${pkgs.gsettings-desktop-schemas}/share/gsettings-schemas/* \
