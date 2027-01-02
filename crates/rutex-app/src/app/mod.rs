@@ -1,9 +1,11 @@
+mod actions;
 mod compile;
 mod component;
 mod dialogs;
 mod files;
 mod git;
 pub(crate) mod helpers;
+mod keyboard;
 mod master;
 mod synctex_actions;
 mod writer;
