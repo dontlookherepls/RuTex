@@ -908,13 +908,6 @@ impl Component for App {
             });
         });
 
-        install_keyboard_controller(
-            &root,
-            &widgets.source_view,
-            model.find_bar.clone(),
-            sender.clone(),
-        );
-
         let focus_view = widgets.source_view.clone();
         root.connect_map(move |_| {
             focus_view.grab_focus();
@@ -958,6 +951,13 @@ impl Component for App {
             &model.buffer,
             Rc::clone(&model.project_index),
         ));
+        install_keyboard_controller(
+            &root,
+            &widgets.source_view,
+            model.find_bar.clone(),
+            model.latex_completion.clone(),
+            sender.clone(),
+        );
         if initial_settings.window_maximized {
             let maximize_root = root.clone();
             glib::idle_add_local_once(move || {

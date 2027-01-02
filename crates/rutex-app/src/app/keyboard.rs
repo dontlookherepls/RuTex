@@ -1,5 +1,6 @@
 use crate::app::{App, AppMsg};
 use crate::find_bar::FindBar;
+use crate::latex_completion::LatexCompletionController;
 use crate::safe_send::SafeSender;
 use relm4::ComponentSender;
 use relm4::adw;
@@ -10,6 +11,7 @@ pub(super) fn install_keyboard_controller(
     root: &adw::ApplicationWindow,
     source_view: &sourceview5::View,
     find_bar: Option<FindBar>,
+    completion: Option<LatexCompletionController>,
     sender: ComponentSender<App>,
 ) {
     let key_controller = gtk::EventControllerKey::new();
@@ -22,6 +24,12 @@ pub(super) fn install_keyboard_controller(
             let focus = gtk::prelude::GtkWindowExt::focus(&key_root);
             if let (Some(find_bar), Some(focus)) = (&find_bar, focus.as_ref())
                 && find_bar.owns_widget(focus)
+            {
+                return glib::Propagation::Proceed;
+            }
+            if let (Some(completion), Some(focus)) = (&completion, focus.as_ref())
+                && focus.is_ancestor(&arrow_view)
+                && completion.is_active()
             {
                 return glib::Propagation::Proceed;
             }

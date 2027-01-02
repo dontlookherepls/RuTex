@@ -618,6 +618,7 @@ impl SimpleComponent for PdfPreview {
         widgets
             .page_entry
             .update_property(&[gtk::accessible::Property::Label(&page_entry_label)]);
+        relm4::gtk::prelude::EditableExt::set_alignment(&widgets.page_entry, 1.0);
         widgets.page_entry.set_text("1");
         let mut model = model;
         model.page_entry = Some(widgets.page_entry.clone());

@@ -107,6 +107,7 @@ struct CompletionPlacement {
     max_height: i32,
 }
 
+#[derive(Clone)]
 pub(crate) struct LatexCompletionController {
     popover: gtk::Popover,
     state: Rc<RefCell<CompletionState>>,
@@ -289,12 +290,27 @@ impl LatexCompletionController {
         let keyboard = gtk::EventControllerKey::new();
         keyboard.set_propagation_phase(gtk::PropagationPhase::Capture);
         keyboard.connect_key_pressed(move |_, key, _, _| {
-            if keyboard_state.borrow().range.is_none() {
-                return glib::Propagation::Proceed;
-            }
             let Some(popover) = keyboard_popover.upgrade() else {
                 return glib::Propagation::Proceed;
             };
+            if key == gdk::Key::Escape {
+                let active = {
+                    let state = keyboard_state.borrow();
+                    completion_is_active(
+                        state.pending_update,
+                        state.range.is_some(),
+                        popover.is_visible(),
+                    )
+                };
+                if active {
+                    dismiss_completion(&popover, &keyboard_state);
+                    return glib::Propagation::Stop;
+                }
+                return glib::Propagation::Proceed;
+            }
+            if keyboard_state.borrow().range.is_none() {
+                return glib::Propagation::Proceed;
+            }
             match key {
                 gdk::Key::Up | gdk::Key::Down => {
                     let mut state = keyboard_state.borrow_mut();
@@ -343,10 +359,6 @@ impl LatexCompletionController {
                         glib::Propagation::Proceed
                     }
                 }
-                gdk::Key::Escape => {
-                    dismiss_completion(&popover, &keyboard_state);
-                    glib::Propagation::Stop
-                }
                 _ => glib::Propagation::Proceed,
             }
         });
@@ -370,7 +382,11 @@ impl LatexCompletionController {
 
     pub(crate) fn is_active(&self) -> bool {
         let state = self.state.borrow();
-        state.pending_update || state.range.is_some() || self.popover.is_visible()
+        completion_is_active(
+            state.pending_update,
+            state.range.is_some(),
+            self.popover.is_visible(),
+        )
     }
 
     pub(crate) fn close(&self) -> bool {
@@ -378,6 +394,10 @@ impl LatexCompletionController {
         dismiss_completion(&self.popover, &self.state);
         active
     }
+}
+
+fn completion_is_active(pending_update: bool, has_range: bool, popover_visible: bool) -> bool {
+    pending_update || has_range || popover_visible
 }
 
 fn clear_completion_state(state: &Rc<RefCell<CompletionState>>) {
@@ -1402,5 +1422,13 @@ mod tests {
                 max_height: COMPLETION_MAX_HEIGHT,
             })
         );
+    }
+
+    #[test]
+    fn completion_activity_includes_pending_updates_and_visible_popovers() {
+        assert!(!completion_is_active(false, false, false));
+        assert!(completion_is_active(true, false, false));
+        assert!(completion_is_active(false, true, false));
+        assert!(completion_is_active(false, false, true));
     }
 }

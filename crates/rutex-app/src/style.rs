@@ -129,7 +129,7 @@ headerbar {
 .pdf-page-entry {
     min-width: 44px;
     min-height: 30px;
-    padding: 2px 6px;
+    padding: 2px 5px;
     border-radius: 8px;
     background-color: transparent;
 }
