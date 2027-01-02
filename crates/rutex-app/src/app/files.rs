@@ -19,6 +19,8 @@ use relm4::{ComponentController, ComponentSender, adw};
 use sourceview5::prelude::*;
 
 const EXTERNAL_CHANGE_DEBOUNCE_MS: u64 = 350;
+const NEW_DOCUMENT_TEMPLATE: &str =
+    "\\documentclass{article}\n\n\\begin{document}\n\n\\mbox{}\n\n\\end{document}\n";
 
 fn recent_file_label(path: &Path) -> String {
     let name = path
@@ -301,6 +303,80 @@ impl App {
         self.buffer.set_modified(false);
     }
 
+    pub(super) fn create_new_document(&mut self, sender: &ComponentSender<Self>) {
+        self.finish_file_load();
+        self.file_loader = None;
+        self.open_generation = self.open_generation.wrapping_add(1);
+        self.pending_open = None;
+        self.close_loading_dialog();
+
+        self.cancel_synctex();
+        if let Some(cancel) = self.compile_cancel.take() {
+            cancel.cancel();
+        }
+        self.compile_gen = self.compile_gen.wrapping_add(1);
+        self.is_compiling = false;
+        self.compile_master = None;
+        self.primary_menu.set_compiling(false);
+
+        self.dismiss_active_modal();
+        self.dismiss_external_conflict_dialog();
+        self.pending_external_conflict = None;
+        self.external_conflict_dialog = None;
+        self.external_conflict_generation = self.external_conflict_generation.wrapping_add(1);
+        self.cancel_file_monitor();
+        self.pending_jump = None;
+        self.restore_cursor_for = None;
+        self.pending_action = None;
+        self.pending_push = None;
+        self.compile_after_save = false;
+        self.pending_saves.clear();
+        self.auto_save_in_flight = false;
+
+        if let Some(previous) = self.current_file.clone() {
+            recovery::clear_document(Some(&previous));
+        } else {
+            recovery::clear_document(None);
+        }
+        self.current_file = None;
+        self.current_file_key = None;
+        self.file_stamp = None;
+
+        self.suppress_modified_notify.set(true);
+        self.buffer.begin_irreversible_action();
+        self.buffer.set_text(NEW_DOCUMENT_TEMPLATE);
+        self.buffer.end_irreversible_action();
+        if let Some(cursor) = self.buffer.iter_at_line(4) {
+            self.buffer.place_cursor(&cursor);
+        }
+        self.buffer.set_modified(false);
+        self.suppress_modified_notify.set(false);
+        self.is_dirty = false;
+        self.close_dirty.set(false);
+
+        self.file_tree.set_active_file(None);
+        if let Some(find_bar) = &self.find_bar {
+            find_bar.close();
+        }
+        if let Some(completion) = &self.latex_completion {
+            completion.close();
+        }
+        if let Some(toolbar) = &self.selection_toolbar {
+            toolbar.hide();
+        }
+        self.set_pdf_stale(false);
+        self.pdf_preview.emit(PdfPreviewMsg::Clear);
+        self.pdf_page_count = 0;
+        self.status_text = tr("New document");
+        let (line, column) = cursor_line_col(&self.buffer);
+        self.cursor_line = line;
+        self.cursor_col = column;
+        self.focus_editor();
+        sender.send_or_ignore(AppMsg::ScheduleWordCount);
+        self.schedule_outline_update(sender);
+        self.schedule_project_index_refresh(sender);
+    }
+
     pub(super) fn run_pending_action(
         &mut self,
         action: PendingAction,
@@ -308,6 +384,7 @@ impl App {
         root: &adw::ApplicationWindow,
     ) {
         match action {
+            PendingAction::NewDocument => self.create_new_document(sender),
             PendingAction::OpenDialog => self.show_open_dialog(sender, root),
             PendingAction::OpenFile(path) => sender.send_or_ignore(AppMsg::FileOpened(path)),
             PendingAction::CloseWindow => {
@@ -675,8 +752,12 @@ impl App {
                 match result {
                     Ok(modified) => {
                         let file_changed = self.current_file.as_ref() != Some(&path);
-                        if file_changed && let Some(previous) = self.current_file.as_ref() {
-                            recovery::clear_document(Some(previous));
+                        if file_changed {
+                            if let Some(previous) = self.current_file.as_ref() {
+                                recovery::clear_document(Some(previous));
+                            } else {
+                                recovery::clear_document(None);
+                            }
                         }
                         self.current_file = Some(path.clone());
                         self.file_stamp = modified;
@@ -782,6 +863,9 @@ impl App {
                     notify_status,
                 }) = self.pending_saves.remove(&id)
                 else {
+                    if success && self.current_file.is_none() && !self.is_dirty {
+                        recovery::clear_document(None);
+                    }
                     return;
                 };
                 self.auto_save_in_flight = false;
@@ -1028,6 +1112,17 @@ mod tests {
             "main.tex — tesi"
         );
         assert_eq!(recent_file_label(Path::new("main.tex")), "main.tex");
+    }
+
+    #[test]
+    fn new_document_template_is_a_minimal_root() {
+        assert!(crate::app::master::contains_document_root(
+            NEW_DOCUMENT_TEMPLATE.as_bytes()
+        ));
+        assert!(!NEW_DOCUMENT_TEMPLATE.contains("\\usepackage"));
+        assert!(NEW_DOCUMENT_TEMPLATE.contains("\\begin{document}"));
+        assert!(NEW_DOCUMENT_TEMPLATE.contains("\\mbox{}"));
+        assert!(NEW_DOCUMENT_TEMPLATE.contains("\\end{document}"));
     }
 
     #[test]

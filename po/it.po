@@ -420,6 +420,15 @@ msgstr "Usa i colori GTK"
 msgid "Match the PDF preview to the system theme."
 msgstr "Adatta l’anteprima PDF al tema di sistema."
 
+msgid "New Document"
+msgstr "Nuovo documento"
+
+msgid "New Document (Ctrl+N)"
+msgstr "Nuovo documento (Ctrl+N)"
+
+msgid "New document"
+msgstr "Nuovo documento"
+
 msgid "Next match"
 msgstr "Corrispondenza successiva"
 

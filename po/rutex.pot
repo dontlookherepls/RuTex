@@ -415,6 +415,15 @@ msgstr ""
 msgid "Match the PDF preview to the system theme."
 msgstr ""
 
+msgid "New Document"
+msgstr ""
+
+msgid "New Document (Ctrl+N)"
+msgstr ""
+
+msgid "New document"
+msgstr ""
+
 msgid "Next match"
 msgstr ""
 

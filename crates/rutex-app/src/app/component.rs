@@ -46,6 +46,14 @@ impl Component for App {
         #[wrap(Some)]
         set_content = &adw::ToolbarView {
             add_top_bar = &adw::HeaderBar {
+                #[name = "new_document_button"]
+                pack_start = &gtk::Button {
+                    set_icon_name: "document-new-symbolic",
+                    set_tooltip_text: Some(&tr("New Document (Ctrl+N)")),
+                    add_css_class: "flat",
+                    connect_clicked => AppMsg::NewDocument,
+                },
+
                 #[name = "folder_toggle"]
                 pack_start = &gtk::ToggleButton {
                     set_icon_name: "folder-symbolic",
@@ -561,6 +569,12 @@ impl Component for App {
         let actions = gio::SimpleActionGroup::new();
 
         let open_action = gio::SimpleAction::new("open", None);
+        let new_document_action = gio::SimpleAction::new("new-document", None);
+        let new_document_sender = sender.clone();
+        new_document_action.connect_activate(move |_, _| {
+            new_document_sender.send_or_ignore(AppMsg::NewDocument);
+        });
+        actions.add_action(&new_document_action);
         let toggle_outline_action = gio::SimpleAction::new("toggle-outline", None);
         let outline_sender = sender.clone();
         toggle_outline_action.connect_activate(move |_, _| {
@@ -794,6 +808,7 @@ impl Component for App {
         root.insert_action_group("win", Some(&actions));
 
         let app = relm4::main_adw_application();
+        app.set_accels_for_action("win.new-document", &["<Primary>n"]);
         app.set_accels_for_action("win.open", &["<Primary>o"]);
         app.set_accels_for_action("win.save", &["<Primary>s"]);
         app.set_accels_for_action("win.find", &["<Primary>f"]);
@@ -956,6 +971,7 @@ impl Component for App {
                 ))
             },
             pending_action: None,
+            unsaved_prompt_open: false,
             pending_push: None,
             file_monitor: None,
             external_check_generation: 0,
@@ -1030,6 +1046,10 @@ impl Component for App {
         widgets
             .menu_button
             .update_property(&[gtk::accessible::Property::Label(&main_menu_label)]);
+        let new_document_label = tr("New Document");
+        widgets
+            .new_document_button
+            .update_property(&[gtk::accessible::Property::Label(&new_document_label)]);
         let folder_toggle_label = tr("Toggle Project Files (Ctrl+Shift+E)");
         widgets
             .folder_toggle
@@ -1301,34 +1321,37 @@ impl Component for App {
                     root.close();
                 }
             }
-            AppMsg::UnsavedResponse { action, choice } => match choice.as_str() {
-                "discard" => {
-                    self.buffer.set_modified(false);
-                    self.is_dirty = false;
-                    self.close_dirty.set(false);
-                    recovery::clear_document(self.current_file.as_deref());
-                    self.run_pending_action(action, &sender, root);
-                }
-                "save" => {
-                    if let Some(path) = self.current_file.clone() {
-                        let request = ExplicitSaveRequest {
-                            path,
-                            remember_recent: false,
-                            pending_action: Some(action),
-                            compile_after_save: false,
-                            push_after_save: self.pending_push.take(),
-                        };
-                        let _ = self.request_explicit_save(request, &sender, root);
-                    } else {
-                        self.pending_action = Some(action);
-                        sender.send_or_ignore(AppMsg::SaveAsDialog);
+            AppMsg::UnsavedResponse { action, choice } => {
+                self.unsaved_prompt_open = false;
+                match choice.as_str() {
+                    "discard" => {
+                        self.buffer.set_modified(false);
+                        self.is_dirty = false;
+                        self.close_dirty.set(false);
+                        recovery::clear_document(self.current_file.as_deref());
+                        self.run_pending_action(action, &sender, root);
+                    }
+                    "save" => {
+                        if let Some(path) = self.current_file.clone() {
+                            let request = ExplicitSaveRequest {
+                                path,
+                                remember_recent: false,
+                                pending_action: Some(action),
+                                compile_after_save: false,
+                                push_after_save: self.pending_push.take(),
+                            };
+                            let _ = self.request_explicit_save(request, &sender, root);
+                        } else {
+                            self.pending_action = Some(action);
+                            sender.send_or_ignore(AppMsg::SaveAsDialog);
+                        }
+                    }
+                    _ => {
+                        self.pending_action = None;
+                        self.pending_jump = None;
                     }
                 }
-                _ => {
-                    self.pending_action = None;
-                    self.pending_jump = None;
-                }
-            },
+            }
             AppMsg::ToggleSidebar => {
                 if self.sidebar_visible {
                     self.hide_sidebar(&sender);
@@ -1858,6 +1881,17 @@ impl Component for App {
                     self.start_inverse_synctex(path, page, x, y, &sender);
                 }
             },
+            AppMsg::NewDocument => {
+                if self.file_dialog.is_some() || self.unsaved_prompt_open {
+                    return;
+                }
+                self.dismiss_active_modal();
+                if self.is_dirty {
+                    self.confirm_unsaved_changes(PendingAction::NewDocument, &sender, root);
+                } else {
+                    self.create_new_document(&sender);
+                }
+            }
             AppMsg::OpenDialog => {
                 self.dismiss_active_modal();
                 if self.is_dirty {
@@ -1959,6 +1993,12 @@ impl Component for App {
                         dialog.set_initial_name(Some(&name.to_string_lossy()));
                     }
                 } else {
+                    if let Some(folder) = self.file_tree.current_root().or_else(|| {
+                        let last_folder = self.settings.last_folder();
+                        (!last_folder.is_empty()).then(|| PathBuf::from(last_folder))
+                    }) {
+                        dialog.set_initial_folder(Some(&gio::File::for_path(folder)));
+                    }
                     dialog.set_initial_name(Some("Untitled.tex"));
                 }
 

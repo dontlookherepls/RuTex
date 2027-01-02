@@ -368,6 +368,10 @@ impl SettingsStore {
         self.inner.borrow().last_file.clone()
     }
 
+    pub fn last_folder(&self) -> String {
+        self.inner.borrow().last_folder.clone()
+    }
+
     pub fn recent_files(&self) -> Vec<String> {
         self.inner.borrow().recent_files.clone()
     }

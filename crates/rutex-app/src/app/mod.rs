@@ -76,6 +76,7 @@ struct LoadingDialog {
 
 #[derive(Debug, Clone)]
 pub(crate) enum PendingAction {
+    NewDocument,
     OpenDialog,
     OpenFile(PathBuf),
     CloseWindow,
@@ -215,6 +216,7 @@ pub(crate) struct App {
     pending_jump: Option<Diagnostic>,
     restore_cursor_for: Option<(PathBuf, usize, usize)>,
     pending_action: Option<PendingAction>,
+    unsaved_prompt_open: bool,
     pending_push: Option<PendingPush>,
     file_monitor: Option<gio::FileMonitor>,
     external_check_generation: u64,
@@ -312,6 +314,7 @@ pub(crate) enum AppCmdMsg {
 #[derive(Debug)]
 pub(crate) enum AppMsg {
     OpenDialog,
+    NewDocument,
     OpenFolderDialog,
     FileDialogFinished,
     FolderDialogResult(Option<PathBuf>),

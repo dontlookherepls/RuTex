@@ -1012,6 +1012,7 @@ pub enum PdfPreviewMsg {
     Load(PathBuf),
     LoadIfNeeded(PathBuf),
     Reload,
+    Clear,
     DocumentLoaded {
         version: u64,
         result: Result<Vec<(f64, f64)>, String>,
@@ -1565,6 +1566,33 @@ impl SimpleComponent for PdfPreview {
                 if let Some(path) = self.current_path.clone() {
                     self.start_load(path);
                 }
+            }
+            PdfPreviewMsg::Clear => {
+                self.pending_load = None;
+                self.pending_synctex = None;
+                self.current_path = None;
+                self.page_count = 0;
+                self.current_page = 1;
+                self.sync_page_entry();
+                self.error_message = None;
+                let (width, height) = {
+                    let mut state = self.state.borrow_mut();
+                    state.doc_version = state.doc_version.wrapping_add(1);
+                    state.page_sizes.clear();
+                    state.pdf_path = None;
+                    state.sync_highlight = None;
+                    state.invalidate_cache();
+                    if let Ok(mut desired) = state.worker_desired.lock() {
+                        desired.version = state.doc_version;
+                        desired.key = None;
+                        desired.visible_pages.clear();
+                    }
+                    state.content_dimensions()
+                };
+                self.stack.set_visible_child_name("empty");
+                self.update_content_size(width, height);
+                self.drawing_area.queue_draw();
+                let _ = sender.output(PdfPreviewOutput::PageCount(0));
             }
             PdfPreviewMsg::DocumentLoaded { version, result } => {
                 self.finish_load(version, result, &sender);

@@ -25,6 +25,7 @@ pub(super) fn build_shortcuts_dialog() -> adw::PreferencesDialog {
         .build();
 
     let file_group = adw::PreferencesGroup::builder().title(tr("File")).build();
+    add_shortcut_row(&file_group, &tr("New Document"), "<Primary>n");
     add_shortcut_row(&file_group, &tr("Open"), "<Primary>o");
     add_shortcut_row(&file_group, &tr("Save"), "<Primary>s");
     add_shortcut_row(&file_group, &tr("Save As"), "<Primary><Shift>s");
@@ -552,11 +553,15 @@ impl App {
     }
 
     pub(super) fn confirm_unsaved_changes(
-        &self,
+        &mut self,
         action: PendingAction,
         sender: &ComponentSender<Self>,
         root: &adw::ApplicationWindow,
     ) {
+        if self.unsaved_prompt_open {
+            return;
+        }
+        self.unsaved_prompt_open = true;
         let doc_name = self
             .current_file
             .as_ref()

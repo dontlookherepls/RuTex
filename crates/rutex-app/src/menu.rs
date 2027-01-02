@@ -50,6 +50,7 @@ pub fn build_primary_menu(sender: ComponentSender<App>) -> PrimaryMenu {
     let model = gio::Menu::new();
 
     let file_section = gio::Menu::new();
+    file_section.append(Some(&tr("New Document")), Some("win.new-document"));
     file_section.append(Some(&tr("Open…")), Some("win.open"));
     file_section.append(Some(&tr("Save")), Some("win.save"));
     file_section.append(Some(&tr("Save As…")), Some("win.save-as"));
