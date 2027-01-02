@@ -1,7 +1,9 @@
 use super::helpers::*;
 use super::*;
 
+use std::cell::Cell;
 use std::path::Path;
+use std::rc::Rc;
 
 use crate::i18n::tr;
 use crate::recovery;
@@ -377,6 +379,142 @@ impl App {
         }
     }
 
+    pub(super) fn show_external_conflict(
+        &mut self,
+        path: PathBuf,
+        intent: ExternalConflictIntent,
+        sender: &ComponentSender<Self>,
+        root: &adw::ApplicationWindow,
+    ) {
+        if let Some(pending) = self.pending_external_conflict.as_mut() {
+            if pending.path == path
+                && matches!(&pending.intent, ExternalConflictIntent::Review)
+                && matches!(&intent, ExternalConflictIntent::Save(_))
+            {
+                pending.intent = intent;
+            }
+            return;
+        }
+        self.external_conflict_generation = self.external_conflict_generation.wrapping_add(1);
+        let generation = self.external_conflict_generation;
+        self.pending_external_conflict = Some(PendingExternalConflict {
+            generation,
+            path: path.clone(),
+            intent,
+        });
+        self.status_text = tr("File changed on disk");
+
+        let file_name = path
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.display().to_string());
+        let body_text = if self.is_dirty {
+            format!(
+                "{} {file_name}\n{}",
+                tr("The file was modified outside RuTex:"),
+                tr(
+                    "Reloading from disk discards your unsaved changes. Save a copy preserves the editor contents under another name."
+                )
+            )
+        } else {
+            format!("{} {file_name}", tr("The file was modified outside RuTex:"))
+        };
+
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        content.set_margin_top(24);
+        content.set_margin_bottom(24);
+        content.set_margin_start(24);
+        content.set_margin_end(24);
+
+        let heading = gtk::Label::new(Some(&tr("File changed on disk")));
+        heading.add_css_class("title-4");
+        heading.set_halign(gtk::Align::Start);
+        heading.set_wrap(true);
+
+        let body = gtk::Label::new(Some(&body_text));
+        body.add_css_class("dim-label");
+        body.set_halign(gtk::Align::Start);
+        body.set_xalign(0.0);
+        body.set_wrap(true);
+        body.set_max_width_chars(55);
+
+        let buttons = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        let responded = Rc::new(Cell::new(false));
+        let dialog = adw::Dialog::builder()
+            .title(tr("File changed on disk"))
+            .content_width(440)
+            .can_close(true)
+            .child(&content)
+            .build();
+
+        let responder = ConflictDialogResponder {
+            dialog: dialog.clone(),
+            sender: sender.clone(),
+            responded: Rc::clone(&responded),
+            generation,
+        };
+        let reload_style = (!self.is_dirty).then_some("suggested-action");
+        let copy_style = self.is_dirty.then_some("suggested-action");
+        responder.add_button(
+            &buttons,
+            &tr("Reload from Disk"),
+            ExternalConflictChoice::Reload,
+            reload_style,
+        );
+        responder.add_button(
+            &buttons,
+            &tr("Save a Copy…"),
+            ExternalConflictChoice::SaveCopy,
+            copy_style,
+        );
+        responder.add_button(
+            &buttons,
+            &tr("Overwrite Anyway"),
+            ExternalConflictChoice::Overwrite,
+            Some("destructive-action"),
+        );
+        let cancel = responder.add_button(
+            &buttons,
+            &tr("Cancel"),
+            ExternalConflictChoice::Cancel,
+            None,
+        );
+        cancel.set_margin_top(4);
+
+        content.append(&heading);
+        content.append(&body);
+        content.append(&buttons);
+
+        let closed_sender = sender.clone();
+        let closed_responded = Rc::clone(&responded);
+        dialog.connect_closed(move |_| {
+            if !closed_responded.get() {
+                closed_responded.set(true);
+                closed_sender.send_or_ignore(AppMsg::ExternalConflictResponse {
+                    generation,
+                    choice: ExternalConflictChoice::Cancel,
+                });
+            }
+        });
+
+        self.external_conflict_dialog = Some(dialog.clone());
+        dialog.present(Some(root));
+    }
+
+    pub(super) fn dismiss_external_conflict_dialog(&mut self) -> bool {
+        let Some(dialog) = self.external_conflict_dialog.take() else {
+            return false;
+        };
+        self.pending_external_conflict = None;
+        self.external_conflict_generation = self.external_conflict_generation.wrapping_add(1);
+        if dialog.is_visible() {
+            dialog.close();
+            true
+        } else {
+            false
+        }
+    }
+
     pub(super) fn show_open_dialog(
         &mut self,
         sender: &ComponentSender<Self>,
@@ -399,7 +537,7 @@ impl App {
             if let Ok(file) = res
                 && let Some(path) = file.path()
             {
-                open_sender.send_or_ignore(AppMsg::FileOpened(path));
+                open_sender.send_or_ignore(AppMsg::OpenPaths(vec![path]));
             }
         });
     }
@@ -488,5 +626,39 @@ impl App {
             });
         });
         dialog.present(Some(root));
+    }
+}
+
+struct ConflictDialogResponder {
+    dialog: adw::Dialog,
+    sender: ComponentSender<App>,
+    responded: Rc<Cell<bool>>,
+    generation: u64,
+}
+
+impl ConflictDialogResponder {
+    fn add_button(
+        &self,
+        container: &gtk::Box,
+        label: &str,
+        choice: ExternalConflictChoice,
+        style: Option<&str>,
+    ) -> gtk::Button {
+        let button = gtk::Button::with_label(label);
+        button.set_halign(gtk::Align::Fill);
+        if let Some(style) = style {
+            button.add_css_class(style);
+        }
+        let dialog = self.dialog.clone();
+        let sender = self.sender.clone();
+        let responded = Rc::clone(&self.responded);
+        let generation = self.generation;
+        button.connect_clicked(move |_| {
+            responded.set(true);
+            sender.send_or_ignore(AppMsg::ExternalConflictResponse { generation, choice });
+            dialog.close();
+        });
+        container.append(&button);
+        button
     }
 }

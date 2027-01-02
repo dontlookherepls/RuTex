@@ -268,6 +268,7 @@ impl App {
         &mut self,
         kind: GitTaskKind,
         sender: &ComponentSender<Self>,
+        root: &adw::ApplicationWindow,
         label: &str,
         commit_message: Option<String>,
         selected_paths: Option<Vec<PathBuf>>,
@@ -292,7 +293,17 @@ impl App {
                 message,
                 paths: selected_paths.clone(),
             };
-            if !self.request_explicit_save(path, false, None, false, Some(push), sender) {
+            let request = ExplicitSaveRequest {
+                path,
+                remember_recent: false,
+                pending_action: None,
+                compile_after_save: false,
+                push_after_save: Some(push),
+            };
+            if matches!(
+                self.request_explicit_save(request, sender, root),
+                SaveRequestResult::Failed
+            ) {
                 self.source_control
                     .set_error(&tr("Could not save the current file before pushing."));
             }

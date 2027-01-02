@@ -13,7 +13,6 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
-use std::time::SystemTime;
 
 use relm4::Controller;
 use relm4::adw;
@@ -36,6 +35,7 @@ use crate::source_control::{GitConnectRequest, SourceControl};
 use crate::spellcheck::{PersonalDictionary, SpellOptions, SpellcheckController};
 use crate::synctex::{SyncTexCancel, SyncTexEdit, SyncTexView};
 use crate::wrap_width::WrapWidthQuantizer;
+use helpers::FileStamp;
 use rutex_compiler::CompileCancel;
 use rutex_git::{GitAuth, GitCancel, GitError, GitStatus};
 use writer::{WriteOutcome, WriteWorker};
@@ -86,9 +86,47 @@ pub(crate) enum ActivePane {
     Pdf,
 }
 
-struct PendingPush {
+#[derive(Debug, Clone)]
+pub(crate) struct PendingPush {
     message: String,
     paths: Option<Vec<PathBuf>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SaveRequestResult {
+    Submitted,
+    Failed,
+    Conflict,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ExternalConflictChoice {
+    Reload,
+    SaveCopy,
+    Overwrite,
+    Cancel,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ExplicitSaveRequest {
+    pub(crate) path: PathBuf,
+    pub(crate) remember_recent: bool,
+    pub(crate) pending_action: Option<PendingAction>,
+    pub(crate) compile_after_save: bool,
+    pub(crate) push_after_save: Option<PendingPush>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum ExternalConflictIntent {
+    Review,
+    Save(ExplicitSaveRequest),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct PendingExternalConflict {
+    pub(crate) generation: u64,
+    pub(crate) path: PathBuf,
+    pub(crate) intent: ExternalConflictIntent,
 }
 
 struct PendingExplicitSave {
@@ -129,7 +167,7 @@ pub(crate) struct App {
     project_index_cancel: Option<Arc<AtomicBool>>,
     pdf_preview: Controller<PdfPreview>,
     current_file: Option<PathBuf>,
-    file_mtime: Option<SystemTime>,
+    file_stamp: Option<FileStamp>,
     is_dirty: bool,
     close_dirty: Rc<Cell<bool>>,
     allow_close: Rc<Cell<bool>>,
@@ -172,6 +210,13 @@ pub(crate) struct App {
     pending_jump: Option<Diagnostic>,
     restore_cursor_for: Option<(PathBuf, usize, usize)>,
     pending_action: Option<PendingAction>,
+    pending_push: Option<PendingPush>,
+    file_monitor: Option<gio::FileMonitor>,
+    external_check_generation: u64,
+    pending_external_conflict: Option<PendingExternalConflict>,
+    external_conflict_dialog: Option<adw::Dialog>,
+    external_conflict_generation: u64,
+    startup_open_requested: Rc<Cell<bool>>,
     open_generation: u64,
     pending_open: Option<u64>,
     file_loader: Option<PendingFileLoad>,
@@ -280,6 +325,7 @@ pub(crate) enum AppMsg {
     SidebarVisibilityChanged(bool),
     SidebarTransitionSettled(u64),
     OpenRecent(PathBuf),
+    OpenPaths(Vec<PathBuf>),
     OpenLogLine(String),
     StartupRestore,
     RecoveryResponse {
@@ -296,6 +342,16 @@ pub(crate) enum AppMsg {
     WordCount(u64),
     ShowShortcuts,
     DroppedPaths(Vec<PathBuf>),
+    FileMonitorEvent(PathBuf),
+    DelayedExternalCheck {
+        generation: u64,
+        path: PathBuf,
+    },
+    CheckExternalFile,
+    ExternalConflictResponse {
+        generation: u64,
+        choice: ExternalConflictChoice,
+    },
     ScheduleAutoSave,
     AutoSave(u64),
     ShowSettings,

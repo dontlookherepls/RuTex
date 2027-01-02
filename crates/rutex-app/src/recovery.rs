@@ -1,13 +1,16 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
-use std::time::SystemTime;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::persist;
 
 const RECOVERY_DIR: &str = "recovery";
+const OVERWRITE_BACKUP_DIR: &str = "backups";
 const LEGACY_CONTENT_FILE: &str = "document.tex";
 const LEGACY_META_FILE: &str = "meta.txt";
+static OVERWRITE_BACKUP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Debug)]
 pub struct PendingRecovery {
@@ -97,6 +100,46 @@ pub fn write_snapshot_text(text: &str, original_path: Option<&Path>) -> bool {
         return false;
     };
     write_snapshot_in_dir(&dir, text, original_path)
+}
+
+fn backup_before_overwrite_in_dir(
+    backup_dir: &Path,
+    path: &Path,
+) -> Result<Option<PathBuf>, String> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let mut source = fs::File::open(path).map_err(|err| err.to_string())?;
+    fs::create_dir_all(backup_dir).map_err(|err| err.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(backup_dir, fs::Permissions::from_mode(0o700));
+    }
+    let file_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "document.tex".to_string());
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default();
+    let id = OVERWRITE_BACKUP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let backup_path = backup_dir.join(format!("{file_name}.{nonce}.{id}.bak"));
+    persist::write_atomic(&backup_path, Some(0o600), |file| {
+        std::io::copy(&mut source, file).map(|_| ())
+    })
+    .map_err(|err| err.to_string())?;
+    Ok(Some(backup_path))
+}
+
+pub fn backup_before_overwrite(path: &Path) -> Result<Option<PathBuf>, String> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let dir = prepare_dir().ok_or_else(|| "recovery directory unavailable".to_string())?;
+    backup_before_overwrite_in_dir(&dir.join(OVERWRITE_BACKUP_DIR), path)
 }
 
 fn read_pending_snapshot(content_path: &Path, meta_path: &Path) -> Option<PendingRecovery> {
@@ -474,6 +517,33 @@ mod tests {
             }
         }
         let _ = fs::remove_dir_all(&state_root);
+    }
+
+    #[test]
+    fn overwrite_backup_preserves_previous_disk_content() {
+        let dir = temp_dir("backup");
+        let source = dir.join("doc.tex");
+        let backup_dir = dir.join("backups");
+        fs::write(&source, "external version").unwrap();
+        let backup = backup_before_overwrite_in_dir(&backup_dir, &source)
+            .unwrap()
+            .expect("existing file is backed up");
+        assert_eq!(fs::read_to_string(&backup).unwrap(), "external version");
+        assert_eq!(fs::read_to_string(&source).unwrap(), "external version");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&backup).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        assert!(
+            backup_before_overwrite_in_dir(&backup_dir, &dir.join("missing.tex"))
+                .unwrap()
+                .is_none()
+        );
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[cfg(unix)]

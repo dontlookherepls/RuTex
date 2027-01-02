@@ -20,6 +20,18 @@ pub fn drain_open_files() -> Vec<PathBuf> {
         .unwrap_or_default()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenSelection {
+    pub path: PathBuf,
+    pub multiple: bool,
+}
+
+pub fn select_open_path(paths: Vec<PathBuf>) -> Option<OpenSelection> {
+    let multiple = paths.len() > 1;
+    let path = paths.into_iter().next()?;
+    Some(OpenSelection { path, multiple })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -37,5 +49,27 @@ mod tests {
             ]
         );
         assert!(drain_open_files().is_empty());
+    }
+
+    #[test]
+    fn selects_the_first_open_path_deterministically() {
+        assert_eq!(select_open_path(Vec::new()), None);
+        assert_eq!(
+            select_open_path(vec![PathBuf::from("/tmp/first.tex")]),
+            Some(OpenSelection {
+                path: PathBuf::from("/tmp/first.tex"),
+                multiple: false,
+            })
+        );
+        assert_eq!(
+            select_open_path(vec![
+                PathBuf::from("/tmp/first.tex"),
+                PathBuf::from("/tmp/second.tex"),
+            ]),
+            Some(OpenSelection {
+                path: PathBuf::from("/tmp/first.tex"),
+                multiple: true,
+            })
+        );
     }
 }

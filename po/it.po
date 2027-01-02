@@ -199,6 +199,9 @@ msgstr "Controlla quando i documenti vengono compilati."
 msgid "Copy"
 msgstr "Copia"
 
+msgid "Could not save recovery snapshot before overwriting"
+msgstr "Impossibile salvare lo snapshot di recupero prima della sovrascrittura"
+
 msgid "Could not save the current file before pushing."
 msgstr "Impossibile salvare il file corrente prima dell’invio."
 
@@ -296,6 +299,9 @@ msgstr "Avvio di latexmk fallito"
 
 msgid "File"
 msgstr "File"
+
+msgid "File changed on disk"
+msgstr "File modificato su disco"
 
 msgid "File changed on disk; recovery snapshot saved"
 msgstr "File modificato su disco; snapshot di recupero salvata"
@@ -453,6 +459,9 @@ msgstr "Niente da inviare"
 msgid "Only the first dropped item was opened"
 msgstr "È stato aperto solo il primo elemento trascinato"
 
+msgid "Only the first opened item was loaded"
+msgstr "È stato caricato solo il primo elemento aperto"
+
 msgid "Open"
 msgstr "Apri"
 
@@ -501,6 +510,9 @@ msgstr "Altro"
 
 msgid "Outline"
 msgstr "Struttura"
+
+msgid "Overwrite Anyway"
+msgstr "Sovrascrivi comunque"
 
 msgid "PDF Preview"
 msgstr "Anteprima PDF"
@@ -595,6 +607,16 @@ msgstr "Aggiorna stato Git"
 msgid "Reload PDF"
 msgstr "Ricarica PDF"
 
+msgid "Reload from Disk"
+msgstr "Ricarica da disco"
+
+msgid ""
+"Reloading from disk discards your unsaved changes. Save a copy preserves the "
+"editor contents under another name."
+msgstr ""
+"Ricaricare da disco scarta le modifiche non salvate. Salva una copia "
+"conserva il contenuto dell’editor con un altro nome."
+
 msgid "Remove word"
 msgstr "Rimuovi parola"
 
@@ -630,6 +652,9 @@ msgstr "Salvare le modifiche?"
 
 msgid "Save LaTeX Document"
 msgstr "Salva documento LaTeX"
+
+msgid "Save a Copy…"
+msgstr "Salva una copia…"
 
 msgid "Save file before compiling…"
 msgstr "Salva il file prima di compilare…"
@@ -690,6 +715,9 @@ msgstr "Terminale"
 
 msgid "The PDF is older than the source; recompile before using SyncTeX"
 msgstr "Il PDF è più vecchio del sorgente; ricompila prima di usare SyncTeX"
+
+msgid "The file was modified outside RuTex:"
+msgstr "Il file è stato modificato al di fuori di RuTex:"
 
 msgid ""
 "This folder isn't a Git repository yet. Initialize it and connect a remote "

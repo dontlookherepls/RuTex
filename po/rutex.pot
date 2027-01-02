@@ -201,6 +201,9 @@ msgstr ""
 msgid "Copy"
 msgstr ""
 
+msgid "Could not save recovery snapshot before overwriting"
+msgstr ""
+
 msgid "Could not save the current file before pushing."
 msgstr ""
 
@@ -294,6 +297,9 @@ msgid "Failed to start latexmk"
 msgstr ""
 
 msgid "File"
+msgstr ""
+
+msgid "File changed on disk"
 msgstr ""
 
 msgid "File changed on disk; recovery snapshot saved"
@@ -448,6 +454,9 @@ msgstr ""
 msgid "Only the first dropped item was opened"
 msgstr ""
 
+msgid "Only the first opened item was loaded"
+msgstr ""
+
 msgid "Open"
 msgstr ""
 
@@ -494,6 +503,9 @@ msgid "Other"
 msgstr ""
 
 msgid "Outline"
+msgstr ""
+
+msgid "Overwrite Anyway"
 msgstr ""
 
 msgid "PDF Preview"
@@ -589,6 +601,14 @@ msgstr ""
 msgid "Reload PDF"
 msgstr ""
 
+msgid "Reload from Disk"
+msgstr ""
+
+msgid ""
+"Reloading from disk discards your unsaved changes. Save a copy preserves the "
+"editor contents under another name."
+msgstr ""
+
 msgid "Remove word"
 msgstr ""
 
@@ -623,6 +643,9 @@ msgid "Save Changes?"
 msgstr ""
 
 msgid "Save LaTeX Document"
+msgstr ""
+
+msgid "Save a Copy…"
 msgstr ""
 
 msgid "Save file before compiling…"
@@ -683,6 +706,9 @@ msgid "Terminal"
 msgstr ""
 
 msgid "The PDF is older than the source; recompile before using SyncTeX"
+msgstr ""
+
+msgid "The file was modified outside RuTex:"
 msgstr ""
 
 msgid ""

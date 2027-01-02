@@ -311,12 +311,21 @@ pub(super) fn attach_log_panel_resize(
     }
 }
 
-pub(super) fn read_file_mtime(path: &Path) -> Option<SystemTime> {
-    fs::metadata(path).and_then(|meta| meta.modified()).ok()
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FileStamp {
+    modified: Option<SystemTime>,
+    len: u64,
 }
 
-pub(super) fn file_mtime_is_newer(current: SystemTime, known: SystemTime) -> bool {
-    current > known
+pub(super) fn read_file_stamp(path: &Path) -> Option<FileStamp> {
+    fs::metadata(path).ok().map(|meta| FileStamp {
+        modified: meta.modified().ok(),
+        len: meta.len(),
+    })
+}
+
+pub(super) fn file_stamp_changed(current: Option<FileStamp>, known: FileStamp) -> bool {
+    current != Some(known)
 }
 
 pub(crate) fn load_editor_style_schemes() {
@@ -593,9 +602,25 @@ mod tests {
 
     #[test]
     fn detects_external_file_changes() {
-        let known = SystemTime::UNIX_EPOCH + Duration::from_secs(100);
-        assert!(!file_mtime_is_newer(known, known));
-        assert!(file_mtime_is_newer(known + Duration::from_secs(1), known));
-        assert!(!file_mtime_is_newer(known - Duration::from_secs(1), known));
+        let known = FileStamp {
+            modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(100)),
+            len: 12,
+        };
+        assert!(!file_stamp_changed(Some(known), known));
+        assert!(file_stamp_changed(
+            Some(FileStamp {
+                modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(101)),
+                len: 12,
+            }),
+            known
+        ));
+        assert!(file_stamp_changed(
+            Some(FileStamp {
+                modified: Some(SystemTime::UNIX_EPOCH + Duration::from_secs(100)),
+                len: 13,
+            }),
+            known
+        ));
+        assert!(file_stamp_changed(None, known));
     }
 }

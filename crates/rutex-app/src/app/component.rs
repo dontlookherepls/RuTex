@@ -770,6 +770,12 @@ impl Component for App {
             maximized_settings.update(|settings| settings.window_maximized = maximized);
             maximized_settings.schedule_save();
         });
+        let activation_sender = sender.clone();
+        root.connect_notify_local(Some("is-active"), move |window, _| {
+            if window.is_active() {
+                activation_sender.send_or_ignore(AppMsg::CheckExternalFile);
+            }
+        });
 
         log_droplet.set_overflow(gtk::Overflow::Hidden);
         let log_revealer = gtk::Revealer::new();
@@ -778,6 +784,7 @@ impl Component for App {
         let primary_menu = build_primary_menu(sender.clone());
         let modal_host = ModalHost::new(sender.clone());
         let project_index = Rc::new(RefCell::new(ProjectIndex::default()));
+        let startup_open_requested = Rc::new(Cell::new(false));
 
         let mut model = App {
             buffer,
@@ -803,7 +810,7 @@ impl Component for App {
             project_index_cancel: None,
             pdf_preview,
             current_file: None,
-            file_mtime: None,
+            file_stamp: None,
             is_dirty: false,
             close_dirty,
             allow_close,
@@ -858,6 +865,13 @@ impl Component for App {
                 ))
             },
             pending_action: None,
+            pending_push: None,
+            file_monitor: None,
+            external_check_generation: 0,
+            pending_external_conflict: None,
+            external_conflict_dialog: None,
+            external_conflict_generation: 0,
+            startup_open_requested: Rc::clone(&startup_open_requested),
             open_generation: 0,
             pending_open: None,
             file_loader: None,
@@ -1151,9 +1165,12 @@ impl Component for App {
         }
         let open_sender = sender.clone();
         relm4::main_adw_application().connect_open(move |_, _files, _| {
-            for path in drain_open_files() {
-                open_sender.send_or_ignore(AppMsg::FileOpened(path));
+            let paths = drain_open_files();
+            if paths.is_empty() {
+                return;
             }
+            startup_open_requested.set(true);
+            open_sender.send_or_ignore(AppMsg::OpenPaths(paths));
         });
         let startup_sender = sender.clone();
         glib::idle_add_local_once(move || {
@@ -1201,7 +1218,14 @@ impl Component for App {
                 }
                 "save" => {
                     if let Some(path) = self.current_file.clone() {
-                        self.request_explicit_save(path, false, Some(action), false, None, &sender);
+                        let request = ExplicitSaveRequest {
+                            path,
+                            remember_recent: false,
+                            pending_action: Some(action),
+                            compile_after_save: false,
+                            push_after_save: self.pending_push.take(),
+                        };
+                        let _ = self.request_explicit_save(request, &sender, root);
                     } else {
                         self.pending_action = Some(action);
                         sender.send_or_ignore(AppMsg::SaveAsDialog);
@@ -1330,20 +1354,32 @@ impl Component for App {
                 self.show_shortcuts_dialog(root);
             }
             AppMsg::DroppedPaths(paths) => {
-                let multiple = paths.len() > 1;
-                let Some(path) = paths.into_iter().next() else {
-                    return;
-                };
-                if multiple {
-                    self.show_toast(&tr("Only the first dropped item was opened"));
-                }
-                if path.is_dir() {
-                    sender.send_or_ignore(AppMsg::FolderOpened(path));
-                } else if self.is_dirty {
-                    self.confirm_unsaved_changes(PendingAction::OpenFile(path), &sender, root);
-                } else {
-                    sender.send_or_ignore(AppMsg::FileOpened(path));
-                }
+                self.request_open_paths(
+                    paths,
+                    &tr("Only the first dropped item was opened"),
+                    &sender,
+                    root,
+                );
+            }
+            AppMsg::OpenPaths(paths) => {
+                self.request_open_paths(
+                    paths,
+                    &tr("Only the first opened item was loaded"),
+                    &sender,
+                    root,
+                );
+            }
+            AppMsg::FileMonitorEvent(path) => {
+                self.handle_file_monitor_event(path, &sender);
+            }
+            AppMsg::DelayedExternalCheck { generation, path } => {
+                self.handle_delayed_external_check(generation, path, &sender, root);
+            }
+            AppMsg::CheckExternalFile => {
+                self.check_external_file_on_activation(&sender, root);
+            }
+            AppMsg::ExternalConflictResponse { generation, choice } => {
+                self.handle_external_conflict_response(generation, choice, &sender, root);
             }
             AppMsg::SetActivePane(pane) => {
                 self.active_pane = pane;
@@ -1370,7 +1406,7 @@ impl Component for App {
                     sender.send_or_ignore(AppMsg::ScheduleAutoSave);
                     return;
                 }
-                self.start_auto_save(&sender);
+                self.start_auto_save(&sender, root);
             }
             AppMsg::OpenLogLine(line) => {
                 if let Some(diagnostic) =
@@ -1380,10 +1416,13 @@ impl Component for App {
                 }
             }
             AppMsg::StartupRestore => {
+                if self.startup_open_requested.replace(false) {
+                    return;
+                }
                 let pending = recovery::pending_all();
                 if pending.is_empty() {
                     if self.pending_open.is_none() && self.current_file.is_none() {
-                        self.restore_session_file(&sender);
+                        self.restore_session_file(&sender, root);
                     }
                 } else {
                     self.pending_recovery = pending.into();
@@ -1403,24 +1442,16 @@ impl Component for App {
                         && self.pending_open.is_none()
                         && self.current_file.is_none()
                     {
-                        self.restore_session_file(&sender);
+                        self.restore_session_file(&sender, root);
                     }
                 }
             }
             AppMsg::OpenRecent(path) => {
-                if self.current_file.as_ref() == Some(&path) {
-                    self.focus_editor();
-                    return;
-                }
                 if !path.is_file() {
                     self.set_status_with_toast(tr("File not found"));
                     return;
                 }
-                if self.is_dirty {
-                    self.confirm_unsaved_changes(PendingAction::OpenFile(path), &sender, root);
-                } else {
-                    sender.send_or_ignore(AppMsg::FileOpened(path));
-                }
+                self.request_open_path(path, &sender, root);
             }
             AppMsg::SyncTexForward => {
                 self.start_synctex_forward(&sender);
@@ -1542,15 +1573,14 @@ impl Component for App {
                     let file = gio::File::for_path(&path);
                     let launcher = gtk::FileLauncher::new(Some(&file));
                     launcher.launch(Some(root), gio::Cancellable::NONE, |_| {});
-                } else if self.current_file.as_ref() == Some(&path) {
-                    self.focus_editor();
-                } else if self.is_dirty {
-                    self.confirm_unsaved_changes(PendingAction::OpenFile(path), &sender, root);
                 } else {
-                    sender.send_or_ignore(AppMsg::FileOpened(path));
+                    self.request_open_path(path, &sender, root);
                 }
             }
             AppMsg::EscapePressed => {
+                if self.dismiss_external_conflict_dialog() {
+                    return;
+                }
                 if self.dismiss_active_modal() {
                     return;
                 }
@@ -1756,14 +1786,14 @@ impl Component for App {
             }
             AppMsg::Save => {
                 if let Some(path) = self.current_file.clone() {
-                    self.request_explicit_save(
+                    let request = ExplicitSaveRequest {
                         path,
-                        false,
-                        None,
-                        self.compile_on_save,
-                        None,
-                        &sender,
-                    );
+                        remember_recent: false,
+                        pending_action: None,
+                        compile_after_save: self.compile_on_save,
+                        push_after_save: None,
+                    };
+                    let _ = self.request_explicit_save(request, &sender, root);
                 } else {
                     self.compile_after_save = self.compile_on_save;
                     sender.send_or_ignore(AppMsg::SaveAsDialog);
@@ -1807,6 +1837,7 @@ impl Component for App {
             }
             AppMsg::SaveAsCancelled => {
                 self.pending_action = None;
+                self.pending_push = None;
                 self.pending_jump = None;
                 self.compile_after_save = false;
             }
@@ -1814,7 +1845,14 @@ impl Component for App {
                 let pending = self.pending_action.take();
                 let compile_after = self.compile_after_save;
                 self.compile_after_save = false;
-                self.request_explicit_save(path, true, pending, compile_after, None, &sender);
+                let request = ExplicitSaveRequest {
+                    path,
+                    remember_recent: true,
+                    pending_action: pending,
+                    compile_after_save: compile_after,
+                    push_after_save: self.pending_push.take(),
+                };
+                let _ = self.request_explicit_save(request, &sender, root);
             }
             AppMsg::WriteFinished(outcome) => {
                 self.handle_write_finished(outcome, &sender, root);
@@ -1836,7 +1874,23 @@ impl Component for App {
                 }
 
                 if self.is_dirty {
-                    self.request_explicit_save(tex_file, false, None, true, None, &sender);
+                    let request = ExplicitSaveRequest {
+                        path: tex_file,
+                        remember_recent: false,
+                        pending_action: None,
+                        compile_after_save: true,
+                        push_after_save: None,
+                    };
+                    let _ = self.request_explicit_save(request, &sender, root);
+                    return;
+                }
+                if let Some(changed) = self.external_changed_path_for(&tex_file) {
+                    self.show_external_conflict(
+                        changed,
+                        ExternalConflictIntent::Review,
+                        &sender,
+                        root,
+                    );
                     return;
                 }
                 self.start_compile(tex_file, &sender);
@@ -1866,6 +1920,7 @@ impl Component for App {
                 self.start_git_op(
                     GitTaskKind::Disconnect,
                     &sender,
+                    root,
                     &tr("Disconnecting…"),
                     None,
                     None,
@@ -1875,6 +1930,7 @@ impl Component for App {
                 self.start_git_op(
                     GitTaskKind::Pull,
                     &sender,
+                    root,
                     &tr("Pulling changes…"),
                     None,
                     None,
@@ -1885,6 +1941,7 @@ impl Component for App {
                     self.start_git_op(
                         GitTaskKind::Push,
                         &sender,
+                        root,
                         &tr("Pushing changes…"),
                         None,
                         None,
@@ -1897,6 +1954,7 @@ impl Component for App {
                 self.start_git_op(
                     GitTaskKind::Push,
                     &sender,
+                    root,
                     &tr("Pushing changes…"),
                     Some(message),
                     paths,
@@ -2055,7 +2113,7 @@ impl Component for App {
                         if original_path.is_none() {
                             let _ = recovery::adopt_untitled_snapshot(&content_path);
                         }
-                        self.apply_recovered_document(contents, original_path);
+                        self.apply_recovered_document(contents, original_path, &sender);
                     }
                     Err(err) => {
                         recovery::clear_document(original_path.as_deref());

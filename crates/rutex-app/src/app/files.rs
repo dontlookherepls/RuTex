@@ -9,13 +9,16 @@ use super::writer::{WriteOutcome, WriteRequest};
 use crate::diagnostics::Diagnostic;
 use crate::file_load::FileLoadStep;
 use crate::i18n::tr;
-use crate::open_queue::drain_open_files;
+use crate::open_queue::{drain_open_files, select_open_path};
 use crate::pdf_preview::PdfPreviewMsg;
 use crate::safe_send::SafeSender;
 use crate::settings;
 use relm4::adw::prelude::*;
+use relm4::gtk::{gio, glib};
 use relm4::{ComponentController, ComponentSender, adw};
 use sourceview5::prelude::*;
+
+const EXTERNAL_CHANGE_DEBOUNCE_MS: u64 = 350;
 
 impl App {
     pub(super) fn process_file_load_tick(
@@ -68,7 +71,7 @@ impl App {
         }
 
         if finished {
-            self.finish_file_open(&path);
+            self.finish_file_open(&path, sender);
             self.schedule_outline_update(sender);
             self.schedule_project_index_refresh(sender);
             return;
@@ -78,7 +81,8 @@ impl App {
         schedule_file_load_tick(sender.clone(), generation);
     }
 
-    pub(super) fn finish_file_open(&mut self, path: &Path) {
+    pub(super) fn finish_file_open(&mut self, path: &Path, sender: &ComponentSender<Self>) {
+        self.dismiss_external_conflict_dialog();
         self.pending_open = None;
         self.file_loader = None;
         self.cancel_synctex();
@@ -90,7 +94,8 @@ impl App {
         self.is_compiling = false;
         self.buffer.set_modified(false);
         self.current_file = Some(path.to_path_buf());
-        self.file_mtime = read_file_mtime(path);
+        self.file_stamp = read_file_stamp(path);
+        self.install_file_monitor(path, sender);
         self.is_dirty = false;
         self.close_dirty.set(false);
         self.status_text = tr("Opened file");
@@ -173,6 +178,165 @@ impl App {
         }
     }
 
+    pub(super) fn request_open_paths(
+        &mut self,
+        paths: Vec<PathBuf>,
+        multiple_message: &str,
+        sender: &ComponentSender<Self>,
+        root: &adw::ApplicationWindow,
+    ) {
+        let Some(selection) = select_open_path(paths) else {
+            return;
+        };
+        if selection.multiple {
+            self.show_toast(multiple_message);
+        }
+        self.request_open_path(selection.path, sender, root);
+    }
+
+    pub(super) fn request_open_path(
+        &mut self,
+        path: PathBuf,
+        sender: &ComponentSender<Self>,
+        root: &adw::ApplicationWindow,
+    ) {
+        if path.is_dir() {
+            sender.send_or_ignore(AppMsg::FolderOpened(path));
+        } else if self.current_file.as_ref() == Some(&path) {
+            self.focus_editor();
+        } else if self.is_dirty {
+            self.confirm_unsaved_changes(PendingAction::OpenFile(path), sender, root);
+        } else {
+            sender.send_or_ignore(AppMsg::FileOpened(path));
+        }
+    }
+
+    fn cancel_file_monitor(&mut self) {
+        if let Some(monitor) = self.file_monitor.take() {
+            monitor.cancel();
+        }
+    }
+
+    fn install_file_monitor(&mut self, path: &Path, sender: &ComponentSender<Self>) {
+        self.cancel_file_monitor();
+        let Some(parent) = path.parent() else {
+            return;
+        };
+        let Some(file_name) = path.file_name().map(|name| name.to_os_string()) else {
+            return;
+        };
+        let monitor = match gio::File::for_path(parent)
+            .monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
+        {
+            Ok(monitor) => monitor,
+            Err(_) => return,
+        };
+        let event_path = path.to_path_buf();
+        let monitor_sender = sender.clone();
+        monitor.connect_changed(move |_, file, other_file, event| {
+            use gio::FileMonitorEvent::{
+                Changed, ChangesDoneHint, Created, Deleted, Moved, MovedIn, MovedOut, Renamed,
+            };
+            if !matches!(
+                event,
+                Changed
+                    | ChangesDoneHint
+                    | Deleted
+                    | Created
+                    | Moved
+                    | Renamed
+                    | MovedIn
+                    | MovedOut
+            ) {
+                return;
+            }
+            let target_name = file_name.as_os_str();
+            let matches_file = file
+                .path()
+                .is_some_and(|path| path.file_name().is_some_and(|name| name == target_name));
+            let matches_other = other_file
+                .and_then(|file| file.path())
+                .is_some_and(|path| path.file_name().is_some_and(|name| name == target_name));
+            if matches_file || matches_other {
+                monitor_sender.send_or_ignore(AppMsg::FileMonitorEvent(event_path.clone()));
+            }
+        });
+        self.file_monitor = Some(monitor);
+    }
+
+    pub(super) fn handle_file_monitor_event(
+        &mut self,
+        path: PathBuf,
+        sender: &ComponentSender<Self>,
+    ) {
+        if self.current_file.as_deref() != Some(path.as_path()) || self.pending_open.is_some() {
+            return;
+        }
+        self.external_check_generation = self.external_check_generation.wrapping_add(1);
+        let generation = self.external_check_generation;
+        let delayed_sender = sender.clone();
+        glib::timeout_add_local_once(
+            Duration::from_millis(EXTERNAL_CHANGE_DEBOUNCE_MS),
+            move || {
+                delayed_sender.send_or_ignore(AppMsg::DelayedExternalCheck { generation, path });
+            },
+        );
+    }
+
+    pub(super) fn handle_delayed_external_check(
+        &mut self,
+        generation: u64,
+        path: PathBuf,
+        sender: &ComponentSender<Self>,
+        root: &adw::ApplicationWindow,
+    ) {
+        if generation != self.external_check_generation {
+            return;
+        }
+        if self.current_file.as_deref() != Some(path.as_path()) || self.pending_open.is_some() {
+            return;
+        }
+        if self.external_changed_path_for(&path).is_none() {
+            return;
+        }
+        if !root.is_active() {
+            self.status_text = tr("File changed on disk");
+            return;
+        }
+        self.show_external_conflict(path, ExternalConflictIntent::Review, sender, root);
+    }
+
+    pub(super) fn check_external_file_on_activation(
+        &mut self,
+        sender: &ComponentSender<Self>,
+        root: &adw::ApplicationWindow,
+    ) {
+        let Some(path) = self
+            .current_file
+            .clone()
+            .and_then(|path| self.external_changed_path_for(&path))
+        else {
+            return;
+        };
+        self.show_external_conflict(path, ExternalConflictIntent::Review, sender, root);
+    }
+
+    pub(super) fn external_changed_path_for(&self, path: &Path) -> Option<PathBuf> {
+        if self.current_file.as_deref() != Some(path) || self.pending_open.is_some() {
+            return None;
+        }
+        if self.pending_saves.values().any(|kind| {
+            matches!(
+                kind,
+                PendingSaveKind::Explicit(_) | PendingSaveKind::AutoSave
+            )
+        }) {
+            return None;
+        }
+        let known = self.file_stamp?;
+        file_stamp_changed(read_file_stamp(path), known).then(|| path.to_path_buf())
+    }
+
     pub(super) fn refresh_recent_menu(&self) {
         let recent_files = self.settings.get().recent_files;
         let mut existing: Vec<String> = recent_files
@@ -236,16 +400,18 @@ impl App {
         Some(id)
     }
 
-    pub(super) fn start_auto_save(&mut self, sender: &ComponentSender<Self>) {
+    pub(super) fn start_auto_save(
+        &mut self,
+        sender: &ComponentSender<Self>,
+        root: &adw::ApplicationWindow,
+    ) {
         let revision = self.content_revision.get();
         if let Some(path) = self.current_file.clone() {
-            if let (Some(known), Some(current)) = (self.file_mtime, read_file_mtime(&path))
-                && file_mtime_is_newer(current, known)
-            {
+            if let Some(changed_path) = self.external_changed_path_for(&path) {
                 let text = self.buffer_snapshot();
                 if let Some(id) = self.submit_write_request(
                     WriteRequest::Recovery {
-                        original_path: Some(path),
+                        original_path: Some(changed_path.clone()),
                         text,
                     },
                     sender,
@@ -259,6 +425,16 @@ impl App {
                     );
                     self.auto_save_in_flight = true;
                     self.status_text = tr("File changed on disk; recovery snapshot saved");
+                    if root.is_active() {
+                        self.show_external_conflict(
+                            changed_path,
+                            ExternalConflictIntent::Review,
+                            sender,
+                            root,
+                        );
+                    }
+                } else {
+                    self.set_status_with_toast(tr("Failed to save file"));
                 }
                 return;
             }
@@ -299,32 +475,53 @@ impl App {
 
     pub(super) fn request_explicit_save(
         &mut self,
-        path: PathBuf,
-        remember_recent: bool,
-        pending_action: Option<PendingAction>,
-        compile_after_save: bool,
-        push_after_save: Option<PendingPush>,
+        request: ExplicitSaveRequest,
         sender: &ComponentSender<Self>,
-    ) -> bool {
+        root: &adw::ApplicationWindow,
+    ) -> SaveRequestResult {
+        if self.external_changed_path_for(&request.path).is_some() {
+            self.show_external_conflict(
+                request.path.clone(),
+                ExternalConflictIntent::Save(request),
+                sender,
+                root,
+            );
+            return SaveRequestResult::Conflict;
+        }
+        self.submit_explicit_save(request, false, sender)
+    }
+
+    fn submit_explicit_save(
+        &mut self,
+        request: ExplicitSaveRequest,
+        backup_before_write: bool,
+        sender: &ComponentSender<Self>,
+    ) -> SaveRequestResult {
         let revision = self.content_revision.get();
         let text = self.buffer_snapshot();
-        let Some(id) = self.submit_write_request(WriteRequest::Explicit { path, text }, sender)
-        else {
+        let Some(id) = self.submit_write_request(
+            WriteRequest::Explicit {
+                path: request.path,
+                text,
+                backup_before_write,
+            },
+            sender,
+        ) else {
             self.set_status_with_toast(tr("Failed to save file"));
-            return false;
+            return SaveRequestResult::Failed;
         };
         self.pending_saves.insert(
             id,
             PendingSaveKind::Explicit(PendingExplicitSave {
                 revision,
-                remember_recent,
-                pending_action,
-                compile_after_save,
-                push_after_save,
+                remember_recent: request.remember_recent,
+                pending_action: request.pending_action,
+                compile_after_save: request.compile_after_save,
+                push_after_save: request.push_after_save,
             }),
         );
         self.status_text = tr("Saving…");
-        true
+        SaveRequestResult::Submitted
     }
 
     pub(super) fn handle_write_finished(
@@ -342,8 +539,11 @@ impl App {
                 match result {
                     Ok(modified) => {
                         let file_changed = self.current_file.as_ref() != Some(&path);
+                        if file_changed && let Some(previous) = self.current_file.as_ref() {
+                            recovery::clear_document(Some(previous));
+                        }
                         self.current_file = Some(path.clone());
-                        self.file_mtime = modified;
+                        self.file_stamp = modified;
                         let revision_matches = self.content_revision.get() == context.revision;
                         if revision_matches {
                             self.buffer.set_modified(false);
@@ -356,6 +556,7 @@ impl App {
                         }
                         self.schedule_project_index_refresh(sender);
                         if file_changed {
+                            self.install_file_monitor(&path, sender);
                             if self.file_tree.current_root().is_none()
                                 && let Some(parent) = path.parent()
                             {
@@ -377,6 +578,7 @@ impl App {
                                 self.start_git_op(
                                     GitTaskKind::Push,
                                     sender,
+                                    root,
                                     &tr("Pushing changes…"),
                                     Some(push.message),
                                     push.paths,
@@ -406,14 +608,16 @@ impl App {
                 self.auto_save_in_flight = false;
                 match result {
                     Ok(modified) => {
-                        if self.current_file.as_ref() == Some(&path)
-                            && self.content_revision.get() == revision
-                        {
-                            self.buffer.set_modified(false);
-                            self.is_dirty = false;
-                            self.close_dirty.set(false);
-                            self.file_mtime = modified;
-                            self.status_text = tr("Auto-saved");
+                        if self.current_file.as_ref() == Some(&path) {
+                            self.file_stamp = modified;
+                            if self.content_revision.get() == revision {
+                                self.buffer.set_modified(false);
+                                self.is_dirty = false;
+                                self.close_dirty.set(false);
+                                self.status_text = tr("Auto-saved");
+                            } else if self.is_dirty {
+                                sender.send_or_ignore(AppMsg::ScheduleAutoSave);
+                            }
                         } else if self.is_dirty {
                             sender.send_or_ignore(AppMsg::ScheduleAutoSave);
                         }
@@ -466,6 +670,7 @@ impl App {
         &mut self,
         contents: String,
         original_path: Option<PathBuf>,
+        sender: &ComponentSender<Self>,
     ) {
         self.clear_buffer_irreversibly();
         self.buffer.begin_irreversible_action();
@@ -475,30 +680,101 @@ impl App {
         self.is_dirty = true;
         self.close_dirty.set(true);
         self.current_file = original_path.clone();
-        self.file_mtime = original_path.as_deref().and_then(read_file_mtime);
+        self.file_stamp = original_path.as_deref().and_then(read_file_stamp);
         if let Some(path) = original_path {
+            self.install_file_monitor(&path, sender);
             if self.file_tree.current_root().is_none()
                 && let Some(parent) = path.parent()
             {
                 self.file_tree.set_root_dir(parent.to_path_buf());
             }
             self.file_tree.set_active_file(Some(path));
+        } else {
+            self.cancel_file_monitor();
         }
         self.status_text = tr("Recovered unsaved document");
         self.restore_cursor_for = None;
         self.focus_editor();
     }
 
-    pub(super) fn restore_session_file(&mut self, sender: &ComponentSender<Self>) {
-        if let Some(path) = drain_open_files()
-            .into_iter()
-            .find(|path| path.is_file() || path.is_dir())
+    pub(super) fn handle_external_conflict_response(
+        &mut self,
+        generation: u64,
+        choice: ExternalConflictChoice,
+        sender: &ComponentSender<Self>,
+        root: &adw::ApplicationWindow,
+    ) {
+        if self
+            .pending_external_conflict
+            .as_ref()
+            .is_none_or(|conflict| conflict.generation != generation)
         {
-            if path.is_dir() {
-                sender.send_or_ignore(AppMsg::FolderOpened(path));
-            } else {
-                sender.send_or_ignore(AppMsg::FileOpened(path));
+            return;
+        }
+        let Some(conflict) = self.pending_external_conflict.take() else {
+            return;
+        };
+        self.external_conflict_dialog = None;
+        if self.current_file.as_ref() != Some(&conflict.path) {
+            return;
+        }
+        match choice {
+            ExternalConflictChoice::Reload => {
+                if !conflict.path.is_file() {
+                    self.set_status_with_toast(tr("File not found"));
+                    return;
+                }
+                recovery::clear_document(Some(&conflict.path));
+                sender.send_or_ignore(AppMsg::FileOpened(conflict.path));
             }
+            ExternalConflictChoice::Overwrite => {
+                let request = match conflict.intent {
+                    ExternalConflictIntent::Save(request) => request,
+                    ExternalConflictIntent::Review => ExplicitSaveRequest {
+                        path: conflict.path.clone(),
+                        remember_recent: false,
+                        pending_action: None,
+                        compile_after_save: false,
+                        push_after_save: None,
+                    },
+                };
+                let _ = self.submit_explicit_save(request, true, sender);
+            }
+            ExternalConflictChoice::SaveCopy => {
+                match conflict.intent {
+                    ExternalConflictIntent::Save(request) => {
+                        self.pending_action = request.pending_action;
+                        self.pending_push = request.push_after_save;
+                        self.compile_after_save = request.compile_after_save;
+                    }
+                    ExternalConflictIntent::Review => {
+                        self.pending_action = None;
+                        self.pending_push = None;
+                        self.compile_after_save = false;
+                    }
+                }
+                sender.send_or_ignore(AppMsg::SaveAsDialog);
+            }
+            ExternalConflictChoice::Cancel => {
+                self.status_text = tr("File changed on disk");
+            }
+        }
+        let _ = root;
+    }
+
+    pub(super) fn restore_session_file(
+        &mut self,
+        sender: &ComponentSender<Self>,
+        root: &adw::ApplicationWindow,
+    ) {
+        let queued = drain_open_files();
+        if !queued.is_empty() {
+            self.request_open_paths(
+                queued,
+                &tr("Only the first opened item was loaded"),
+                sender,
+                root,
+            );
             return;
         }
         let settings = self.settings.get();
@@ -513,7 +789,7 @@ impl App {
             }
         }
         if let Some(path) = candidates.into_iter().find(|path| path.is_file()) {
-            sender.send_or_ignore(AppMsg::FileOpened(path));
+            self.request_open_path(path, sender, root);
         }
     }
 
@@ -560,11 +836,7 @@ impl App {
             return;
         }
         self.pending_jump = Some(diagnostic);
-        if self.is_dirty {
-            self.confirm_unsaved_changes(PendingAction::OpenFile(path), sender, root);
-        } else {
-            sender.send_or_ignore(AppMsg::FileOpened(path));
-        }
+        self.request_open_path(path, sender, root);
     }
 
     pub(super) fn jump_to_line(&mut self, line: usize, column: usize) {

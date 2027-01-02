@@ -247,6 +247,39 @@ impl LatexCompletionController {
             );
         });
 
+        let cursor_state = Rc::clone(&state);
+        let cursor_popover = popover.downgrade();
+        buffer.connect_mark_set(move |buffer, _, mark| {
+            if mark.name().as_deref() != Some("insert") {
+                return;
+            }
+            let needs_check = {
+                let state = cursor_state.borrow();
+                state.range.is_some() && !state.pending_update
+            };
+            if !needs_check {
+                return;
+            }
+            let Some(popover) = cursor_popover.upgrade() else {
+                return;
+            };
+            let idle_state = Rc::clone(&cursor_state);
+            let idle_buffer = buffer.clone();
+            glib::idle_add_local_once(move || {
+                let cursor = idle_buffer
+                    .iter_at_mark(&idle_buffer.get_insert())
+                    .offset()
+                    .max(0) as usize;
+                let stale = {
+                    let state = idle_state.borrow();
+                    completion_cursor_invalid(&state, cursor)
+                };
+                if stale {
+                    dismiss_completion(&popover, &idle_state);
+                }
+            });
+        });
+
         let keyboard_state = Rc::clone(&state);
         let keyboard_list = list.downgrade();
         let keyboard_scroller = scroller.downgrade();
@@ -299,11 +332,16 @@ impl LatexCompletionController {
                     let Some(selected) = selected else {
                         return glib::Propagation::Proceed;
                     };
-                    if let Some(buffer) = keyboard_buffer.upgrade() {
-                        apply_completion(&keyboard_state, &buffer, selected);
-                    }
+                    let applied = match keyboard_buffer.upgrade() {
+                        Some(buffer) => apply_completion(&keyboard_state, &buffer, selected),
+                        None => false,
+                    };
                     dismiss_completion(&popover, &keyboard_state);
-                    glib::Propagation::Stop
+                    if applied {
+                        glib::Propagation::Stop
+                    } else {
+                        glib::Propagation::Proceed
+                    }
                 }
                 gdk::Key::Escape => {
                     dismiss_completion(&popover, &keyboard_state);
@@ -729,6 +767,14 @@ fn scroll_value_for_row(
     target.clamp(lower, max_value)
 }
 
+fn completion_cursor_invalid(state: &CompletionState, cursor: usize) -> bool {
+    !state.pending_update
+        && state
+            .range
+            .as_ref()
+            .is_some_and(|range| range.end != cursor)
+}
+
 fn completion_replacement(state: &CompletionState, index: usize) -> Option<CompletionReplacement> {
     let range = state.range.clone()?;
     let entry = state.entries.get(index)?;
@@ -743,13 +789,17 @@ fn apply_completion(
     state: &Rc<RefCell<CompletionState>>,
     buffer: &sourceview5::Buffer,
     index: usize,
-) {
+) -> bool {
     let replacement = {
         let state = state.borrow();
+        let cursor = buffer.iter_at_mark(&buffer.get_insert()).offset().max(0) as usize;
+        if state.range.as_ref().is_none_or(|range| range.end != cursor) {
+            return false;
+        }
         completion_replacement(&state, index)
     };
     let Some(replacement) = replacement else {
-        return;
+        return false;
     };
     let start = replacement.range.start.min(i32::MAX as usize) as i32;
     let mut start_iter = buffer.iter_at_offset(start);
@@ -762,6 +812,7 @@ fn apply_completion(
     let cursor = buffer.iter_at_offset(start + cursor_offset);
     buffer.place_cursor(&cursor);
     buffer.end_user_action();
+    true
 }
 
 fn completion_context(source: &str) -> Option<CompletionContext> {
@@ -1103,6 +1154,25 @@ mod tests {
             .unwrap();
         assert_eq!(section.insert, "\\section{}");
         assert_eq!(section.cursor_offset, 9);
+    }
+
+    #[test]
+    fn completion_closes_when_cursor_moves_away_from_its_range() {
+        let state = CompletionState {
+            range: Some(5..9),
+            ..CompletionState::default()
+        };
+        assert!(!completion_cursor_invalid(&state, 9));
+        assert!(completion_cursor_invalid(&state, 8));
+        assert!(completion_cursor_invalid(&state, 10));
+        let pending = CompletionState {
+            range: Some(5..9),
+            pending_update: true,
+            ..CompletionState::default()
+        };
+        assert!(!completion_cursor_invalid(&pending, 8));
+        let inactive = CompletionState::default();
+        assert!(!completion_cursor_invalid(&inactive, 0));
     }
 
     #[test]

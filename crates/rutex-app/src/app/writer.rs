@@ -1,15 +1,16 @@
 use std::cell::RefCell;
-use std::fs;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use relm4::ComponentSender;
 use relm4::gtk::glib;
 
+use super::helpers::{FileStamp, read_file_stamp};
 use super::{App, AppMsg};
+use crate::i18n::tr;
 use crate::safe_send::SafeSender;
 use crate::{file_ops, recovery};
 
@@ -17,6 +18,7 @@ pub(crate) enum WriteRequest {
     Explicit {
         path: PathBuf,
         text: String,
+        backup_before_write: bool,
     },
     AutoSave {
         path: PathBuf,
@@ -34,13 +36,13 @@ pub(crate) enum WriteOutcome {
     Explicit {
         id: u64,
         path: PathBuf,
-        result: Result<Option<SystemTime>, String>,
+        result: Result<Option<FileStamp>, String>,
     },
     AutoSave {
         id: u64,
         path: PathBuf,
         revision: u64,
-        result: Result<Option<SystemTime>, String>,
+        result: Result<Option<FileStamp>, String>,
     },
     Recovery {
         id: u64,
@@ -146,13 +148,27 @@ impl WriteWorker {
 
 fn execute_request(id: u64, request: WriteRequest) -> WriteOutcome {
     match request {
-        WriteRequest::Explicit { path, text } => {
+        WriteRequest::Explicit {
+            path,
+            text,
+            backup_before_write,
+        } => {
+            if backup_before_write && let Err(err) = recovery::backup_before_overwrite(&path) {
+                return WriteOutcome::Explicit {
+                    id,
+                    path,
+                    result: Err(format!(
+                        "{}: {err}",
+                        tr("Could not save recovery snapshot before overwriting")
+                    )),
+                };
+            }
             let result = file_ops::write_text_atomically(&path, &text, None);
             if result.is_ok() {
                 recovery::clear_document(Some(&path));
             }
             let result = result
-                .map(|()| fs::metadata(&path).and_then(|meta| meta.modified()).ok())
+                .map(|()| read_file_stamp(&path))
                 .map_err(|err| err.to_string());
             WriteOutcome::Explicit { id, path, result }
         }
@@ -167,7 +183,7 @@ fn execute_request(id: u64, request: WriteRequest) -> WriteOutcome {
                 recovery::clear_document(Some(&path));
             }
             let result = result
-                .map(|()| fs::metadata(&path).and_then(|meta| meta.modified()).ok())
+                .map(|()| read_file_stamp(&path))
                 .map_err(|err| err.to_string());
             WriteOutcome::AutoSave {
                 id,
