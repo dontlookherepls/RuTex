@@ -28,6 +28,13 @@ struct CompletionEntry {
     cursor_offset: usize,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CompletionReplacement {
+    range: Range<usize>,
+    insert: String,
+    cursor_offset: usize,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum CompletionKind {
     Command,
@@ -174,7 +181,8 @@ impl LatexCompletionController {
                 let Some(popover) = click_popover.upgrade() else {
                     return;
                 };
-                if click_state.borrow().range.is_some() {
+                let has_range = click_state.borrow().range.is_some();
+                if has_range {
                     dismiss_completion(&popover, &click_state);
                 } else {
                     cancel_pending_if_closed(&popover, &click_state);
@@ -721,23 +729,37 @@ fn scroll_value_for_row(
     target.clamp(lower, max_value)
 }
 
+fn completion_replacement(state: &CompletionState, index: usize) -> Option<CompletionReplacement> {
+    let range = state.range.clone()?;
+    let entry = state.entries.get(index)?;
+    Some(CompletionReplacement {
+        range,
+        insert: entry.insert.clone(),
+        cursor_offset: entry.cursor_offset,
+    })
+}
+
 fn apply_completion(
     state: &Rc<RefCell<CompletionState>>,
     buffer: &sourceview5::Buffer,
     index: usize,
 ) {
-    let state = state.borrow();
-    let (Some(range), Some(entry)) = (state.range.clone(), state.entries.get(index)) else {
+    let replacement = {
+        let state = state.borrow();
+        completion_replacement(&state, index)
+    };
+    let Some(replacement) = replacement else {
         return;
     };
-    let start = range.start.min(i32::MAX as usize) as i32;
+    let start = replacement.range.start.min(i32::MAX as usize) as i32;
     let mut start_iter = buffer.iter_at_offset(start);
-    let mut end_iter = buffer.iter_at_offset(range.end.min(i32::MAX as usize) as i32);
+    let mut end_iter = buffer.iter_at_offset(replacement.range.end.min(i32::MAX as usize) as i32);
     buffer.begin_user_action();
     buffer.delete(&mut start_iter, &mut end_iter);
     let mut insert_iter = buffer.iter_at_offset(start);
-    buffer.insert(&mut insert_iter, &entry.insert);
-    let cursor = buffer.iter_at_offset(start + entry.cursor_offset.min(i32::MAX as usize) as i32);
+    buffer.insert(&mut insert_iter, &replacement.insert);
+    let cursor_offset = replacement.cursor_offset.min(i32::MAX as usize) as i32;
+    let cursor = buffer.iter_at_offset(start + cursor_offset);
     buffer.place_cursor(&cursor);
     buffer.end_user_action();
 }
@@ -1081,6 +1103,39 @@ mod tests {
             .unwrap();
         assert_eq!(section.insert, "\\section{}");
         assert_eq!(section.cursor_offset, 9);
+    }
+
+    #[test]
+    fn completion_replacement_snapshots_without_holding_state_borrow() {
+        let state = Rc::new(RefCell::new(CompletionState {
+            range: Some(3..7),
+            entries: vec![CompletionEntry {
+                label: "section".to_string(),
+                description: "Section".to_string(),
+                insert: "\\section{}".to_string(),
+                cursor_offset: 9,
+            }],
+            rows: 1,
+            ..CompletionState::default()
+        }));
+        let replacement = {
+            let borrowed = state.borrow();
+            completion_replacement(&borrowed, 0)
+        }
+        .expect("entry exists");
+        {
+            let mut borrowed = state.borrow_mut();
+            borrowed.range = None;
+            borrowed.entries.clear();
+        }
+        assert_eq!(
+            replacement,
+            CompletionReplacement {
+                range: 3..7,
+                insert: "\\section{}".to_string(),
+                cursor_offset: 9,
+            }
+        );
     }
 
     #[test]

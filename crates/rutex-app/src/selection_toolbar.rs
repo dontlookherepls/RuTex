@@ -234,6 +234,7 @@ impl SelectionToolbar {
         let popover = gtk::Popover::new();
         popover.add_css_class("selection-toolbar-popover");
         popover.set_autohide(false);
+        popover.set_focusable(false);
         popover.set_has_arrow(false);
         popover.set_child(Some(&toolbar));
         popover.set_parent(overlay);
@@ -513,6 +514,7 @@ fn make_toolbar_button(
     button.set_child(Some(child));
     button.add_css_class("flat");
     button.set_can_focus(true);
+    button.set_focus_on_click(false);
     button.set_tooltip_text(Some(tooltip));
     button.update_property(&[gtk::accessible::Property::Label(accessible_label)]);
     button
